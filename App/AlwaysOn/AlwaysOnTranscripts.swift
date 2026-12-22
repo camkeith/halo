@@ -28,7 +28,7 @@ import Foundation
 
     /// How long before its audio expires a conversation stops waiting for Low Power Mode to end.
     static let lowPowerLastCall: TimeInterval = 30 * 60
-    /// A conversation's pass runs at most this often in one run of Halo.
+    /// A conversation's pass fails at most this often in one run of Halo.
     static let attemptLimit = 2
 
     /// The conversation whose pass runs.
@@ -95,12 +95,16 @@ import Foundation
         yielded = false
         let written = await deps.transcribe(id)
         running = nil
-        if !yielded { attempts[id, default: 0] += 1 }
+        if written { attempts[id] = nil } else if !yielded { attempts[id, default: 0] += 1 }
         guard written else { return }
         do {
-            // The library erases it only when it has no words, so nothing said in between is lost.
-            let discarded = try await deps.library.discardHeard(id: id)
-            deps.log(AlwaysOnLogLine.transcript(words: !discarded))
+            // The library erases it only when it has no words, so nothing said in between is lost. It also keeps one
+            // with audio no pass has read, which waits for its next pass: that one has no line yet.
+            if try await deps.library.discardHeard(id: id) {
+                deps.log(AlwaysOnLogLine.transcript(words: false))
+            } else if try await deps.library.heardHasWords(id: id) {
+                deps.log(AlwaysOnLogLine.transcript(words: true))
+            }
         } catch {
             // It keeps its transcript, and its audio goes with its window at the latest.
             deps.log(AlwaysOnLogLine.failed(.transcript))

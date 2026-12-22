@@ -19,6 +19,7 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         case finish(String, endedAt: Date)
         case discard(String)
         case zero(String, Range<Int>)
+        case again(String)
         case count(textBefore: Date?, audioBefore: Date?)
         case retention(textSeconds: TimeInterval?, audioSeconds: TimeInterval)
         case trashAll
@@ -45,6 +46,7 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         var waiting: [AlwaysOnWaitingConversation] = []
         var waitingReads = 0
         var wordless: Set<String> = []
+        var unread: Set<String> = []
         var count = 0
         var bytes = 0
     }
@@ -74,6 +76,8 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
 
     func setWaiting(_ waiting: [AlwaysOnWaitingConversation]) { state.withLock { $0.waiting = waiting } }
     func setWordless(_ ids: Set<String>) { state.withLock { $0.wordless = ids } }
+    /// These have no words and audio that no pass has read, so they are neither discarded nor written.
+    func setUnread(_ ids: Set<String>) { state.withLock { $0.unread = ids } }
     func setCount(_ count: Int) { state.withLock { $0.count = count } }
     func setBytes(_ bytes: Int) { state.withLock { $0.bytes = bytes } }
 
@@ -151,6 +155,13 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
                 state.conversations[id]?.samples[sample] = 0
             }
         }
+    }
+
+    func transcribeHeardAgain(id: String) async throws { try await enter("again", .again(id)) }
+
+    func heardHasWords(id: String) async throws -> Bool {
+        try await enter("words")
+        return state.withLock { !$0.wordless.contains(id) && !$0.unread.contains(id) }
     }
 
     func waitingHeard() async throws -> [AlwaysOnWaitingConversation] {
@@ -277,6 +288,59 @@ final class AlwaysOnOrder: Sendable {
     func note(_ entry: String) { entries.withLock { $0.append(entry) } }
 }
 
+/// 100 ms chunks of quiet room or a loud tone, at the instants the test chooses. Host ticks are nanoseconds.
+final class ScriptedMicrophone: MeetingMicSource {
+    static let base: UInt64 = 5_000_000_000_000
+
+    static func instant(_ seconds: Double) -> UInt64 { base + UInt64(seconds * 1_000_000_000) }
+
+    private let continuation = Mutex<AsyncStream<TimedChunk>.Continuation?>(nil)
+
+    func startInput() throws {}
+    func stopInput() { continuation.withLock { $0?.finish() } }
+
+    func timedChunks() -> AsyncStream<TimedChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(of: TimedChunk.self)
+        self.continuation.withLock { $0 = continuation }
+        return stream
+    }
+
+    func play(from start: Double, to end: Double, speech: Bool) {
+        for tenth in Int(start * 10)..<Int(end * 10) {
+            let samples = (0..<1_600).map { sample -> Float in
+                let index = tenth * 1_600 + sample
+                guard speech else { return index.isMultiple(of: 2) ? 0.0005 : -0.0005 }
+                return 0.3 * Float(sin(Double(index) * 2 * .pi * 440 / 16_000)) + 0.001
+            }
+            let chunk = TimedChunk(samples: samples, hostTime: Self.instant(Double(tenth) / 10))
+            continuation.withLock { _ = $0?.yield(chunk) }
+        }
+    }
+}
+
+/// Flags each 256 ms window that is loud, as the voice detector would.
+final class LoudnessSpeech: AlwaysOnSpeech {
+    private let pending = Mutex<[UUID: [Float]]>([:])
+
+    func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID { .ultra }
+
+    func appendAudioForUpdate(sessionID: UUID, samples: [Float]) async throws -> LiveTranscriptUpdate {
+        let flags = pending.withLock { pending -> [Bool] in
+            var held = pending[sessionID, default: []] + samples
+            var flags: [Bool] = []
+            while held.count >= 4_096 {
+                flags.append(held.prefix(4_096).contains { $0 > 0.1 })
+                held.removeFirst(4_096)
+            }
+            pending[sessionID] = held
+            return flags
+        }
+        return LiveTranscriptUpdate(confirmed: [], volatile: "", speech: flags)
+    }
+
+    func cancelSession(sessionID: UUID) async {}
+}
+
 /// The controller over fakes: no microphone, speech service, store or notification, and its own defaults suite.
 @MainActor final class AlwaysOnRig {
     static let builtIn = InputDevice(name: "Built-in", uid: "built-in", transport: .builtIn)
@@ -318,10 +382,10 @@ final class AlwaysOnOrder: Sendable {
     private let earlier: AlwaysOnRig?
 
     /// `earlier` is the last run of Halo, whose stored choices this one reads. `prepare` writes what a run that is
-    /// not played here left. `make` builds a recorder of the test's own.
+    /// not played here left. `make` builds a recorder of the test's own, and `store` takes the place of `library`.
     init(
         after earlier: AlwaysOnRig? = nil, consented: Bool = true, quitBound: Duration = .seconds(2),
-        prepare: (AlwaysOnSettings) -> Void = { _ in },
+        store: (any AlwaysOnLibrary)? = nil, prepare: (AlwaysOnSettings) -> Void = { _ in },
         make: (@MainActor (AlwaysOnRig) -> any AlwaysOnRecording)? = nil
     ) {
         self.earlier = earlier
@@ -340,7 +404,7 @@ final class AlwaysOnOrder: Sendable {
         let order = order
         var dependencies = AlwaysOnController.Dependencies(
             settings: settings, environment: environment,
-            library: { [weak self] in self?.libraryOpen == true ? self?.library : nil },
+            library: { [weak self] in self?.libraryOpen == true ? store ?? self?.library : nil },
             termsAccepted: { [weak self] in self?.termsAccepted == true },
             askForTerms: { [weak self] in self?.termsAsked += 1 },
             speechReady: { [weak self] in self?.speechReady == true },

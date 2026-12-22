@@ -401,9 +401,11 @@ final class GatedMeetingStore: MeetingStore {
     }
 
     func commitFinalTranscript(
-        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int
+        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int,
+        read recordings: [MeetingRecordingInfo]?
     ) async throws {
-        try await base.commitFinalTranscript(id: id, tracks: tracks, redactionGeneration: redactionGeneration)
+        try await base.commitFinalTranscript(
+            id: id, tracks: tracks, redactionGeneration: redactionGeneration, read: recordings)
     }
 
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String? {

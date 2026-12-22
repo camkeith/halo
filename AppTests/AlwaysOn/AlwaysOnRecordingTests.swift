@@ -10,59 +10,6 @@ import Testing
 /// The controller, the real recorder and the sink together (add-always-on D6, tasks 5.1 and 5.12): scripted sound in,
 /// what the library holds out. No microphone, speech service or store; host ticks are nanoseconds.
 @MainActor @Suite struct AlwaysOnRecordingTests {
-    private nonisolated static let base: UInt64 = 5_000_000_000_000
-
-    private nonisolated static func instant(_ seconds: Double) -> UInt64 { base + UInt64(seconds * 1_000_000_000) }
-
-    /// 100 ms chunks of quiet room or a loud tone, at the instants the test chooses.
-    private final class ScriptedMicrophone: MeetingMicSource {
-        private let continuation = Mutex<AsyncStream<TimedChunk>.Continuation?>(nil)
-
-        func startInput() throws {}
-        func stopInput() { continuation.withLock { $0?.finish() } }
-
-        func timedChunks() -> AsyncStream<TimedChunk> {
-            let (stream, continuation) = AsyncStream.makeStream(of: TimedChunk.self)
-            self.continuation.withLock { $0 = continuation }
-            return stream
-        }
-
-        func play(from start: Double, to end: Double, speech: Bool) {
-            for tenth in Int(start * 10)..<Int(end * 10) {
-                let samples = (0..<1_600).map { sample -> Float in
-                    let index = tenth * 1_600 + sample
-                    guard speech else { return index.isMultiple(of: 2) ? 0.0005 : -0.0005 }
-                    return 0.3 * Float(sin(Double(index) * 2 * .pi * 440 / 16_000)) + 0.001
-                }
-                let chunk = TimedChunk(samples: samples, hostTime: AlwaysOnRecordingTests.instant(Double(tenth) / 10))
-                continuation.withLock { _ = $0?.yield(chunk) }
-            }
-        }
-    }
-
-    /// Flags each 256 ms window that is loud, as the voice detector would.
-    private final class LoudnessSpeech: AlwaysOnSpeech {
-        private let pending = Mutex<[UUID: [Float]]>([:])
-
-        func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID { .ultra }
-
-        func appendAudioForUpdate(sessionID: UUID, samples: [Float]) async throws -> LiveTranscriptUpdate {
-            let flags = pending.withLock { pending -> [Bool] in
-                var held = pending[sessionID, default: []] + samples
-                var flags: [Bool] = []
-                while held.count >= 4_096 {
-                    flags.append(held.prefix(4_096).contains { $0 > 0.1 })
-                    held.removeFirst(4_096)
-                }
-                pending[sessionID] = held
-                return flags
-            }
-            return LiveTranscriptUpdate(confirmed: [], volatile: "", speech: flags)
-        }
-
-        func cancelSession(sessionID: UUID) async {}
-    }
-
     /// Always-on recording from the scripted microphone.
     @MainActor private final class Live {
         let microphone = ScriptedMicrophone()
@@ -92,7 +39,7 @@ import Testing
                 make: { rig in
                     let parts = AlwaysOnWiring.RecorderParts(
                         settings: rig.settings, microphone: microphone, speech: speech, language: { .en }, route: route,
-                        timebase: MachTimebase(numer: 1, denom: 1), hostNow: { AlwaysOnRecordingTests.base })
+                        timebase: MachTimebase(numer: 1, denom: 1), hostNow: { ScriptedMicrophone.base })
                     return AlwaysOnWiring.recorder(
                         parts, library: rig.library, rewrites: rig.rewrites, ended: { ended.note("ended") })
                 })
@@ -115,7 +62,7 @@ import Testing
     private static let conversationStart = 2.0
 
     private static func keyDown(_ id: UUID, at seconds: Double) -> DictationSignal {
-        .keyDown(sessionID: id, uptimeNanoseconds: instant(seconds))
+        .keyDown(sessionID: id, uptimeNanoseconds: ScriptedMicrophone.instant(seconds))
     }
 
     private static func settled(_ id: UUID) -> DictationSignal {
@@ -127,7 +74,7 @@ import Testing
         live.microphone.play(from: 0, to: 4, speech: false)
         live.microphone.play(from: 4, to: 10, speech: true)
         #expect(await eventually { live.holds("conversation-1", seconds: 5) })
-        live.rig.hostNow = Self.instant(9.5)
+        live.rig.hostNow = ScriptedMicrophone.instant(9.5)
         live.rig.controller.turnOff(from: .menu)
         await live.rig.settle()
         let stored = live.rig.library.conversations["conversation-1"]
@@ -145,9 +92,9 @@ import Testing
         live.microphone.play(from: 0, to: 4, speech: false)
         live.microphone.play(from: 4, to: 10, speech: true)
         #expect(await eventually { live.holds("conversation-1", seconds: 5) })
-        live.rig.hostNow = Self.instant(9.4)
+        live.rig.hostNow = ScriptedMicrophone.instant(9.4)
         live.rig.controller.dictationSignal(Self.keyDown(UUID(), at: 8.5))
-        live.rig.hostNow = Self.instant(9.5)
+        live.rig.hostNow = ScriptedMicrophone.instant(9.5)
         live.rig.controller.turnOff(from: .menu)
         await live.rig.settle()
         #expect(live.isSound("conversation-1", at: 8.3, start: Self.conversationStart) == true)
@@ -160,11 +107,11 @@ import Testing
     @Test func aRecorderStartedDuringADictationKeepsNothingUntilItSettles() async {
         let id = UUID()
         let live = await Live(before: { rig in
-            rig.hostNow = Self.instant(0)
+            rig.hostNow = ScriptedMicrophone.instant(0)
             rig.controller.dictationSignal(Self.keyDown(id, at: 0))
         })
         live.microphone.play(from: 0, to: 3, speech: false)
-        live.rig.hostNow = Self.instant(8)
+        live.rig.hostNow = ScriptedMicrophone.instant(8)
         live.rig.controller.dictationSignal(Self.settled(id))
         await live.rig.settle()
         live.microphone.play(from: 3, to: 16, speech: true)
@@ -174,7 +121,7 @@ import Testing
         #expect(live.isSound("conversation-1", at: 7.5, start: 6) == false)
         #expect(live.isSound("conversation-1", at: 8.5, start: 6) == true)
         #expect(stored?.samples[0] == 0)
-        live.rig.hostNow = Self.instant(16)
+        live.rig.hostNow = ScriptedMicrophone.instant(16)
         live.rig.controller.turnOff(from: .menu)
         await live.rig.settle()
     }
@@ -186,14 +133,14 @@ import Testing
         live.microphone.play(from: 0, to: 4, speech: false)
         live.microphone.play(from: 4, to: 12, speech: true)
         #expect(await eventually { live.holds("conversation-1", seconds: 7) })
-        live.rig.hostNow = Self.instant(12)
+        live.rig.hostNow = ScriptedMicrophone.instant(12)
         live.rig.controller.pause(from: .menu)
         await live.rig.settle()
         #expect(live.isSound("conversation-1", at: 5.5, start: Self.conversationStart) == true)
         #expect(live.isSound("conversation-1", at: 9.5, start: Self.conversationStart) == true)
 
         let second = UUID()
-        live.rig.hostNow = Self.instant(12.1)
+        live.rig.hostNow = ScriptedMicrophone.instant(12.1)
         live.rig.controller.dictationSignal(Self.keyDown(second, at: 9))
         await live.rig.settle()
         #expect(await live.rig.rewrites.drain(timeout: .seconds(5)))
@@ -218,9 +165,9 @@ import Testing
         let live = await Live(latency: 0.5)
         let reads = live.reads.all.count
         live.microphone.play(from: 0, to: 4, speech: false)
-        live.rig.hostNow = Self.instant(6)
+        live.rig.hostNow = ScriptedMicrophone.instant(6)
         live.rig.controller.ownSound(.meetingPlayer, playing: true)
-        live.rig.hostNow = Self.instant(7)
+        live.rig.hostNow = ScriptedMicrophone.instant(7)
         live.rig.controller.ownSound(.meetingPlayer, playing: false)
         await live.rig.settle()
         live.microphone.play(from: 4, to: 12, speech: true)
@@ -231,7 +178,7 @@ import Testing
         }
         #expect(live.isSound("conversation-1", at: 7.7, start: Self.conversationStart) == true)
         #expect(live.reads.all.count == reads, "The stop read the output's latency again")
-        live.rig.hostNow = Self.instant(12)
+        live.rig.hostNow = ScriptedMicrophone.instant(12)
         live.rig.controller.turnOff(from: .menu)
         await live.rig.settle()
     }
@@ -245,7 +192,7 @@ import Testing
         if call == "append" { live.rig.library.hold(call) }
         live.microphone.play(from: 0, to: 4, speech: false)
         live.microphone.play(from: 4, to: 12, speech: true)
-        live.rig.hostNow = Self.instant(12)
+        live.rig.hostNow = ScriptedMicrophone.instant(12)
         if call == "zero" {
             #expect(await eventually { live.holds("conversation-1", seconds: 7) })
             live.rig.library.hold(call)

@@ -1,9 +1,8 @@
 import Foundation
 
-/// The store calls Always-on makes (add-always-on D2, D6, D9, D19), as narrow as it needs. The heard store
-/// (`LocalStore+Heard`) is slice 1a's; this protocol is the seam between the two halves. `AlwaysOnLibraryStore.swift`
-/// conforms `LocalStore` to it, and tests use `InMemoryAlwaysOnLibrary`. The methods say `heard`, as the store does,
-/// because its `conversation` is an Ask chat.
+/// The store calls Always-on makes (add-always-on D2, D6, D9, D19), as narrow as it needs. `AlwaysOnLibraryStore.swift`
+/// conforms `LocalStore` to it, and tests use that or `InMemoryAlwaysOnLibrary`. The methods say `heard`, as the store
+/// does, because its `conversation` is an Ask chat.
 nonisolated protocol AlwaysOnLibrary: Sendable {
     /// Inserts a conversation that starts recording and returns its id. `textExpiresAt` nil keeps the words forever.
     func createHeard(id: UUID, startedAt: Date, language: String?, textExpiresAt: Date?) async throws -> String
@@ -21,9 +20,14 @@ nonisolated protocol AlwaysOnLibrary: Sendable {
     /// Writes `samples` of the conversation again as silence under a new key and removes the words made from them
     /// (D6.8). It may come after the conversation ended, and it may repeat.
     func zeroHeard(id: String, samples: Range<Int>) async throws
+    /// Asks for the transcript of a conversation again when it was written before a late zero, which takes whole lines
+    /// and so also words beside the range. Nothing changes for one that records, waits already or is in Trash.
+    func transcribeHeardAgain(id: String) async throws
     /// Erases a conversation that stopped and has no words, with its audio. False, and nothing changes, when it has
-    /// words.
+    /// words or audio that no pass has read.
     func discardHeard(id: String) async throws -> Bool
+    /// Whether the conversation has any words.
+    func heardHasWords(id: String) async throws -> Bool
     /// The conversations that stopped and have no transcript yet, oldest first.
     func waitingHeard() async throws -> [AlwaysOnWaitingConversation]
 

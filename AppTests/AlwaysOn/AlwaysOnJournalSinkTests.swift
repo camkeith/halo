@@ -92,11 +92,29 @@ import Testing
         try await rig.sink.dictation(conversation: 0, from: 100, to: 200)
         try await rig.sink.zero(conversation: 7, from: 0, to: 10)
         #expect(
-            rig.library.calls.suffix(2) == [
-                .zero("conversation-1", 100..<200), .dictation("conversation-1", 100..<200),
+            rig.library.calls.suffix(3) == [
+                .zero("conversation-1", 100..<200), .again("conversation-1"),
+                .dictation("conversation-1", 100..<200),
             ])
+        #expect(rig.ended.all == ["conversation-1", "conversation-2", "conversation-1"], "Nothing writes it again")
         #expect(rig.library.conversations["conversation-1"]?.samples[150] == 0)
         #expect(rig.library.conversations["conversation-2"]?.samples[150] == 0.5)
+    }
+
+    /// The open conversation has no transcript to write again. One the library cannot queue is silent all the same, so
+    /// the recorder must not hear of a failed zero.
+    @Test func onlyAnEndedConversationIsHeardAgain() async throws {
+        let rig = Rig()
+        try await rig.sink.beginConversation(at: 0)
+        try await rig.sink.beginPiece(at: 0)
+        try await rig.sink.append(Self.second)
+        try await rig.sink.zero(conversation: 0, from: 0, to: 10)
+        #expect(!rig.library.calls.contains(.again("conversation-1")) && rig.ended.all.isEmpty)
+        try await rig.sink.endPiece()
+        try await rig.sink.endConversation()
+        rig.library.fail("again")
+        try await rig.sink.zero(conversation: 0, from: 0, to: 10)
+        #expect(rig.library.calls.last == .again("conversation-1"))
     }
 
     /// A refused conversation still counts, so later numbers stay in step with the recorder's.

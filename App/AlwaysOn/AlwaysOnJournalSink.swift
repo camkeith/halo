@@ -40,7 +40,8 @@ nonisolated final class AlwaysOnJournalSink: AlwaysOnSink {
     private let now: @Sendable () -> Date
     private let state = Mutex(State())
 
-    /// `ended` hears of each conversation that stopped with audio in it, so its transcript can be written.
+    /// `ended` hears of each conversation that stopped with audio in it, so its transcript can be written, and again
+    /// after a late zero in one.
     init(
         library: any AlwaysOnLibrary, options: @escaping @Sendable () async -> AlwaysOnConversationOptions,
         ended: @escaping @Sendable (String) -> Void, timebase: MachTimebase = .live,
@@ -103,6 +104,11 @@ nonisolated final class AlwaysOnJournalSink: AlwaysOnSink {
     func zero(conversation number: Int, from start: Int, to end: Int) async throws {
         guard let id = state.withLock({ $0.ids[number] }) else { return }
         try await library.zeroHeard(id: id, samples: start..<end)
+        guard state.withLock({ $0.open?.id != id }) else { return }
+        // It ended, so its transcript may be written or running: a pass hears it again without the range (D6.8). The
+        // range is silent by now, so a library that cannot say so has not failed the zero.
+        try? await library.transcribeHeardAgain(id: id)
+        ended(id)
     }
 
     func dictation(conversation number: Int, from start: Int, to end: Int) async throws {

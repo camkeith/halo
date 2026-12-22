@@ -8,11 +8,6 @@ import HaloCore
 nonisolated enum AlwaysOnOffer {
     /// What Always-on needs before a person may turn it on.
     enum Requirement: String, CaseIterable, Sendable {
-        /// The heard store (tasks 2.1 to 2.7), which `AlwaysOnLibraryStore.swift` then maps onto.
-        case store
-        /// The speech service's flags-only `alwaysOn` session (task 4.1). Before it, the session keeps the samples
-        /// and transcribes them as a dictation.
-        case speechSession
         /// The menu bar's items and dot, and the floating bar's state (tasks 5.4, 5.5): recording is always visible.
         case visibleState
         /// The Always-on list and page (tasks 5.8, 5.9), where a conversation is read and deleted.
@@ -21,9 +16,7 @@ nonisolated enum AlwaysOnOffer {
         case auditedLegalText
     }
 
-    static let missing: Set<Requirement> = [
-        .store, .speechSession, .visibleState, .libraryPage, .auditedLegalText,
-    ]
+    static let missing: Set<Requirement> = [.visibleState, .libraryPage, .auditedLegalText]
 
     /// Always-on is offered: this edition allows it (`AlwaysOnState.isOffered()`) and nothing it needs is missing.
     static var isEnabled: Bool { AlwaysOnState.isOffered() && missing.isEmpty }

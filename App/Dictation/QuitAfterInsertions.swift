@@ -35,7 +35,8 @@ enum QuitAfterInsertions {
     }
 
     private static func drainThenAsk(
-        queue: InsertionQueue?, limit: Duration, next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply,
+        queue: InsertionQueue?, limit: Duration,
+        next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         let answer = QuitAnswer(queue: queue, reply: reply)

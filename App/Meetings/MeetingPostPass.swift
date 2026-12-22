@@ -154,7 +154,7 @@ import Observation
         guard !Task.isCancelled else { return false }
         do {
             try await store.commitFinalTranscript(
-                id: id, tracks: results, redactionGeneration: record.redactionGeneration)
+                id: id, tracks: results, redactionGeneration: record.redactionGeneration, read: record.recordings)
         } catch StoreError.conflict {
             return false
         } catch {

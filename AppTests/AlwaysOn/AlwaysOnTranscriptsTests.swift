@@ -86,6 +86,29 @@ import Testing
         #expect(rig.passes == ["television", "talk"], "The deleted conversation ran again")
     }
 
+    /// A late zero or an open brought back audio while the pass ran: the library keeps the conversation without words, so
+    /// no line says it has any, and the next pass takes it up.
+    @Test func audioNoPassHasReadIsHeardAgainAndNotLoggedAsWords() async {
+        let rig = Rig()
+        rig.wait([Self.conversation("a")])
+        rig.library.setUnread(["a"])
+        rig.holds = true
+        rig.transcripts.update()
+        for _ in 0..<3 {
+            #expect(await eventually { rig.isHolding })
+            rig.finish()
+            #expect(await eventually { rig.transcripts.running == nil })
+            rig.wait([Self.conversation("a")])
+            rig.transcripts.update()
+        }
+        #expect(await eventually { rig.isHolding })
+        #expect(rig.log.isEmpty)
+        rig.library.setUnread([])
+        rig.finish()
+        #expect(await eventually { rig.log == ["alwaysOn conversation words=1"] })
+        #expect(rig.passes == ["a", "a", "a", "a"])
+    }
+
     @Test func aWaitingMeetingGoesFirst() async {
         let rig = Rig()
         rig.wait([Self.conversation("a")])
