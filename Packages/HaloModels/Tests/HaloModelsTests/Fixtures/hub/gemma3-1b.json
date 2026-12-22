@@ -1,0 +1,67 @@
+{
+  "id": "mlx-community/gemma-3-1b-it-4bit",
+  "private": false,
+  "gated": false,
+  "sha": "2d44e83dc9e80843d22fb941d3d699a0b1351aa6",
+  "cardData": {
+    "license": "gemma"
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "size": 1570
+    },
+    {
+      "rfilename": "README.md",
+      "size": 1168
+    },
+    {
+      "rfilename": "added_tokens.json",
+      "size": 35
+    },
+    {
+      "rfilename": "config.json",
+      "size": 1098
+    },
+    {
+      "rfilename": "model.safetensors",
+      "size": 732577304,
+      "lfs": {
+        "sha256": "229f1dfe07d60d4af01e7b2e356b3d33f00c2c1c1b02394d7b3a70e6700405de",
+        "size": 732577304
+      }
+    },
+    {
+      "rfilename": "model.safetensors.index.json",
+      "size": 50542
+    },
+    {
+      "rfilename": "preprocessor_config.json",
+      "size": 570
+    },
+    {
+      "rfilename": "special_tokens_map.json",
+      "size": 662
+    },
+    {
+      "rfilename": "tokenizer.json",
+      "size": 33384568,
+      "lfs": {
+        "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+        "size": 33384568
+      }
+    },
+    {
+      "rfilename": "tokenizer.model",
+      "size": 4689074,
+      "lfs": {
+        "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+        "size": 4689074
+      }
+    },
+    {
+      "rfilename": "tokenizer_config.json",
+      "size": 1156999
+    }
+  ]
+}
