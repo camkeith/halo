@@ -1180,6 +1180,6 @@ public struct RenameCallAudioSheet: View {
         // One measure for the field and the buttons, so their right edges line up.
         .frame(width: 320)
         .padding(HaloTokens.Spacing.xl2)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .haloSheetBackground()
     }
 }

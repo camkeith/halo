@@ -110,7 +110,7 @@ public struct HaloDestructiveConfirmation: View {
         }
         .frame(width: alternative == nil ? 320 : 400)
         .padding(HaloTokens.Spacing.xl2)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .haloSheetBackground()
     }
 
     private var destructive: some View {

@@ -159,8 +159,8 @@ import Testing
 
     /// DESIGN.md `sheet`: the hairline is `rule`, and `border` under Increase Contrast.
     @Test func theSheetEdgeFollowsIncreaseContrast() {
-        #expect(MeetingSpeakersSheet.edgeColor(.standard) == HaloTokens.Color.rule)
-        #expect(MeetingSpeakersSheet.edgeColor(.increased) == HaloTokens.Color.border)
+        #expect(HaloSheetBackground.edgeColor(.standard) == HaloTokens.Color.rule)
+        #expect(HaloSheetBackground.edgeColor(.increased) == HaloTokens.Color.border)
     }
 
     @Test func hostileFieldsStoreOneVisibleLine() {

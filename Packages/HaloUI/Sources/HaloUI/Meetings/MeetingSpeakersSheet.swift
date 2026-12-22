@@ -192,7 +192,6 @@ public struct MeetingSpeakersSheet: View {
     /// The reason each refused field was not saved, until its text changes.
     @State private var problems: [String: String] = [:]
     @FocusState private var focused: String?
-    @Environment(\.colorSchemeContrast) private var contrast
 
     /// `typed` puts that text in the focused row's field as if Save had refused it (snapshot fixtures).
     public init(
@@ -230,8 +229,7 @@ public struct MeetingSpeakersSheet: View {
         .padding(HaloTokens.Spacing.xl2)
         // The fill and the edge are the sheet window's own, edge to edge, even while its size catches up.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all)
-        .overlay { edge }
+        .haloSheetBackground()
         // The sheet opens at its own size and grows when Save adds reason lines, so none is clipped.
         .presentationSizing(.fitted)
         .background(SheetWindowGrowth(reasons: problems))
@@ -239,21 +237,6 @@ public struct MeetingSpeakersSheet: View {
             // A fixture's refused field reads as it does after Save: the reason shown, focused and announced.
             if problems.isEmpty { focused = focus ?? firstEditable } else { refuse(problems) }
         }
-    }
-
-    /// DESIGN.md `sheet`: a raised `surface` fill and a 1pt hairline inside the sheet's own edge (`border` under
-    /// Increase Contrast), so the sheet does not read as text over a page of the same ground. The stroke is 2pt on the
-    /// window's concentric edge, and the window clips its outer half.
-    private var edge: some View {
-        ConcentricRectangle()
-            .stroke(Self.edgeColor(contrast).color, lineWidth: 2)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    static func edgeColor(_ contrast: ColorSchemeContrast) -> ColorToken {
-        contrast == .increased ? HaloTokens.Color.border : HaloTokens.Color.rule
     }
 
     private var firstEditable: String? {
