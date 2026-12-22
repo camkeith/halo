@@ -39,6 +39,40 @@ jobs:
               mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
           }
 
+          private struct Words: NSViewRepresentable {
+              let text: String
+              func makeNSView(context: Context) -> ReadingTextView { ReadingTextView(usingTextLayoutManager: true) }
+              func updateNSView(_ view: ReadingTextView, context: Context) { view.string = text }
+              func sizeThatFits(_ proposal: ProposedViewSize, nsView: ReadingTextView, context: Context) -> CGSize? {
+                  CGSize(width: proposal.width ?? 0, height: 20)
+              }
+          }
+
+          /// A page of 300 equal rows that jumps, with the place in the jump alone or on the page as well.
+          private struct Jumps: View {
+              let target: Int?
+              let anchored: Bool
+              @State private var position = ScrollPosition(edge: .top)
+              @State private var anchor: UnitPoint?
+
+              var body: some View {
+                  ScrollView {
+                      LazyVStack(alignment: .leading, spacing: 12) {
+                          ForEach(0..<300, id: \.self) { Words(text: "Segment \($0) row").id("row:\($0)") }
+                      }
+                      .padding(24)
+                  }
+                  .scrollPosition($position, anchor: anchor)
+                  .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) }
+                  .onChange(of: target) { _, target in
+                      guard let target else { return }
+                      let place = UnitPoint(x: 0, y: 0.33)
+                      if anchored { anchor = place }
+                      position.scrollTo(id: "row:\(target)", anchor: place)
+                  }
+              }
+          }
+
           /// Written by the probe workflow, never committed.
           extension MeetingReplayReaderTests {
               static func field(_ reader: MeetingReplayReader, _ names: [String]) -> String {
@@ -46,6 +80,26 @@ jobs:
                       guard let label = child.label, names.contains(label) else { return nil }
                       return "\(label)=\(child.value)"
                   }.joined(separator: " ")
+              }
+
+              @Test(arguments: [false, true]) func probeJump(_ anchored: Bool) async throws {
+                  let host = NSHostingView(rootView: Jumps(target: nil, anchored: anchored))
+                  let window = NSWindow(
+                      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+                      defer: false)
+                  window.isReleasedWhenClosed = false
+                  window.contentView = host
+                  defer { window.close() }
+                  host.layoutSubtreeIfNeeded()
+                  let scroll = try #require(Self.all(NSScrollView.self, in: host).first)
+                  for target in [150, 20, 250, 60] {
+                      host.rootView = Jumps(target: target, anchored: anchored)
+                      for _ in 0..<20 {
+                          host.layoutSubtreeIfNeeded()
+                          try await Task.sleep(for: .milliseconds(10))
+                      }
+                      print("PROBE jump anchored=\(anchored) to \(target): place \(Self.place(target, in: scroll).map { "\($0)" } ?? "none")")
+                  }
               }
 
               /// Where the page stands while thePageFollowsUntilThePersonScrolls waits.
@@ -70,7 +124,7 @@ jobs:
                               "\($0.convert($0.bounds, to: scroll)) hidden=\($0.isHiddenOrHasHiddenAncestor)"
                           }
                           print(
-                              "PROBE \(turn) y=\(scroll.contentView.bounds.minY) shows=\(Self.shows(150, in: scroll)) line=\(line) "
+                              "PROBE \(turn) y=\(scroll.contentView.bounds.minY) shows=\(Self.shows(150, in: scroll)) place=\(Self.place(150, in: scroll) ?? -9) line=\(line) "
                                   + "views=\(views.count) hidden=\(views.filter(\.isHiddenOrHasHiddenAncestor).count) "
                                   + Self.field(reader, ["isJumping", "tries", "walks", "walkedTo", "serial", "layout", "pageSize"]))
                       }
@@ -163,6 +217,6 @@ jobs:
           }
           SWIFT
       - run: swift build --package-path Packages/HaloUI --build-tests
-      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'probeFollow|probeWrap'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'probeJump|probeFollow|probeWrap'
       - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay' --skip 'probe'
         if: always()
