@@ -5,7 +5,7 @@ import Testing
 
 @testable import Halo
 
-/// Where a new event starts and the ways in that need a pointer (add-calendar-editing 1.12).
+/// Where a new event starts, the ways in that need a pointer (add-calendar-editing 1.12) and the Delete key (1.13).
 @MainActor @Suite(.serialized) struct CalendarNewEventTests {
     private func makeSection(_ events: [FakeCalendarDatabase.Event] = []) -> CalendarSectionHarness {
         let harness = CalendarSectionHarness(events: events) {
@@ -98,6 +98,24 @@ import Testing
         try #require(await eventually { !toasts.isEmpty })
         #expect(toasts == ["None of your calendars can be changed in Halo."])
         #expect(harness.section.editor == nil)
+    }
+
+    // MARK: Delete key
+
+    @Test func theDeleteKeyDeletesTheSelectedEventOnlyWhereItCanBeChanged() async throws {
+        let rig = try CalendarGridRig(events: [CalendarModelHarness.event("review", day: 9, hour: 12)])
+        defer { rig.close() }
+        _ = try await rig.ready(["review"])
+        let key = CalendarGridRig.key("review")
+        try rig.send(51, "\u{7F}")
+        rig.model.selection = .event(key)
+        try rig.send(51, "\u{7F}")
+        await Task.yield()
+        #expect(rig.fixture.router.performed.isEmpty, "This build cannot change calendars.")
+        rig.fixture.router.offersChanges = true
+        for code: UInt16 in [51, 117] { try rig.send(code, code == 51 ? "\u{7F}" : "\u{F728}") }
+        try #require(await eventually { rig.fixture.router.performed.count == 2 })
+        #expect(rig.fixture.router.performed == [.deleteEvent(key), .deleteEvent(key)])
     }
 
     // MARK: Pointer

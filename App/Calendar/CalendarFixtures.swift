@@ -128,6 +128,8 @@
     final class CalendarFixtureRouter: CalendarLinkRouter {
         private(set) var performed: [CalendarAction] = []
         private(set) var armed: Set<OccurrenceKey>
+        /// Offers Edit, Duplicate and Delete, as a build that may change calendars does (add-calendar-editing).
+        var offersChanges = false
 
         init(armed: Set<OccurrenceKey> = []) {
             self.armed = armed
@@ -147,8 +149,7 @@
             case .openNote: .shown(help: "Opens the note")
             case .recordIntent, .setRecordIntent: .shown(help: "Record When It Starts")
             case .forgetRecordIntent: .shown(help: "")
-            // No build deletes yet (`CalendarEditing.isAvailable`), so the fixtures draw none.
-            case .deleteEvent, .editEvent, .duplicateEvent: .hidden
+            case .deleteEvent, .editEvent, .duplicateEvent: offersChanges ? .shown(help: "") : .hidden
             }
         }
 

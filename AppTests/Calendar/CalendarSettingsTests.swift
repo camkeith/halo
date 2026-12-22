@@ -8,6 +8,27 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite struct CalendarSettingsTests {
+    /// The switch shows only in a build that may change calendars, needs full access and is what a change waits for
+    /// (add-calendar-editing 1.15).
+    @Test func theChangeSwitchNeedsABuildThatCanChangeCalendarsAndFullAccess() async throws {
+        let title = "Add and change events"
+        let off = try AccessFixture(authorization: .fullAccess)
+        defer { off.close() }
+        try #require(await eventually { off.service.access == .fullAccess })
+        #expect((off.button(titled: title) != nil) == CalendarEditing.isAvailable)
+
+        let on = try AccessFixture(authorization: .denied, editingAvailable: true)
+        defer { on.close() }
+        try #require(await eventually { on.button(titled: title) != nil })
+        #expect(on.button(titled: title)?.isEnabled == false)
+        on.backend.database.setAuthorization(.fullAccess)
+        await on.service.checkAccess()
+        try #require(await eventually { on.button(titled: title)?.isEnabled == true })
+        #expect(!on.section.settings.editing)
+        try #require(on.button(titled: title)).performClick(nil)
+        #expect(await eventually { on.section.settings.editing })
+    }
+
     @Test func settingsCanGrantCalendarAccessAfterDismissingTheBanner() async throws {
         let fixture = try AccessFixture(authorization: .notDetermined)
         defer { fixture.close() }
@@ -386,7 +407,7 @@ import Testing
 
         init(
             authorization: CalendarAccessState, calendar: Calendar = .current,
-            haloSources: [any CalendarHaloItemSource] = []
+            haloSources: [any CalendarHaloItemSource] = [], editingAvailable: Bool? = nil
         ) throws {
             let database = FakeCalendarDatabase(authorization: authorization)
             database.add(CalendarModelHarness.event("review", day: 9, hour: 11))
@@ -404,6 +425,7 @@ import Testing
                 clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)),
                 router: CalendarDefaultRouter(workspace: workspace, library: library),
                 datePicker: SystemCalendarDatePickerProvider(), calendar: calendar)
+            if let editingAvailable { section.isEditingAvailable = { editingAvailable } }
             var sources = SettingsWindowTests.sources(.init())
             sources.calendar = section
             controller = SettingsWindowController(sources: sources)
