@@ -125,6 +125,40 @@ import Testing
         #expect(harness.loader.loads.withLock { $0 }.isEmpty)
     }
 
+    /// What an Ask prompt leaves goes when the app says that text was removed, and when the app can no longer say it.
+    @Test(arguments: [true, false]) func whatIsKeptGoesWithASignalOrTheConnection(signal: Bool) async throws {
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: HaloLLMServiceXPC.self)
+        connection.activate()
+        defer { connection.invalidate() }
+        let proxy = try #require(connection.remoteObjectProxy as? any HaloLLMServiceXPC)
+        proxy.setDictationGuard(held: false, sequence: 0)
+        _ = await harness.manager.activate(ActivateRequest(spec: spec4B))
+        // Long enough to keep a whole step.
+        var request = LLMRequest(
+            role: .agent, messages: userMessage(String(repeating: "a", count: 1_200)), maxTokens: 4)
+        request.removals = 0
+        let data = try request.jsonData()
+        _ = await withCheckedContinuation { continuation in
+            proxy.generate(data) { continuation.resume(returning: $0) }
+        }
+        let manager = harness.manager
+        #expect(await !manager.keepsNothing)
+        if signal {
+            let reply = await withCheckedContinuation { continuation in
+                proxy.textRemoved(count: 1) { continuation.resume(returning: $0) }
+            }
+            guard case .value = try LLMReply<LLMAck>(jsonData: reply) else {
+                Issue.record("the signal was not confirmed")
+                return
+            }
+            #expect(await manager.keepsNothing)
+        } else {
+            connection.invalidate()
+            await eventually("a lost connection kept the owner's text") { await manager.keepsNothing }
+        }
+    }
+
     @Test func embeddingsReplyUnsupportedRole() async throws {
         await #expect(throws: LLMServiceError.unsupportedRole) {
             try await self.client.generate(

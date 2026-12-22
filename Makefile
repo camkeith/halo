@@ -26,7 +26,7 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
+	dev-signing dev-signing-remove snapshots catalog llm-latency site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
@@ -227,6 +227,18 @@ catalog:
 		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
 		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
+
+# Maintainers only, never in CI: the same optimized Debug build, then the service's latency bench on one installed
+# tier default, REPEATS times, as JSON lines in build/llm-latency/. Only the runs hold LOCK, the gate's, never the build.
+# Compare two builds with Evals/llm-gate/latency.py compare.
+MODEL ?= mlx-community/Qwen3.5-4B-MLX-4bit
+REPEATS ?= 5
+llm-latency:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: the latency bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	@mkdir -p build/llm-latency
+	$(PYTHON) -I Evals/llm-gate/latency.py run $(LLM_SERVICE) --model $(MODEL) --repeats $(REPEATS) \
+		--lock $(LOCK) --out build/llm-latency/$(notdir $(MODEL)).jsonl
 
 # The dictation load gate (add-dictation-cleanup D13, synthesis D21): an optimized Debug build, three spoken fixtures,
 # then G0_PAIRS ABBA pairs of idle and G0_LOAD dictations into Halo's own G0 Target window and the gate report. It
@@ -440,12 +452,13 @@ site-build:
 site-preview: site-build
 	cd website && $(ASTRO) preview --host 127.0.0.1 --port 8787
 
-# Tokens, build, types and Scripts/site-check.py over website/dist; every step runs, the target fails if any did (D40).
+# Tokens, build, types, the Node tests and Scripts/site-check.py over website/dist; every step runs, the target fails if any did (D40).
 site-check:
 	@status=0; \
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(MAKE) --no-print-directory site-build || status=1; \
 	(cd website && $(ASTRO) check --minimumFailingSeverity hint) || status=1; \
+	(cd website && node --test tests/*.test.mjs) || status=1; \
 	SITE_URL=$(SITE_URL) $(PYTHON) -I Scripts/site-check.py || status=1; \
 	exit $$status
 

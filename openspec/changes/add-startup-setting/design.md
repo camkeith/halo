@@ -10,3 +10,8 @@
 ## Risks
 
 - The login event flag can only be proven by a real logout and login (task 3.3). If macOS omits the flag, Halo opens its window as before.
+- The quiet login route lives in the interim composition (`#if !HALO_DISTRIBUTION`). The shipping lane's
+  `applicationDidFinishLaunching` calls `showMainWindow()` with no route decision, and today it never runs:
+  `AppLaunch.prepareShipping()` passes no composition, so a `HALO_DISTRIBUTION` launch exits before AppKit starts.
+  `add-release-pipeline` must carry `LaunchRoute.openedAtLogin` and `showsWindow` into that composition when it
+  builds one, or a shipping build will open its window at login again.

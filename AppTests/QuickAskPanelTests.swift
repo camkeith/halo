@@ -842,16 +842,17 @@ import Testing
 
         let event = key("n", code: 45, flags: [.option, .command], in: window)
         if let panel = quickAsk?.panel {
+            let content = try #require(panel.contentView)
+            func button() -> NSButton? {
+                allViews(in: content).compactMap { $0 as? NSButton }.first {
+                    $0.toolTip == "New Chat (⌥⌘N)" && $0.isEnabled
+                }
+            }
+            // The shortcut belongs to the same button: pressed before it is enabled, a slow Mac drops it.
+            try await wait(in: panel) { button() != nil }
             if keyboard {
                 try #require(panel.performKeyEquivalent(with: event), "Quick Ask did not handle Option-Command-N")
             } else {
-                let content = try #require(panel.contentView)
-                func button() -> NSButton? {
-                    allViews(in: content).compactMap { $0 as? NSButton }.first {
-                        $0.toolTip == "New Chat (⌥⌘N)" && $0.isEnabled
-                    }
-                }
-                try await wait(in: panel) { button() != nil }
                 try #require(button()).performClick(nil)
             }
             #expect(quickAsk?.chatID == nil)

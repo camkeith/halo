@@ -103,6 +103,7 @@ import Testing
                 LLMMessage(role: .tool, content: "[4] Harbor plan"),
             ], maxTokens: 2_048)
         request.tools = [tool]
+        request.removals = 3
         try Self.roundTrip(request)
         #expect(try LLMRequest(jsonData: request.jsonData()).tools?.first?.parameters == tool.parameters)
 

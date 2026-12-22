@@ -72,7 +72,7 @@ import HaloPlatform
             history.settledWithFieldGroup(id, outcome, group)
             guard let self, let replacements = self.pending.removeValue(forKey: id) else { return }
             switch outcome {
-            case .cancelled, .discarded: return
+            case .cancelled, .discarded, .command: return
             case .inserted, .failed: break
             }
             guard let store = self.store else { return }
