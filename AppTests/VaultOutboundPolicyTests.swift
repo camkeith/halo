@@ -71,8 +71,8 @@ import Testing
         let review = try #require(coordinator.prepare(picked: picked, protecting: [library, destination]))
         await review.value
         #expect(coordinator.phase == .review)
-        let applied = try #require(coordinator.start(trustingText: false, verifyRecovery: { true }))
-        await applied.value
+        let applied = coordinator.start(trustingText: false, verifyRecovery: { true })
+        await (try #require(applied)).value
         #expect(coordinator.phase == .completed)
         #expect(try await store.vaultImportTitleKeys() == ["trip", "other"])
 

@@ -4,8 +4,8 @@ import Testing
 @testable import HaloData
 
 /// Task 4.1's remaining clauses over the shared derived-data generation boundary: an explicit Redact around the
-/// final fence, and the WAL lifetime of a bounded projection read. Memory pressure is not asserted here: no shed
-/// path exists in this boundary (see design.md, Lead decisions 2026-12-21, O10).
+/// final fence, and the WAL lifetime of a bounded projection read. Memory pressure is not asserted here: this
+/// boundary has no path that sheds work, and whether it gets one is the lead's to decide (tasks.md 4.1).
 @Suite struct VaultProjectionTests {
     /// Meetings are outside both vault outputs (D6, D8), so the assertion is the boundary itself: an erasure that
     /// Halo promises is final must revoke a projection prepared before it, and its staged plaintext must never
@@ -43,13 +43,16 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: visible.path))
         #expect(try await store.meetingSegments(id: meeting).map(\.text) == ["Keep"])
-        // Only a fresh projection may publish, and it carries the surviving note.
+        // Only a projection read after the erasure may publish, and it still carries the surviving note.
         let fresh = try await store.vaultExportGeneration()
         #expect(fresh != token)
+        let restaged = fixture.support.appending(path: "restaged-projection")
+        let bodies = try await store.vaultNoteExportPage().map(\.body)
+        try Data(bodies.joined().utf8).write(to: restaged)
         try await store.publishVaultExport(generation: fresh) {
-            try FileManager.default.moveItem(at: staged, to: visible)
+            try FileManager.default.moveItem(at: restaged, to: visible)
         }
-        #expect(try Data(contentsOf: visible) == Data(secret.utf8))
+        #expect(try String(contentsOf: visible, encoding: .utf8) == "still exportable")
         await store.close()
     }
 
