@@ -574,7 +574,8 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         for case .prefill(let runner, let tokens) in h.log.all.dropFirst(before) { read[runner, default: 0] += tokens }
         #expect(read.values.contains(whole))
         #expect(await !manager.keepsNothing)
-        #expect(clock.sleeperCount == 1)
+        // The timer's task reaches the clock a moment after the reply returns.
+        await eventually("the reply did not start the five minutes again") { clock.sleeperCount == 1 }
     }
 
     /// Audit run-2: a lone question that dictation holds before its first step when the five minutes run out has
@@ -769,6 +770,32 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         try await Task.sleep(for: .milliseconds(50))
         await manager.cancel(requestID: request.id)
         #expect(try await job.value.finish == .cancelled)
+    }
+
+    /// A request takes three hops to reach the manager and its cancel one, so Stop pressed right after Return can
+    /// arrive first. The job still ends cancelled instead of writing to its token limit (add-voice-commands build
+    /// note 52).
+    @Test func aCancelThatArrivesBeforeItsJobStillEndsIt() async throws {
+        let h = try await Harness()
+        h.loader.reply.withLock { $0 = Array(repeating: 120, count: 1_000) }
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let request = LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 1_000)
+        await h.manager.cancel(requestID: request.id)
+        let result = try await h.manager.generate(request)
+        #expect(result.finish == .cancelled)
+        // It is used once: the next request with another id runs.
+        let next = try await h.manager.generate(LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 4))
+        #expect(next.finish != .cancelled)
+    }
+
+    @Test func anEarlyCancelExpires() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let request = LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 4)
+        await h.manager.cancel(requestID: request.id)
+        clock.advance(by: ModelManager.earlyCancelLifetime)
+        #expect(try await h.manager.generate(request).finish != .cancelled)
     }
 
     @Test func noSelectionIsALoadFailure() async throws {

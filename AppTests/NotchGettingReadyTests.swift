@@ -48,4 +48,24 @@ import Testing
         rig.host.writingIsSlow()
         #expect(rig.announcements.texts.isEmpty)
     }
+
+    /// A voice command, also when Control joined late: the word replaces the destination and the timer
+    /// (add-voice-commands D14).
+    @Test func aCommandIsNamedOnTheNotch() {
+        let rig = NotchRig(gettingReady: { false })
+        let session = UUID()
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+        #expect(rig.canvas.commits.last?.content.trailing != .text("Command"))
+        rig.update { $0.isCommand = true }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("Command"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue == "Listening for a command")
+        rig.update { $0.state = .finalizing(sessionID: session) }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("Command"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue == "Recognizing your command")
+        rig.update {
+            $0.state = .idle
+            $0.isCommand = false
+        }
+        #expect(rig.canvas.commits.last?.content.trailing == nil)
+    }
 }
