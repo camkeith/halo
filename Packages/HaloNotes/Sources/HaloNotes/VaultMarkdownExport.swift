@@ -34,10 +34,13 @@ public struct VaultExportAttachment: Sendable, Equatable {
 public struct VaultExportFile: Sendable, Equatable {
     public var path: String
     public var bytes: Data
+    /// Links to an exported note or attachment that the file still has as the note wrote them.
+    public var linksLeftAsWritten: Int
 
-    public init(path: String, bytes: Data) {
+    public init(path: String, bytes: Data, linksLeftAsWritten: Int = 0) {
         self.path = path
         self.bytes = bytes
+        self.linksLeftAsWritten = linksLeftAsWritten
     }
 }
 
@@ -67,8 +70,10 @@ public enum VaultMarkdownExport {
         let placed = try placements(notes, name: name)
         return placed.flatMap { item in
             let rewritten = rewrite(item.note.body, from: item.path, notes: placed)
-            let text = FrontMatterEditor.setValue(.scalar(item.note.id), for: "halo-id", in: rewritten)
-            return [VaultExportFile(path: item.path, bytes: Data(text.utf8))] + item.attachments.map(\.file)
+            let text = FrontMatterEditor.setValue(.scalar(item.note.id), for: "halo-id", in: rewritten.text)
+            let file = VaultExportFile(
+                path: item.path, bytes: Data(text.utf8), linksLeftAsWritten: rewritten.linksLeft)
+            return [file] + item.attachments.map(\.file)
         }.sorted { $0.path < $1.path }
     }
 
@@ -100,7 +105,7 @@ public enum VaultMarkdownExport {
                     throw VaultExportError.duplicateOccurrence
                 }
             }
-            let rewritten = rewrite(body) { link in
+            let rewritten = rewrite(body, stored: Set(targets.keys)) { link in
                 switch targets[link.range] {
                 case .note(let id):
                     return notePaths[id].map { relative(from: source, to: $0, droppingMarkdownExtension: true) }
@@ -110,8 +115,9 @@ public enum VaultMarkdownExport {
                     return nil
                 }
             }
-            let text = FrontMatterEditor.setValue(.scalar(noteID), for: "halo-id", in: rewritten)
-            return VaultExportFile(path: source, bytes: Data(text.utf8))
+            let text = FrontMatterEditor.setValue(.scalar(noteID), for: "halo-id", in: rewritten.text)
+            return VaultExportFile(
+                path: source, bytes: Data(text.utf8), linksLeftAsWritten: rewritten.linksLeft)
         }
     }
 
@@ -207,7 +213,9 @@ public enum VaultMarkdownExport {
         return mapped
     }
 
-    private static func rewrite(_ body: String, from source: String, notes: [Placed]) -> String {
+    private static func rewrite(
+        _ body: String, from source: String, notes: [Placed]
+    ) -> (text: String, linksLeft: Int) {
         let attachments = notes.flatMap(\.attachments).map(\.file)
         return rewrite(body) { link in
             guard let target = linkTarget(link) else { return nil }
@@ -221,11 +229,23 @@ public enum VaultMarkdownExport {
         }
     }
 
-    private static func rewrite(_ body: String, destination: (Link) -> String?) -> String {
+    /// `stored` holds the ranges the library recorded for the body's links. One that no link has was recorded by an
+    /// older parser that misplaced Markdown links, so another link could have it by chance: then no Markdown link of
+    /// the body is rewritten.
+    private static func rewrite(
+        _ body: String, stored: Set<NSRange> = [], destination: (Link) -> String?
+    ) -> (text: String, linksLeft: Int) {
         let units = Array(body.utf16)
+        let links = HaloMarkdown.parse(body).links
+        let misplaced = stored.subtracting(links.map(\.range)).count
+        var linksLeft = misplaced
         var edits: [(range: NSRange, replacement: String)] = []
-        for link in HaloMarkdown.parse(body).links {
-            guard link.scheme == nil, var written = destination(link), safe(written) else { continue }
+        for link in links {
+            guard link.scheme == nil, var written = destination(link) else { continue }
+            guard safe(written), link.holdsTarget(in: units), misplaced == 0 || link.syntax == .wikilink else {
+                linksLeft += 1
+                continue
+            }
             if link.syntax == .wikilink {
                 if link.target.lowercased().hasSuffix(".md"), !written.lowercased().hasSuffix(".md") {
                     written += ".md"
@@ -234,12 +254,18 @@ public enum VaultMarkdownExport {
                     written = LinkRewriter.quoted(written, before: link.range.location, in: units)
                 }
                 edits.append((link.targetRange, written))
-            } else if link.syntax == .markdown, link.targetRange != link.range {
+            } else {
                 let fragment = link.target.split(separator: "#", maxSplits: 1).dropFirst().first.map { "#\($0)" } ?? ""
-                edits.append((link.targetRange, percent(written) + fragment))
+                let replacement = percent(written) + fragment
+                let angled = units[link.targetRange.location - 1] == Unit.lessThan
+                if Link.destination(replacement, angled: angled) == replacement {
+                    edits.append((link.targetRange, replacement))
+                } else {
+                    linksLeft += 1
+                }
             }
         }
-        return VaultLinks.rewriting(edits, in: body).text
+        return (VaultLinks.rewriting(edits, in: body).text, linksLeft)
     }
 
     private static func unique(_ notes: [Placed], matching target: String) -> Placed? {

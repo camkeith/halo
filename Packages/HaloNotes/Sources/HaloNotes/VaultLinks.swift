@@ -165,7 +165,9 @@ public enum VaultLinks {
                     edits.append(replacement)
                     pending.append((replacement.range, target, .resolved(title)))
                 } else {
-                    pending.append((link.targetRange, target, .unresolved))
+                    // A misplaced link can have an empty target range, which names no link to the store.
+                    let range = link.targetRange.length > 0 ? link.targetRange : link.range
+                    pending.append((range, target, .unresolved))
                 }
             case .tied:
                 pending.append((link.targetRange, target, .tied))
@@ -210,7 +212,7 @@ public enum VaultLinks {
     private static func escapedReplacement(
         _ link: Link, title: String, units: [UInt16]
     ) -> (range: NSRange, replacement: String)? {
-        guard !title.isEmpty else { return nil }
+        guard !title.isEmpty, link.holdsTarget(in: units) else { return nil }
         switch link.syntax {
         case .autolink, .url:
             return nil
@@ -225,15 +227,13 @@ public enum VaultLinks {
             }
             return (link.targetRange, escaped)
         case .markdown:
-            if link.targetRange == link.range { return nil }
             let (path, fragment) = splitFragment(link.target)
             let decoded = path.removingPercentEncoding ?? path
             let written = withExtension(title, matching: decoded)
-            let angled =
-                link.targetRange.location > 0
-                && units[link.targetRange.location - 1] == Unit.lessThan
-            let encoded = angled ? angleSafe(written) : percentEncode(written)
-            return (link.targetRange, encoded + fragment)
+            let angled = units[link.targetRange.location - 1] == Unit.lessThan
+            let replacement = (angled ? angleSafe(written) : percentEncode(written)) + fragment
+            guard Link.destination(replacement, angled: angled) == replacement else { return nil }
+            return (link.targetRange, replacement)
         }
     }
 

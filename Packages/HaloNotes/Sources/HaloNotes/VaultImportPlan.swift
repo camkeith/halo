@@ -173,9 +173,11 @@ public enum VaultImportPlanner {
             let paths = (byNote[note.path] ?? []).map(\.path)
             guard !paths.isEmpty else { return note }
             let index = VaultLinks.SourceIndex(paths)
+            let units = Array(note.body.utf16)
             let attachmentRanges = Set(
                 HaloMarkdown.parse(note.body).links.compactMap { link -> NSRange? in
-                    guard let target = VaultLinks.resolvableTarget(link),
+                    // A link the import leaves as written stays among the unresolved ones.
+                    guard link.holdsTarget(in: units), let target = VaultLinks.resolvableTarget(link),
                         case .note = index.resolveAttachment(target, from: note.path, syntax: link.syntax)
                     else { return nil }
                     return link.targetRange
