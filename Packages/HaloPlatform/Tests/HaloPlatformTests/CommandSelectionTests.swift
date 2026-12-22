@@ -201,6 +201,16 @@ import Testing
             }
             #expect(proof.target.app == Self.mail && proof.text == text && proof.range?.lowerBound == 4)
         }
+        // A message being read has no place for a draft, but a selection in it can still be read.
+        ax.setFocus(Self.element(role: "AXWebArea"))
+        ax.setSelection(Self.cursor(at: 0), token: Self.field)
+        #expect(await read(Self.mail, ax) == .refused(.noTextField))
+        ax.setSelection(Self.message, token: Self.field)
+        guard case .selected = await read(Self.mail, ax) else {
+            Issue.record("a selection needs no text field")
+            return
+        }
+        ax.setFocus(Self.element())
         ax.setSelection(SelectionRead(text: "", isTooLong: true, range: 0..<70_000, bounds: nil), token: Self.field)
         #expect(await read(Self.mail, ax) == .refused(.tooLong))
         ax.setSelection(nil, token: Self.field)
@@ -354,6 +364,29 @@ import Testing
         #expect(await caret(proof, ax) == nil)
         ax.setFocus(Self.element(subrole: "AXSecureTextField"))
         #expect(await caret(proof, ax) == nil)
+        #expect(ax.textReads == reads)
+    }
+
+    /// In a web page a rebuilt element of the same kind passes, and another kind of field in the same window does not:
+    /// with nothing selected there is no text to tell them apart.
+    @Test func aDraftInAWebPageStaysInItsKindOfField() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element(web: true))
+        ax.setSelection(Self.cursor(at: 4), token: Self.field)
+        let proof = try await emptyProof(ax, app: Self.safari)
+        let rebuilt = ElementToken(rawValue: 12)
+        ax.setSelection(Self.cursor(at: 0), token: rebuilt)
+        ax.setFocus(Self.element(rebuilt, web: true))
+        #expect(await caret(proof, ax, app: Self.safari)?.target.element?.token == rebuilt)
+        let reads = ax.textReads
+        for other in [
+            Self.element(rebuilt, role: "AXTextField", web: true),
+            Self.element(rebuilt, subrole: "AXSearchField", web: true),
+            Self.element(rebuilt, web: true, window: ElementToken(rawValue: 21)),
+        ] {
+            ax.setFocus(other)
+            #expect(await caret(proof, ax, app: Self.safari) == nil)
+        }
         #expect(ax.textReads == reads)
     }
 

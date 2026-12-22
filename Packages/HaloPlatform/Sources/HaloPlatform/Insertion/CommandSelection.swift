@@ -17,6 +17,8 @@ public enum CommandSelection {
         case unreadable
         /// The selection is over `SelectionRead.maximumBytes`.
         case tooLong
+        /// Nothing is selected, and the focus is on no text field that could take a draft, such as a page being read.
+        case noTextField
     }
 
     /// What the command read, and from where. Held in memory only, for as long as the panel or its Undo.
@@ -65,7 +67,8 @@ public enum CommandSelection {
         guard let read = await accessibility.selection(token: element.token) else { return .refused(.unreadable) }
         guard !read.isTooLong else { return .refused(.tooLong) }
         let proof = Proof(target: target, text: read.text, range: read.range, bounds: read.bounds)
-        return isBlank(read.text) ? .empty(proof) : .selected(proof)
+        guard isBlank(read.text) else { return .selected(proof) }
+        return target.hasTextField ? .empty(proof) : .refused(.noTextField)
     }
 
     private static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
@@ -86,14 +89,17 @@ public enum CommandSelection {
 
     /// Just before Halo inserts a draft: the same field, by `recheck`'s rule, with still nothing selected in it. The
     /// cursor may have moved since the command began, and the draft goes where it is now, so the fresh proof says
-    /// where Undo finds it. Nil for another field, or when text is selected there: a draft never replaces text.
+    /// where Undo finds it. Nil for another field, or when text is selected there: a draft never replaces text. In web
+    /// content no selected text tells two fields of one window apart, so a rebuilt element must be of the same kind: a
+    /// draft for a message body never lands in the subject line.
     @MainActor public static func caret(
         _ proof: Proof, app: FrontmostApp?, accessibility: any AccessibilityClient,
         typingAllowed: @MainActor (FrontmostApp) -> Bool, ownWindow: OwnWindowText = .live
     ) async -> Proof? {
         guard let fresh = await sameField(proof, app: app, accessibility, typingAllowed, ownWindow),
-            let token = fresh.element?.token, let read = await accessibility.selection(token: token),
-            !read.isTooLong, isBlank(read.text)
+            let element = fresh.element, let before = proof.target.element,
+            element.token == before.token || (element.role == before.role && element.subrole == before.subrole),
+            let read = await accessibility.selection(token: element.token), !read.isTooLong, isBlank(read.text)
         else { return nil }
         return Proof(target: fresh, text: read.text, range: read.range, bounds: read.bounds)
     }
