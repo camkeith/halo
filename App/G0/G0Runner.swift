@@ -29,12 +29,15 @@
         private let vaultGate: NotesWorkGate
         private let capture = FixtureCapture()
         private var vaultMeter: VaultG0Meter?
+        /// Set for `brain-saturated`, whose progress is counted from the moment the press closed the gate.
+        private var brain: BrainLoad?
 
         private init(plan: G0Plan) {
             self.plan = plan
             let gate = NotesWorkGate()
             vaultGate = gate
-            keys = FixtureKeySource(workAdmission: plan.vaultMode == nil ? nil : gate.workAdmission)
+            keys = FixtureKeySource(
+                workAdmission: plan.vaultMode == nil && !plan.yieldsToGate ? nil : gate.workAdmission)
         }
 
         static func runIfRequested() -> Bool {
@@ -98,12 +101,23 @@
             }
 
             let controller = makeController(defaults: defaults)
+            if plan.yieldsToGate {
+                // The shipping wiring (`AppDelegate`): a press closes the gate before background work can start again.
+                controller.onBackgroundWorkSignal = { [weak self, gate = vaultGate] signal in
+                    gate.receive(signal)
+                    if case .keyDown = signal { self?.brain?.keyWentDown() }
+                }
+                controller.onBackgroundInputDrained = { [gate = vaultGate] in gate.inputDrained() }
+            }
             target.show()
             controller.startListening()
             defer { controller.stopListening() }
             var signals = controller.signals().makeAsyncIterator()
 
-            let load = G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples) ?? IdleLoad()
+            let load =
+                G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples, gate: vaultGate)
+                ?? IdleLoad()
+            brain = load as? BrainLoad
             let idle = IdleLoad()
             for trial in trials {
                 let fixture = fixtures[trial.fixture]
@@ -118,14 +132,18 @@
                     target.trialRefusal()
                 }
                 let settled = try await Self.nextSettled(&signals)
+                let loaded = trial.underLoad ? brain : nil
+                await loaded?.waitUntilResumed()
+                let progress = loaded?.progress(pair: trial.pair)
                 await condition.stop()
                 let codes = DictationController.codes(settled.outcome)
                 let line = G0Line.Trial(
                     pair: trial.pair, condition: condition.name, fixture: fixture.name,
                     endToInsertMs: settled.milliseconds,
                     outcome: codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)",
-                    cleanup: settled.cleanupModel)
+                    cleanup: settled.cleanupModel, samples: fixture.samples.count)
                 var text = G0Line.encode(line)
+                if let progress { text += G0Line.encode(progress) }
                 for step in condition.steps() {
                     text += G0Line.encode(G0Line.Step(condition: condition.name, stepMs: step))
                 }

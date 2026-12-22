@@ -21,6 +21,12 @@ The gate: at least 200 measured trials (pairs) in every condition, every load p5
 times the idle p50, every condition's p95 at most 500 ms, and the p99 background step at most
 150 ms when steps exist.
 
+`brain-saturated` (add-knowledge-graph 5.4) adds one line per loaded trial with how far the graph's and
+the retrieval index's work came before the key, while the gate was held and after it opened, and more
+clauses: complete ABBA pairs over the same audio, every trial inserted, both producers at work around
+every dictation, a paired bootstrap bound of the p50 ratio, and the bars of the Mac's own tier. A Mac
+without a bar is pending, never a pass.
+
 `selftest` checks the percentile and each gate clause on in-memory cases, then the committed
 samples in testdata/. Standard library only, Python 3.9 or later.
 """
@@ -38,6 +44,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 IDLE = "idle"
+BRAIN = "brain-saturated"
 MIN_PAIRS = 200
 # The p50 ratio limit 105 / 100, compared by cross-multiplying so that exactly 1.05 passes.
 RATIO_NUMERATOR = 105
@@ -75,6 +82,8 @@ def load_lines(path: Path) -> Tuple[Dict[str, List[float]], Dict[str, List[float
             raise SystemExit(f"error: {path}:{number}: no condition")
         if condition.startswith("vault-") or "runID" in row:
             raise SystemExit("error: Vault observations require vault-report with their original plan")
+        if condition == BRAIN and "graph" in row:
+            continue  # a progress line, which only the brain clauses read
         if "stepMs" in row:
             steps.setdefault(condition, []).append(float(row["stepMs"]))
             continue
@@ -125,6 +134,117 @@ def gate(trials: Dict[str, List[float]], steps: Dict[str, List[float]]) -> List[
     return results
 
 
+def brain_bars(chip: str, memory_bytes: int):
+    """Loaded p50 and p95 limits in ms for this Mac, or None when the project has no bar for it (O4c)."""
+    gib = round(memory_bytes / 2**30)
+    name = chip.split()
+    if len(name) == 3 and name[0] == "Apple" and name[2] in ("Pro", "Max") and gib >= 16:
+        return 300.0, 500.0
+    if name == ["Apple", "M1"] and gib == 8:
+        return 700.0, None
+    if len(name) == 2 and name[0] == "Apple" and name[1].startswith("M") and gib == 16:
+        return None, 500.0
+    return None
+
+
+def brain_gate(path: Path) -> List[Tuple[str, bool, str]]:
+    """The clauses that only `brain-saturated` has. Rows are read in file order: the order is part of the evidence."""
+    legs, markers = [], []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        row = json.loads(line, object_pairs_hook=unique_object)
+        if "graph" in row:
+            markers.append((number, len(legs), row))
+        elif "stepMs" not in row:
+            legs.append(row)
+    results: List[Tuple[str, bool, str]] = []
+
+    def clause(name, check):
+        try:
+            detail = check()
+        except (KeyError, TypeError, ValueError) as error:
+            results.append((name, False, str(error) or type(error).__name__))
+        else:
+            results.append((name, True, detail))
+
+    def order():
+        require(legs and len(legs) % 2 == 0, "incomplete pairs")
+        audio = {}
+        for index, row in enumerate(legs):
+            pair, leg = divmod(index, 2)
+            wanted = BRAIN if leg != pair % 2 else IDLE
+            require(count(row["pair"]) == pair and row["condition"] == wanted, f"leg {index} is not the ABBA leg")
+            require(count(row["samples"]) > 0, "a trial without its sample count")
+            require(audio.setdefault(row["fixture"], row["samples"]) == row["samples"], "a fixture changed length")
+            if leg:
+                require(row["fixture"] == legs[index - 1]["fixture"], f"pair {pair} played two fixtures")
+        require(len(set(audio.values())) >= 2, "one fixture length does not show a short and a long hold")
+        return f"{len(legs) // 2} ABBA pairs over {len(audio)} fixtures"
+
+    def measured():
+        for index, row in enumerate(legs):
+            require(row["outcome"] == "inserted" and count(row["endToInsertMs"]) > 0, f"leg {index} was not inserted")
+        return "every trial inserted its words"
+
+    def overlap():
+        loaded = [index for index, row in enumerate(legs) if row["condition"] == BRAIN]
+        # A marker follows its own trial, so one that stands elsewhere is not evidence for it.
+        require([position - 1 for _, position, _ in markers] == loaded, "a loaded trial without its own progress line")
+        for _, position, row in markers:
+            fields(row, ("condition", "pair", "graph", "retrieval", "chip", "memoryBytes"))
+            require(row["condition"] == BRAIN and row["pair"] == legs[position - 1]["pair"], "progress of another trial")
+            for producer in ("graph", "retrieval"):
+                marker = row[producer]
+                fields(marker, ("before", "held", "after"))
+                require(count(marker["before"]) > 0, f"pair {row['pair']}: {producer} did nothing before the key")
+                require(count(marker["held"]) <= 1, f"pair {row['pair']}: {producer} went on while the gate was held")
+                require(count(marker["after"]) > 0, f"pair {row['pair']}: {producer} did not go on afterwards")
+        return "graph and retrieval both worked around every dictation"
+
+    def paired():
+        idle = [ms(row["endToInsertMs"]) for row in legs if row["condition"] == IDLE]
+        loaded = [ms(row["endToInsertMs"]) for row in legs if row["condition"] == BRAIN]
+        require(idle and len(idle) == len(loaded), "incomplete pairs")
+        # Both lists are in pair order, which the order clause checks.
+        upper = bootstrap_upper(idle, loaded)
+        require(upper <= RATIO_NUMERATOR / RATIO_DENOMINATOR, f"95% upper bound {upper:.3f} (limit 1.05)")
+        return f"95% upper bound {upper:.3f} (limit 1.05)"
+
+    def hardware():
+        macs = {(row["chip"], count(row["memoryBytes"])) for _, _, row in markers}
+        require(len(macs) == 1, "one run is one Mac")
+        chip, memory = macs.pop()
+        bars = brain_bars(chip, memory)
+        require(bars is not None, f"pending: no bar for {chip} with {round(memory / 2**30)} GB")
+        loaded = [ms(row["endToInsertMs"]) for row in legs if row["condition"] == BRAIN]
+        require(loaded, "no loaded trial")
+        texts = []
+        for p, limit in zip((50, 95), bars):
+            value = percentile(loaded, p)
+            if limit is not None:
+                require(value <= limit, f"{chip}: loaded p{p} {value:.0f} ms (limit {limit:.0f})")
+                texts.append(f"p{p} {value:.0f} of {limit:.0f} ms")
+        return f"{chip}: loaded {', '.join(texts)}"
+
+    for name, check in (("order", order), ("measured", measured), ("overlap", overlap), ("bootstrap", paired),
+                        ("tier", hardware)):
+        clause(name, check)
+    return results
+
+
+def gate_with_brain(path: Path, trials, steps) -> List[Tuple[str, bool, str]]:
+    results = gate(trials, steps)
+    if BRAIN not in trials:
+        return results
+    brain = brain_gate(path)
+    # The M1 8 GB tier has its own p50 bar and none for the p95, so the shared 500 ms does not decide it.
+    chips = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if '"graph"' in line]
+    if chips and brain_bars(str(chips[0].get("chip")), int(chips[0].get("memoryBytes", 0))) == (700.0, None):
+        results = [result for result in results if result[0] != "p95"]
+    return results + brain
+
+
 def report(path: Path) -> int:
     trials, steps, unmeasured = load_lines(path)
     print(f"{'condition':<12}{'n':>6}{'p50':>10}{'p95':>10}{'p99':>10}")
@@ -139,7 +259,7 @@ def report(path: Path) -> int:
         print(f"steps {name}: n {len(values)}, p99 {percentile(values, 99):.1f} ms")
     if unmeasured:
         print(f"unmeasured trials (no endToInsertMs): {unmeasured}")
-    results = gate(trials, steps)
+    results = gate_with_brain(path, trials, steps)
     for clause, passed, detail in results:
         print(f"{'ok' if passed else 'FAIL'} g0 {clause}: {detail}")
     failed = [clause for clause, passed, _ in results if not passed]
@@ -491,6 +611,7 @@ def selftest() -> int:
     if problems:
         return 1
     runpy.run_path(str(HERE / "vault_checker_tests.py"))["check"](sys.modules[__name__])
+    runpy.run_path(str(HERE / "brain_checker_tests.py"))["check"](sys.modules[__name__])
     print("ok g0-check")
     return 0
 

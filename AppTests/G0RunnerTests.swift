@@ -220,6 +220,88 @@
             #expect(try await load.prepare() == ids)
         }
 
+        /// The graph's half of `brain-saturated` (add-knowledge-graph 5.4) finds names, links invitations and goes on
+        /// after its queue ran dry. It waits while the gate is held.
+        @Test func graphLoadDoesTheGraphsOwnWork() async throws {
+            let root = FileManager.default.temporaryDirectory.appending(path: "G0RunnerTests-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let gate = NotesWorkGate()
+            let load = GraphLoad(gate: gate, root: root, noteCount: 6, edits: 2)
+            await load.start()
+            try await waitFor(waitLimit(.seconds(60))) {
+                (try? await load.relations().isSuperset(of: [.mentions, .attended])) == true
+            }
+            #expect(!load.steps().isEmpty && load.steps().allSatisfy { $0 > 0 })
+            let session = UUID()
+            gate.keyDown(session)
+            // One step may still be running.
+            try await Task.sleep(for: .milliseconds(300))
+            let held = load.steps().count
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(load.steps().count <= held + 1)
+            gate.settled(session)
+            try await waitFor(waitLimit(.seconds(60))) { load.steps().count > held + 2 }
+            await load.stop()
+            let stopped = load.steps().count
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(load.steps().count == stopped)
+            await load.close()
+        }
+
+        /// Both producers are counted apart, so a load where one stands still cannot look like this one.
+        @Test func brainLoadCountsBothProducersAroundTheDictation() async throws {
+            let root = FileManager.default.temporaryDirectory.appending(path: "G0RunnerTests-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let gate = NotesWorkGate()
+            let graph = GraphLoad(gate: gate, root: root.appending(path: "graph"), noteCount: 6, edits: 2)
+            let words = WordIndexLoad(gate: gate, root: root.appending(path: "words"), noteCount: 6)
+            let load = BrainLoad(gate: gate, graph: graph, retrieval: words)
+            await load.start()
+            #expect(load.count.graph > 0 && load.count.retrieval > 0)
+            let session = UUID()
+            gate.keyDown(session)
+            load.keyWentDown()
+            try await Task.sleep(for: .milliseconds(200))
+            gate.settled(session)
+            await load.waitUntilResumed()
+            let progress = load.progress(pair: 7)
+            await load.stop()
+            #expect(progress.condition == "brain-saturated" && progress.pair == 7)
+            for marker in [progress.graph, progress.retrieval] {
+                #expect(marker.before > 0 && marker.after > 0)
+                #expect((0...1).contains(marker.held))
+            }
+            #expect(progress.memoryBytes > 0 && !progress.chip.isEmpty)
+            #expect(load.steps().count == graph.steps().count + words.steps().count)
+            await graph.close()
+            await words.close()
+        }
+
+        @Test func brainSaturatedNeedsTheRunsGate() throws {
+            #expect(G0Plan.makeLoad("brain-saturated") == nil)
+            #expect(G0Plan.makeLoad("brain-saturated", gate: NotesWorkGate())?.name == "brain-saturated")
+            let plan = try G0Plan.read(
+                Data(Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"brain-saturated\"").utf8))
+            #expect(plan.yieldsToGate)
+            #expect(try !G0Plan.read(Data(Self.planJSON.utf8)).yieldsToGate)
+            let line = G0Line.encode(
+                G0Line.Progress(
+                    condition: "brain-saturated", pair: 1, graph: .init(before: 3, held: 1, after: 2),
+                    retrieval: .init(before: 5, held: 0, after: 4), chip: "Apple M4 Max", memoryBytes: 8))
+            #expect(
+                line
+                    == #"{"chip":"Apple M4 Max","condition":"brain-saturated","graph":{"after":2,"before":3,"held":1},"#
+                    + #""memoryBytes":8,"pair":1,"retrieval":{"after":4,"before":5,"held":0}}"# + "\n")
+        }
+
+        private func waitFor(_ limit: Duration, _ done: () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + limit
+            while await !done() {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
         @Test func idleLoadHasNoSteps() async {
             let load = IdleLoad()
             await load.start()

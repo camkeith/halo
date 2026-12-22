@@ -4,7 +4,8 @@
     /// What one `make g0` run does (add-dictation-cleanup design.md D13), read from the absolute path after `-HaloG0`.
     /// `fixtures` are absolute paths of 16 kHz mono WAV files, used in turn by pair; `load` names the load condition
     /// (`spin`, `meeting` for a meeting recording with live captions (add-meeting-capture D20), `notes` for the notes
-    /// index (add-notes-editor D22), or `idle` for an idle-against-idle control run); `output` is the absolute JSON
+    /// index (add-notes-editor D22), `brain-saturated` for the graph's and the retrieval index's background work at
+    /// once (add-knowledge-graph 5.4), or `idle` for an idle-against-idle control run); `output` is the absolute JSON
     /// lines path.
     nonisolated struct G0Plan: Codable, Equatable, Sendable {
         var fixtures: [String]
@@ -25,6 +26,9 @@
             return G0VaultMode(rawValue: mode)
         }
 
+        /// The load parks at the work gate, so the run's dictations have to close it as the app's do.
+        var yieldsToGate: Bool { load == BrainLoad.condition }
+
         @MainActor static func read(_ data: Data) throws -> G0Plan {
             let plan = try JSONDecoder().decode(G0Plan.self, from: data)
             guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0 else {
@@ -42,12 +46,15 @@
             return plan
         }
 
-        @MainActor static let loads: Set<String> = ["spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams]
+        @MainActor static let loads: Set<String> = [
+            "spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams, BrainLoad.condition,
+        ]
 
         /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
-        /// records over `speech` with `fixture` on both tracks.
+        /// records over `speech` with `fixture` on both tracks. `brain-saturated` yields to `gate`, which the run's
+        /// dictations must drive.
         @MainActor static func makeLoad(
-            _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = []
+            _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = [], gate: NotesWorkGate? = nil
         ) -> (any G0Load)? {
             switch name {
             case "spin": SpinLoad()
@@ -55,6 +62,7 @@
             case "idle": IdleLoad(name: "control")
             case "meeting": speech.map { MeetingLoad(speech: $0, fixture: fixture) }
             case LLMConditionLoad.askTwoStreams: LLMConditionLoad(condition: LLMConditionLoad.askTwoStreams)
+            case BrainLoad.condition: gate.map { BrainLoad(gate: $0) }
             default: nil
             }
         }
@@ -103,6 +111,27 @@
             var endToInsertMs: Int?
             var outcome: String
             var cleanup: String?
+            /// Samples of the fixture this trial played, so both legs of a pair can be checked to be the same audio.
+            var samples: Int? = nil
+        }
+
+        /// How far each producer of `brain-saturated` came in one trial, in finished steps.
+        struct Progress: Codable, Equatable {
+            struct Marker: Codable, Equatable {
+                /// Before the key went down.
+                var before: Int
+                /// Between the key going down and the dictation settling. Only a step already running may finish here.
+                var held: Int
+                /// After the gate opened again.
+                var after: Int
+            }
+
+            var condition: String
+            var pair: Int
+            var graph: Marker
+            var retrieval: Marker
+            var chip: String
+            var memoryBytes: Int
         }
 
         struct Step: Codable, Equatable {
