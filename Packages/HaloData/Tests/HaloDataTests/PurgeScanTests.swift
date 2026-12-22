@@ -231,7 +231,7 @@ private func tagRowCount(_ store: LocalStore, noteID: String) async throws -> In
 }
 
 /// True when any token is in an application text column or a decrypted page. Truncates the WAL first.
-private func tokensRemain(_ store: LocalStore, _ tokens: [String]) async throws -> Bool {
+func tokensRemain(_ store: LocalStore, _ tokens: [String]) async throws -> Bool {
     let counts = try await store.walTruncateCounts()
     #expect(counts.walFrameCount == 0)
     let pages = try await decryptedPages(store)
@@ -444,14 +444,14 @@ private func passageCount(_ store: LocalStore) async throws -> Int {
 }
 
 /// Every application table the scan reads, from `sqlite_master`.
-private func applicationTables(_ store: LocalStore) async throws -> [String] {
+func applicationTables(_ store: LocalStore) async throws -> [String] {
     try await store.withDatabase { db in
         try String.fetchAll(
             db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     }
 }
 
-private func purgeToken() -> String {
+func purgeToken() -> String {
     let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     return "halopurge\(hex.prefix(16))"
 }

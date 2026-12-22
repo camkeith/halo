@@ -48,3 +48,43 @@ finds none of those by design. On the other 17, word search finds 14 and words w
 
 The frozen files' SHA-256 values are in the change's `design.md`. Write a new set rather than editing these.
 Score the held-out set once per rule change and never tune on it.
+
+## What every CI run checks
+
+`AppTests/RetrievalWordScoreTests` asks both sets with word search alone, with no model and no recorded vectors.
+
+- **Development set: tune on it.** Its score is held exactly (22 of 75 in the first five). A change that moves it writes
+  the new number in the test and in design D10.
+- **Held-out set: never tune on it.** The test asks only that the sum is at least 14 of 35. It names no question and no
+  kind of question, so a red run says that word search got worse, not where. Do not add either.
+
+## Score a rule that is switched off
+
+Some rules change what the model answers from and stay off until they are scored (design O5): `scopedStatistics`, `fullDates`
+and `newestWhenUnmatched`. `AskAnswerEvalTests` takes them by name after a plus, and arms of words alone need no search
+model, so step 3 is the only step:
+
+    TEST_RUNNER_HALO_ANSWER_EVAL=<dir> TEST_RUNNER_HALO_ANSWER_MODEL=mlx-community/Qwen3.5-4B-MLX-4bit \
+    TEST_RUNNER_HALO_ANSWER_QUESTIONS=dates TEST_RUNNER_HALO_ANSWER_ARMS=words,words+fullDates,words+newestWhenUnmatched
+
+`TEST_RUNNER_HALO_ANSWER_QUESTIONS=dates` asks the 16 questions about dates; without it the arms answer the whole set. A
+misspelled name fails the run. `score.py` prints a line for each arm.
+
+## Your own questions (Corpus R)
+
+Gate G3 asks questions about your own library, on your own Mac. Quit Halo, then keep some questions:
+
+    make retrieval-eval-add <<'EOF'
+    {"question": "What did the roofer ask for?", "evidence": ["note:Kitchen plan", "dictation:the roofer wants"]}
+    EOF
+
+Evidence is what answers the question: the whole title of a note or a meeting, its id, or words that only that item holds.
+A line whose evidence fits no item, or several, is refused by its number. The question is kept in the encrypted library
+and nowhere else, and it goes when you delete, redact or forget an item it asks about.
+
+    make retrieval-eval-local
+
+writes `build/retrieval-eval/scores.json`: how many questions were asked, right passages in the first five (Find@5) and
+mean reciprocal rank, for words and, with the search model installed, for words and meaning. It holds counts only. The gate is
+Find@5 of at least 0.90 and a mean reciprocal rank of at least 0.75. Both commands use the Debug app and its library, and
+refuse in CI.

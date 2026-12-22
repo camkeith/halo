@@ -161,6 +161,7 @@ enum MemoryEraser {
                 WHERE kind = 'memory' AND item_id IN (SELECT value FROM json_each(?))
                 """, arguments: [versions])
         try eraseTitles(db, plan)
+        try RetrievalEval.forget(db, words: plan.words)
         for card in try quoting(db, plan) + repeatingCards(db, plan.words) {
             try db.execute(
                 sql: """
