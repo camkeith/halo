@@ -20,6 +20,6 @@ In the app, the gold that fills the hourglass while you speak now has a liquid t
 
 ## Impact
 
-- Code: `website/src/islands/lib/live.tsx`, `BarNotch.tsx`, `Dictation.tsx` and the token reader in `lib/timeline.ts`.
+- Code: `website/src/islands/lib/meter.ts`, `Anywhere.tsx`, `Dictation.tsx`, the token reader in `lib/timeline.ts` and `website/tests/meter.test.mjs`, run by `make site-check`.
 - Budget: the features page stays within 110 KB gzip of JavaScript. No new dependency, request or inline script.
 - Deploy: lead only, with the next `make site-deploy`.
