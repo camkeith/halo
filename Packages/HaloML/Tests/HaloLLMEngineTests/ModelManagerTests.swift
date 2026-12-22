@@ -614,7 +614,8 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         for case .prefill(let runner, let tokens) in h.log.all.dropFirst(before) { read[runner, default: 0] += tokens }
         #expect(read.values.contains(whole))
         #expect(await !manager.keepsNothing)
-        #expect(clock.sleeperCount == 1)
+        // The timer's task reaches the clock a moment after the reply returns.
+        await eventually("the reply did not start the five minutes again") { clock.sleeperCount == 1 }
     }
 
     /// Audit run-2: a lone question that dictation holds before its first step when the five minutes run out has
