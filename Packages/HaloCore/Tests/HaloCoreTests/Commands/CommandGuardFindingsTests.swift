@@ -260,7 +260,7 @@ import Testing
         // "None", "Unknown" and question marks.
         for standIn in [
             "> N/A", "# N/A", "| N/A |", "(N/A)", "«N/A»", "「TBD」", "<N/A>", "1. TBD", "- TBD", "None.", "(none)",
-            "Unknown.", "?", "???",
+            "(?)", "Unknown.", "?", "???",
         ] {
             #expect(
                 check(.write, note, "<rewrite>\(standIn)</rewrite>") == .rejected(.refusalOrPlaceholder), "\(standIn)")
