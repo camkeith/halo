@@ -454,6 +454,7 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 #### Scenario: Raw HTML stays as written
 - **WHEN** the caret is in a raw HTML block, at the top level or inside a quote, callout or list, and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, and their help reads "Halo keeps HTML as you wrote it, so it doesn't change this block."
+
 ### Requirement: Kind changes keep the words
 A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind.
 
@@ -470,15 +471,20 @@ A heading made from a paragraph of several lines SHALL join its lines with space
 - **THEN** the text reads `> Before you ship`, `>` and `> Run the tests`, which parse as one quote holding two paragraphs
 
 ### Requirement: Nested code and HTML stay as written
-Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth, a line of code inside a quote, callout or list, or a line of indented code at the top level, so a callout that holds either keeps every line.
+Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth, a line of code inside a quote, callout or list, or a line of indented code at the top level, or would make raw HTML or such code outside the changed lines read differently.
 
 #### Scenario: Code in a callout stays as written
 - **GIVEN** the callout `> [!tip]` holding a fenced code block
 - **WHEN** the caret is on its head line and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block.", and Heading 1 changes nothing
 
+#### Scenario: A fence that only its item closes
+- **GIVEN** the item `- a` with an opening fence and `x` under it, never closed, then a blank line and `After`
+- **WHEN** the caret is on `- a` and the owner opens Format
+- **THEN** the block kind items and Turn Into are disabled with the code's reason, because out of the item the fence would take in `After`
+
 ### Requirement: Lines Halo cannot move evenly stay as written
-Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would move a line whose whitespace before its content holds a tab, because a tab's width is its distance to the next tab stop, and on a list item inside a quote or callout that has lines nested in it, which Halo reads as a quote line.
+Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would move a line whose whitespace before its content holds a tab, because a tab's width is its distance to the next tab stop, and on a list item with lines nested in it that shares its line with the quote, callout or item around it, because Halo reads a line's first marker alone.
 
 #### Scenario: A tab under an item stays as written
 - **GIVEN** the item `- a` with a fenced code block under it indented with two spaces and a tab
@@ -488,7 +494,7 @@ Turn Into and Format's block items SHALL be off, with their reason in their help
 #### Scenario: A list item in a quote with lines under it
 - **GIVEN** the quote `> - item`, `>` and `>       code`
 - **WHEN** the caret is on `> - item` and the owner opens Format
-- **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps the lines under a list item in a quote as you wrote them, so it doesn't change this block.", and Heading 1 changes nothing
+- **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps the lines under an item in a quote or list as you wrote them, so it doesn't change this block.", and Heading 1 changes nothing
 
 ### Requirement: Block changes keep their parse
 Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, the indent of an item's nested lines (one level out when it leaves its list, else by the width its new marker adds or takes), and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
@@ -504,6 +510,14 @@ Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, R
 #### Scenario: Numbered List on an item with a child
 - **WHEN** the caret is in `- a` of `- a`, `  - b` and the owner chooses Turn Into › Numbered List
 - **THEN** the text reads `1. a` and `   - b`, which parse as one numbered item holding a bulleted list, and over both lines it reads `1. a` and `   1. b`, which parse as one numbered item holding a numbered list, because a list kind numbers each depth from one of its own so the nested item still interrupts the line above it
+
+#### Scenario: A nested item to body text
+- **WHEN** the caret is in `  - b` of `- a`, `  - b`, `    - b1`, `  - c` and the owner chooses Turn Into › Body Text
+- **THEN** the text reads `- a`, a blank line, `  b`, a blank line, `  - b1` and `  - c`, and `b`, `b1` and `c` are still inside item "a"
+
+#### Scenario: Words that would turn into code
+- **WHEN** the caret is in `- a` of `- a`, `      more`, which is one paragraph, and the owner chooses Turn Into › Heading 2
+- **THEN** the text reads `## a more`, because `more` left under a heading at that indent would read as code
 
 #### Scenario: Heading under a paragraph to body text
 - **WHEN** the caret is in `## Plans` directly under the line `Intro` and the owner chooses Turn Into › Body Text
