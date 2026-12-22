@@ -67,8 +67,16 @@ In an email in English, Halo SHALL put a greeting at the start and a sign-off at
 - **WHEN** an email starts "Hi, Jon, can you send the deck?"
 - **THEN** "Hi, Jon," stands on the first line and the body starts "Can you"
 
+#### Scenario: A capitalized word that may be no name
+- **WHEN** an email starts "Hi, May I ask you something?" or "Hi, Slack, Zoom and Teams are down."
+- **THEN** the text has no added comma and no added line break
+
+#### Scenario: A day after the greeting word
+- **WHEN** an email starts "Hi, Friday I'll be out of the office."
+- **THEN** "Hi," stands on the first line and the body starts "Friday I'll"
+
 #### Scenario: A name after a finished greeting
-- **WHEN** an email starts "Good morning. Jon, the deck is in."
+- **WHEN** an email starts "Good morning. Jon, the deck is in." or "Good morning. Jon and Cameron, the deck is in."
 - **THEN** the text has no added line break
 
 #### Scenario: A title and two names

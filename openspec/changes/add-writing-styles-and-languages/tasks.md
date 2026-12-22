@@ -2,13 +2,13 @@
 
 `HC` = `Packages/HaloCore/Sources/HaloCore`, `HP` = `Packages/HaloPlatform/Sources/HaloPlatform`, `HD` = `Packages/HaloData/Sources/HaloData`, `HU` = `Packages/HaloUI/Sources/HaloUI`. Tests sit in each package's `Tests/<Package>Tests`, app tests in `AppTests`. Sample people in fixtures are Cameron and Jon.
 
-A ticked task is written and its package suites passed on the builder's Mac. App code, app tests and snapshots are first compiled and run on CI: they are the open boxes G2 and G3.
+A ticked task is written and its package suites passed on the builder's Mac. App code and app tests are first compiled and run on CI (G2). No workflow renders snapshots: the lead runs `make snapshots` on a Mac with an unlocked session (G3).
 
 ## 1. Style by kind of writing
 
 - [x] 1.1 `HC/Cleanup/WritingStyle.swift`: `WritingKind`, `FinalPeriod`, `WritingStyle` with `defaults(for:)`, `StyleChoice`, `WritingStyle.resolve(kind:choice:habits:)`, `StyleReach`, and D1's default bundle ids with their source in a comment. Verify: `WritingStyleTests`.
 - [x] 1.2 `HC/Cleanup/CleanupRules.swift`: the lowercasing loop becomes `lowercaseSentenceStarts(_:protected:)`, and `finishStyle` goes: the pipeline finishes no style. New `HC/Cleanup/StyleFinisher.swift` with D4's period rules, Very casual included. Verify: `CleanupRulesTests`, `CleanupPipelineTests`, `StyleFinisherTests`.
-- [x] 1.3 `HC/Cleanup/EmailLayout.swift` (D5). Verify: `EmailLayoutTests`, with every combination of 19 greetings, 13 bodies and 11 endings: the words stay, and a second pass changes nothing.
+- [x] 1.3 `HC/Cleanup/EmailLayout.swift` (D5). Verify: `EmailLayoutTests`, with every combination of 23 greetings, 13 bodies and 11 endings: the words stay, and a second pass changes nothing.
 - [x] 1.4 `HP/Cleanup/CleanupSettings.swift`: keys `cleanup.kindStyles` and `cleanup.appKinds`, the kind and style of an app, moves, Restore Defaults, D3's one-time carry-over, and both keys in `resetCleanup()`. Verify: `WritingStyleSettingsTests`.
 - [x] 1.5 `HP/Cleanup/DictationCleanup.swift`: parameter `kind:`, steps 1 to 4 of D4; `CleanedTranscript` gets `kind`, `droppedFinalPeriod` and `periodRepaired`. Verify: `DictationCleanupTests`; `CleanupRequestShapeTests` unchanged.
 - [x] 1.6 `HP/Cleanup/DroppedPeriodMemo.swift`: the element token, count and hash of the inserted tail, and `CleanedTranscript.styleFields`. Verify: `DroppedPeriodMemoTests`.
@@ -49,9 +49,16 @@ A ticked task is written and its package suites passed on the builder's Mac. App
 - [x] 4.5 The evidence line counts the dictations Halo could check (D8). Verify: `WritingStyleStateTests`; `StyleNoticeTests` on CI.
 - [x] 4.6 Tests for the guards the audit found bare: the rule text's style and layout, the glossary and the caret context in cleanup, `correctionSigns` with cleanup off, a language that was not added, a moved target, and Halo's own window. Verify: `DictationCleanupTests`, `StyleLearningTests`, `DictationLanguagesTests`, `DictationControllerStyleTests`.
 
+## 5. Audit 2 (2026-12-22)
+
+- [x] 5.1 After "Hi," a capitalized word joins the greeting only with a mark of its own, a day or a month never does, and a list of names or several names after a finished greeting leave the text as it is (D5). Verify: `EmailLayoutTests`, `DictationCleanupTests`.
+- [x] 5.2 "Hi, Cameron here." greets nobody, and a second person greeted ("Hi Jon and Cameron can you") signs nothing (D5). Verify: `EmailLayoutTests`.
+- [x] 5.3 The documents say who runs the snapshots, that a message without a letter keeps its period (D4), and what a sign in Trash does (D9).
+- [x] 5.4 `ShippingRelocationTests` writes its recovery file with mode 0600, the same change as on `feature/agent-notes`: it failed on CI run 51021965910 when no other store had set the umask. Verify: `ShippingRelocationTests`.
+
 ## Gates
 
 - [x] G1 `make lint`, `make docs-check` and the whole HaloCore, HaloUI, HaloData and HaloPlatform suites on the builder's Mac, on the tree merged with develop 04342f1ad. HaloCore passed whole. In the other three some waits and time limits ran out while the Mac was busy, and every suite they were in passed when run again on its own.
 - [ ] G2 `make build`, `make smoke` and `make test` on CI.
-- [ ] G3 `make snapshots` on CI, with the new entries reviewed in light and dark.
+- [ ] G3 `make snapshots`, run by the lead, with the 16 new entries reviewed in light and dark, above all `settings-dictation-style-learned` with its longer evidence line.
 - [ ] G4 Person: dictate into Messages, Slack, Mail and Notes; a 60 word email with a greeting and a sign-off; a second language in one app over a restart; VoiceOver saying the language. With the hook: two dictations in one message, and a Slack habit over two days.

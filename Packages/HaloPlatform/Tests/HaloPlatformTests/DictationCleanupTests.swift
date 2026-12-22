@@ -489,6 +489,19 @@ struct DictationCleanupTests {
         #expect(rules.text == "Hi, Jon,\n\nThe \(body).")
     }
 
+    /// A capitalized word that names nobody never joins the greeting, on either route.
+    @Test func aDayAfterTheGreetingWordStartsTheBody() async {
+        let mail = "com.apple.mail"
+        let model = await run(
+            "hi friday i'll be out of the office", fake: FakeCleaner(.text("Hi, Friday I'll be out of the office.")),
+            bundleID: mail)
+        #expect(model.text == "Hi,\n\nFriday I'll be out of the office.")
+        let body = (1...CleanupRouting.modelWordLimit).map { "word\($0)" }.joined(separator: " ")
+        let rules = await run("Hi, Slack, Zoom and Teams \(body).", fake: FakeCleaner(), bundleID: mail)
+        #expect(rules.route == .rules)
+        #expect(rules.text == "Hi, Slack, Zoom and Teams \(body).")
+    }
+
     @Test func anEmailIsLaidOutOnBothRoutes() async {
         let fake = FakeCleaner(.text("Hi Jon, can you send the deck? Thanks, Cameron"))
         let model = await run("hi jon can you send the deck thanks cameron", fake: fake, bundleID: "com.apple.mail")

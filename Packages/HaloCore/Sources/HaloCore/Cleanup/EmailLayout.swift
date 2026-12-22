@@ -19,15 +19,19 @@ public enum EmailLayout {
 
         var lower: String { core.lowercased() }
 
-        /// A capitalized word of letters, hyphens and apostrophes that opens no sentence of its own: a name.
+        /// A capitalized word of letters, hyphens and apostrophes that opens no sentence of its own: a name. A day or
+        /// a month names nobody.
         var isName: Bool {
             lead.isEmpty && core.first?.isUppercase == true
                 && core.allSatisfy { $0.isLetter || $0 == "-" || $0 == "'" || $0 == "\u{2019}" }
                 && !EmailLayout.isCommon(lower) && !EmailLayout.groups.contains(lower)
+                && !EmailLayout.calendar.contains(lower)
         }
 
         var isGroup: Bool { lead.isEmpty && EmailLayout.groups.contains(lower) }
         var isTitle: Bool { lead.isEmpty && EmailLayout.titles.contains(lower) && core.first?.isUppercase == true }
+        /// The word joins two names.
+        var connects: Bool { ["and", "&"].contains(core) }
         var endsSentence: Bool { trail.contains { ".!?\u{2026}".contains($0) } }
 
         /// A capitalized common word ("I", "Can", "The"): where a body starts when the engine wrote no comma.
@@ -45,6 +49,12 @@ public enum EmailLayout {
     static let groups: Set<String> = [
         "all", "team", "everyone", "everybody", "folks", "there", "both", "friends", "colleagues",
     ]
+    /// Days and months, lowercased, which always have a capital. The months that are also first names are apart.
+    static let calendar: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march",
+        "july", "september", "october", "november", "december",
+    ]
+    static let monthNames: Set<String> = ["april", "may", "june", "august"]
     /// Titles whose period belongs to them.
     static let titles: Set<String> = ["dr", "mr", "mrs", "ms", "prof", "professor"]
     /// Sign-off phrases, lowercased, the longer ones first so "Best wishes" is not read as "Best" and a name.
@@ -162,13 +172,17 @@ public enum EmailLayout {
     /// next word is part of the name.
     static func greeting(in words: [Word], of text: String) -> Greeting? {
         guard let phrase = match(greetings, in: words, at: 0) else { return nil }
+        // "Hi, Jon, the deck": the engine also writes a comma after the greeting word, and the name that follows still
+        // belongs to the greeting. "Hi, Slack is down" looks the same up to there, so then only the name's own mark or
+        // a line break ends the greeting.
+        let commaFirst = words[phrase - 1].trail == ","
         var names: [String] = []
         for index in (phrase - 1)..<min(phrase + greetingLimit, words.count - 1) {
             let word = words[index]
             let next = words[index + 1]
             let inPhrase = index < phrase
             if !inPhrase {
-                let connects = !names.isEmpty && ["and", "&"].contains(word.core)
+                let connects = !names.isEmpty && word.connects
                 guard word.isName || word.isGroup || word.isTitle || connects else { return nil }
                 if connects {
                     guard word.trail.isEmpty else { return nil }
@@ -180,22 +194,22 @@ public enum EmailLayout {
                 // A single letter with a period is an initial, and more of the name may follow.
                 if word.core.count == 1, word.trail == "." { return nil }
             }
-            let newLine = text[word.end..<next.start].contains(where: \.isNewline)
-            let named = inPhrase && !newLine && (next.isName || next.isGroup || next.isTitle)
+            let newLine = breaksLine(after: index, in: words, of: text)
             switch word.trail {
             case ",":
-                // "Hi, Jon, the deck": the engine also writes a comma after the greeting word, and the name that
-                // follows still belongs to the greeting.
-                if named { continue }
-                // "Hi Jon, Cameron, the deck": a list of people, whose end Halo cannot see.
-                if !inPhrase, next.isName, next.trail == "," { return nil }
+                if inPhrase, !newLine, next.isName || next.isGroup, !namesWriter(at: index + 1, in: words) { continue }
+                if !inPhrase, !newLine, listGoesOn(after: index, commaFirst: commaFirst, in: words, of: text) {
+                    return nil
+                }
                 return Greeting(lastWord: index, names: names, needsComma: false)
             case ".", "!":
-                // "Good morning. Jon, the deck": nothing says whether the name still belongs to the greeting.
-                if named, !next.trail.isEmpty { return nil }
+                // "Good morning. Jon and Cameron, the deck": nothing says whether they still belong to the greeting.
+                if inPhrase, !newLine, endOfNames(from: index + 1, in: words, of: text) != nil { return nil }
                 return Greeting(lastWord: index, names: names, needsComma: word.trail == ".")
             case "":
-                if newLine || (next.startsBody && !next.isGroup) {
+                // "Hi May I ask" and "Hi Will I see you" may be a question as well as a name.
+                let asks = !inPhrase && next.lower == "i" && ["may", "will"].contains(word.lower)
+                if newLine || (!commaFirst && next.startsBody && !next.isGroup && !asks) {
                     return Greeting(lastWord: index, names: names, needsComma: true)
                 }
             default: return nil
@@ -204,11 +218,51 @@ public enum EmailLayout {
         return nil
     }
 
+    /// Whether the name at `index`, which has a comma, may be one of a list whose end Halo cannot see: the people
+    /// greeted ("Hi Jon, Cameron, the deck") or, after "Hi,", what the sentence is about ("Hi, Slack, Zoom and Teams
+    /// are down").
+    private static func listGoesOn(after index: Int, commaFirst: Bool, in words: [Word], of text: String) -> Bool {
+        let joined = words[index + 1].connects
+        let start = index + (joined ? 2 : 1)
+        guard start < words.count else { return false }
+        if commaFirst, monthNames.contains(words[index].lower), calendar.contains(words[start].lower) { return true }
+        if commaFirst || joined { return words[start].isName && !namesWriter(at: start, in: words) }
+        return endOfNames(from: start, in: words, of: text) == ","
+    }
+
+    /// What ends the run of names, titles and groups at `start`: its mark, "\n" for a line break or the end of the
+    /// text, or "" for a capitalized common word that starts the body. Nil when there is no name, or when the sentence
+    /// goes on after it ("Jon and Cameron sent it", "Jon and I").
+    private static func endOfNames(from start: Int, in words: [Word], of text: String) -> String? {
+        for index in start..<words.count {
+            let word = words[index]
+            guard word.isName || word.isGroup || word.isTitle || (index > start && word.connects) else { return nil }
+            let titled = word.isTitle && word.trail == "."
+            if !word.trail.isEmpty, !titled { return word.trail }
+            if index == words.count - 1 || breaksLine(after: index, in: words, of: text) { return "\n" }
+            let next = words[index + 1]
+            // "I" has a capital wherever it stands, so it does not show that a sentence starts.
+            if next.startsBody, CasingPass.english.contains(next.lower) { return "" }
+        }
+        return nil
+    }
+
+    /// Whether the names at `start` are the writer's own ("Cameron here.").
+    private static func namesWriter(at start: Int, in words: [Word]) -> Bool {
+        let rest = words[start...].drop { $0.isName && $0.trail.isEmpty }
+        guard rest.startIndex > start, let word = rest.first else { return false }
+        return word.lower == "here" && !word.trail.isEmpty
+    }
+
+    private static func breaksLine(after index: Int, in words: [Word], of text: String) -> Bool {
+        text[words[index].end..<words[index + 1].start].contains(where: \.isNewline)
+    }
+
     /// The names right after a greeting phrase whose end Halo cannot see ("Hi Jon can you"): it is still Jon whom the
     /// email greets, so "Thanks, Jon." is no signature.
     static func greetedNames(in words: [Word]) -> [String] {
-        guard let phrase = match(greetings, in: words, at: 0) else { return [] }
-        return words[phrase...].prefix(greetingLimit).prefix { $0.isName }.map(\.lower)
+        guard let phrase = match(greetings, in: words, at: 0), !namesWriter(at: phrase, in: words) else { return [] }
+        return words[phrase...].prefix(greetingLimit).prefix { $0.isName || $0.connects }.map(\.lower)
     }
 
     // MARK: Sign-off

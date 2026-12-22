@@ -178,6 +178,32 @@ import Testing
         "Hi, Jon.",
         "Good morning. Jon, the deck is in.",
         "Hi! Team, the build is done.",
+        // A capitalized word after "Hi," may be a name or the start of the body: only its own mark says which.
+        "Hi, Jon Can you look?",
+        "Hi, May I ask you something?",
+        "Hi, Slack I can't open.",
+        "Hi, Star Trek The Next Generation is on.",
+        // A list may be the people greeted or what the sentence is about.
+        "Hi, Slack, Zoom and Teams are down.",
+        "Hi, Slack, and Zoom are down.",
+        "Hi, June, July and August I am out.",
+        "Hi, June, and July are full.",
+        "Hi, Jon, Cameron sent the deck.",
+        "Hi Jon, and Cameron, the deck is in.",
+        "Hi Jon, Cameron and Keith, the deck is in.",
+        "Hi May I ask you something?",
+        "Hi Friday I'll be out of the office.",
+        "Good morning Monday I'm in Berlin.",
+        // Whoever is named after a finished greeting may still be greeted, whether it is one name or several.
+        "Good morning. Jon and Cameron, the deck is in.",
+        "Good morning. Jon Smith, the deck is in.",
+        "Good morning. Dr. Smith, the deck is in.",
+        "Good morning! Jon, Cameron and Keith, the deck is in.",
+        "Hi! Jon and Cameron. The deck is in.",
+        "Hi. Jon Can you look?",
+        "Good morning. Jon\nThe deck is in.",
+        "Good morning. Jon and Cameron",
+        "Good morning. Dr.",
     ])
     func anUncertainGreetingStays(text: String) {
         #expect(apply(text) == text)
@@ -211,13 +237,58 @@ import Testing
         ("Hello, team, the deck is in.", "Hello, team,\n\nThe deck is in."),
         ("Dear, Dr. Smith, the deck is in.", "Dear, Dr. Smith,\n\nThe deck is in."),
         ("Hi, Jon and Cameron, the deck is in.", "Hi, Jon and Cameron,\n\nThe deck is in."),
-        ("Hi, Jon Can you look?", "Hi, Jon,\n\nCan you look?"),
         ("Hi, I wanted to ask", "Hi,\n\nI wanted to ask"),
         ("Hi. Jon sent the deck.", "Hi,\n\nJon sent the deck."),
         ("Hi, Jon, the deck is in. Thanks, Jon.", "Hi, Jon,\n\nThe deck is in. Thanks, Jon."),
+        ("Hi, June, can you send the deck?", "Hi, June,\n\nCan you send the deck?"),
     ])
     func aCommaAfterTheGreetingWord(text: String, expected: String) {
         #expect(laidOut(text) == expected)
+    }
+
+    /// A day or a month names nobody, so it starts the body.
+    @Test(arguments: [
+        ("Hi, Friday I'll be out of the office.", "Hi,\n\nFriday I'll be out of the office."),
+        ("Hi, Friday, I will send it.", "Hi,\n\nFriday, I will send it."),
+        ("Hi, Monday, Tuesday and Wednesday I am out.", "Hi,\n\nMonday, Tuesday and Wednesday I am out."),
+        ("Good morning, Monday I'm in Berlin.", "Good morning,\n\nMonday I'm in Berlin."),
+        ("Good morning. Monday, the deck is due.", "Good morning,\n\nMonday, the deck is due."),
+        ("Hi, December is full.", "Hi,\n\nDecember is full."),
+        ("Hi, Jon, Friday works for me.", "Hi, Jon,\n\nFriday works for me."),
+        ("Hi Jon, Friday, Monday and Tuesday work.", "Hi Jon,\n\nFriday, Monday and Tuesday work."),
+    ])
+    func aDayStartsTheBody(text: String, expected: String) {
+        #expect(laidOut(text) == expected)
+    }
+
+    /// A name that goes on into its sentence greets nobody.
+    @Test(arguments: [
+        ("Good morning. Jon and Cameron sent the deck.", "Good morning,\n\nJon and Cameron sent the deck."),
+        ("Good morning. Jon and I finished the deck.", "Good morning,\n\nJon and I finished the deck."),
+        ("Good morning. Dr. Smith sent the deck.", "Good morning,\n\nDr. Smith sent the deck."),
+        ("Good morning. Unfortunately I am out today.", "Good morning,\n\nUnfortunately I am out today."),
+        ("Good morning. May I ask you something?", "Good morning,\n\nMay I ask you something?"),
+        ("Hi Jon, Cameron sent the deck.", "Hi Jon,\n\nCameron sent the deck."),
+        ("Hi Jon, Cameron and I finished the deck.", "Hi Jon,\n\nCameron and I finished the deck."),
+        ("Hi Jon, and thanks for the deck.", "Hi Jon,\n\nAnd thanks for the deck."),
+    ])
+    func aNameInsideTheBodyStaysThere(text: String, expected: String) {
+        #expect(laidOut(text) == expected)
+    }
+
+    /// "Cameron here." is the writer, so the same name may sign the email.
+    @Test func theWriterIsNotGreeted() {
+        #expect(
+            laidOut("Hi, Cameron here. The deck is in. Thanks, Cameron.")
+                == "Hi,\n\nCameron here. The deck is in.\n\nThanks,\nCameron")
+        #expect(
+            laidOut("Hi Cameron Keith here. The deck is in. Thanks, Cameron.")
+                == "Hi Cameron Keith here. The deck is in.\n\nThanks,\nCameron")
+        #expect(
+            laidOut("Hi, Jon, Cameron here. The deck is in. Thanks, Cameron.")
+                == "Hi, Jon,\n\nCameron here. The deck is in.\n\nThanks,\nCameron")
+        let greeted = "Hi, Jon here is the deck. Thanks, Jon."
+        #expect(laidOut(greeted) == greeted)
     }
 
     @Test func aCommaAfterTheGreetingWordInLowercase() {
@@ -227,6 +298,10 @@ import Testing
 
     @Test func aNameOnTheLineBelowTheGreetingStaysThere() {
         #expect(apply("Hi,\nJon sent the deck.") == "Hi,\nJon sent the deck.")
+        #expect(apply("Hi,\nJon, the deck is in.") == "Hi,\nJon, the deck is in.")
+        #expect(
+            apply("Hi, Jon,\nCameron sent the deck. Thanks, Cameron.")
+                == "Hi, Jon,\nCameron sent the deck.\n\nThanks,\nCameron")
     }
 
     @Test func theBodyStartsWithACapitalUnlessTheWordHasItsOwnCase() {
@@ -278,6 +353,8 @@ import Testing
         "Hi Dr. Smith, the deck is in. Thanks, Smith.",
         "Hi Jon can you send the deck? Thanks, Jon.",
         "Hi, Jon can you send the deck? Thanks, Jon.",
+        "Hi Jon and Cameron can you send the deck? Thanks, Cameron.",
+        "Good morning. Jon and Cameron, the deck is in. Thanks, Cameron.",
     ])
     func notASignature(text: String) {
         #expect(!apply(text).contains("Thanks,\n"))
@@ -294,6 +371,7 @@ import Testing
         let greetings = [
             "", "Hi", "Hi Jon", "Hi Jon,", "Hi Jon.", "Hi Jon!", "Dear Dr. Smith,", "Dear Dr.", "Hello,",
             "Good morning", "Hi, Jon", "Hi, Jon,", "Good morning, Jon.", "Hi. Jon,",
+            "Hi. Jon and Cameron,", "Hi, Friday", "Hi, Jon, Cameron and Keith,", "Hi, Cameron here.",
             "Hi Jon and Cameron", "HI JON,", "\"Hi Jon,\"", "Hi \u{7530}\u{4E2D},",
             "Hi \u{1F600}",
         ]
@@ -318,6 +396,7 @@ import Testing
                         #expect(apply(result, lowercase: lowercase) == result, "\(text.debugDescription)")
                     }
                     #expect(!apply(text).contains(",\n\nJon can") && !apply(text).contains(",\n\nJon,"))
+                    #expect(!apply(text).contains("\n\nJon and Cameron,") && !apply(text).contains("Friday,\n"))
                 }
             }
         }
