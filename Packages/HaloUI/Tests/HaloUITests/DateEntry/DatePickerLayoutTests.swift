@@ -502,4 +502,10 @@ import Testing
         #expect(narrow > DatePickerLayout.fieldMinHeight)
         #expect(narrow >= HaloTokens.Typography.body.lineHeight * 2)
     }
+
+    /// Alone in a settings row the time field is one line tall, so the row's label stands beside it, not above.
+    @MainActor @Test func aFieldInASettingsRowKeepsNoEmptyLine() {
+        let field = NSHostingView(rootView: WallClockTimeField("Day starts at", minutes: .constant(480)))
+        #expect(field.fittingSize.height == DatePickerLayout.timeRowHeight)
+    }
 }
