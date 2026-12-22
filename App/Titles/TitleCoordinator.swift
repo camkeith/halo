@@ -73,6 +73,8 @@ extension LLMServiceClient: TitleService {}
     private var task: Task<Void, Never>?
     private var follower: Task<Void, Never>?
     private var woken = false
+    /// Items wait and no title can be written now, so the library is not read again until one can.
+    private var heldBack = false
     /// Items whose request failed in this run of Halo: not asked again until the next launch.
     private var failed: Set<String> = []
     private var requestID: UUID?
@@ -147,6 +149,7 @@ extension LLMServiceClient: TitleService {}
     }
 
     private func run() async {
+        heldBack = false
         while !Task.isCancelled {
             woken = false
             let outcome = await step()
@@ -164,6 +167,8 @@ extension LLMServiceClient: TitleService {}
 
     private func step() async -> Step {
         guard dependencies.isEnabled() else { return .done }
+        if heldBack, await availableModel() == nil { return .wait }
+        heldBack = false
         let pending: [ItemNeedingTitle]
         do {
             pending = try await dependencies.store.itemsNeedingTitles(
@@ -174,10 +179,10 @@ extension LLMServiceClient: TitleService {}
         }
         let waiting = pending.filter { !failed.contains($0.id) }
         guard !waiting.isEmpty else { return .done }
-        guard mayRun, await dependencies.service.hasLiveConnection,
-            let status = try? await dependencies.service.status(), status.pressure == .normal,
-            let model = Self.residentMainModel(status)
-        else { return .wait }
+        guard let model = await availableModel() else {
+            heldBack = true
+            return .wait
+        }
         let older =
             dependencies.isOnPower() && dependencies.idleSeconds() >= Self.idleForBacklog
         let since = older ? Date(timeIntervalSince1970: 0) : dependencies.now().addingTimeInterval(-Self.recent)
@@ -186,6 +191,14 @@ extension LLMServiceClient: TitleService {}
         // Read again after the awaits: a dictation may have started meanwhile.
         guard mayRun, !Task.isCancelled, dependencies.isEnabled() else { return .wait }
         return await write(item, model: model)
+    }
+
+    /// The model that can write a title now: resident, with nothing in the way.
+    private func availableModel() async -> String? {
+        guard mayRun, await dependencies.service.hasLiveConnection,
+            let status = try? await dependencies.service.status(), status.pressure == .normal
+        else { return nil }
+        return Self.residentMainModel(status)
     }
 
     private var mayRun: Bool {

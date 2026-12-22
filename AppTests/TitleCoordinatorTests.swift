@@ -21,11 +21,15 @@ import Testing
             var replies: [String] = []
             var requests: [LLMRequest] = []
             var cancelled: [UUID] = []
+            /// The next request fails once.
+            var fails = false
         }
 
         let state = Mutex(State())
         /// Runs while a request is open, before its reply.
         let during = Mutex<(@Sendable () async -> Void)?>(nil)
+        /// Runs while the status is being read.
+        let duringStatus = Mutex<(@Sendable () async -> Void)?>(nil)
 
         static func status(
             slot: ModelSlot = .main, resident: Bool = true, pressure: LLMPressure = .normal
@@ -42,16 +46,43 @@ import Testing
         var requests: [LLMRequest] { state.withLock { $0.requests } }
 
         var hasLiveConnection: Bool { get async { state.withLock { $0.connected } } }
-        func status() async throws -> LLMServiceStatus { state.withLock { $0.status } }
+        func status() async throws -> LLMServiceStatus {
+            await duringStatus.withLock { $0 }?()
+            return state.withLock { $0.status }
+        }
         func generate(_ generation: LLMRequest) async throws -> LLMResult {
             let reply = state.withLock {
                 $0.requests.append(generation)
                 return $0.replies.isEmpty ? TitleCoordinatorTests.title : $0.replies.removeFirst()
             }
             await during.withLock { $0 }?()
+            let fails = state.withLock {
+                defer { $0.fails = false }
+                return $0.fails
+            }
+            if fails { throw LLMServiceError.unsupportedRole }
             return LLMResult(text: reply, finish: .stop, stats: LLMStats(modelID: TitleCoordinatorTests.modelID))
         }
         func cancel(requestID: UUID) async { state.withLock { $0.cancelled.append(requestID) } }
+    }
+
+    /// The library, counting how often it is asked what needs a title.
+    final class CountingStore: TitleStore {
+        let store: LocalStore
+        let lists = Mutex(0)
+
+        init(_ store: LocalStore) { self.store = store }
+
+        func itemsNeedingTitles(since: Date, limit: Int) async throws -> [ItemNeedingTitle] {
+            lists.withLock { $0 += 1 }
+            return try await store.itemsNeedingTitles(since: since, limit: limit)
+        }
+        func saveItemTitle(
+            _ title: String?, for item: ItemTitleKind, id: String, source: String, model: String?, at time: Date
+        ) async throws -> Bool {
+            try await store.saveItemTitle(title, for: item, id: id, source: source, model: model, at: time)
+        }
+        func deleteWrittenTitles() async throws -> Int { try await store.deleteWrittenTitles() }
     }
 
     @MainActor final class Gates {
@@ -71,7 +102,7 @@ import Testing
     let gates = Gates()
     let service = Service()
 
-    private func make(_ store: LocalStore) -> TitleCoordinator {
+    private func make(_ store: any TitleStore) -> TitleCoordinator {
         let gates = gates
         return TitleCoordinator(
             .init(
@@ -185,6 +216,32 @@ import Testing
         #expect(try await title(fixture.store, older) == "Send the budget")
     }
 
+    /// The library is read once to see that something waits, and again only when a title can be written.
+    @Test(arguments: [true, false])
+    func theLibraryIsNotReadAgainWhileNothingCanBeWritten(dictating: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await dictate(fixture.store)
+        let gates = gates
+        let service = service
+        if dictating {
+            gates.guardHeld = true
+        } else {
+            service.state.withLock { $0.connected = false }
+        }
+        gates.onSleep = {
+            guard gates.sleeps == 5 else { return }
+            gates.guardHeld = false
+            service.state.withLock { $0.connected = true }
+        }
+        let store = CountingStore(fixture.store)
+        await run(make(store))
+        #expect(try await title(fixture.store, id) == Self.title)
+        #expect(gates.sleeps == 5)
+        // The first look, the one that finds the item, and the last, which finds nothing more.
+        #expect(store.lists.withLock { $0 } == 3)
+    }
+
     @Test func aRefusedTitleIsStoredAndNotAskedForAgain() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -223,6 +280,51 @@ import Testing
         await gates.off?.value
         #expect(try await title(fixture.store, older) == nil)
         #expect(try await title(fixture.store, newer) == nil)
+        #expect(gates.changed.last == .some(nil))
+    }
+
+    /// A dictation that starts while the status is read stops the request.
+    @Test func aDictationStartingDuringTheStatusReadStopsTheRequest() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        try await dictate(fixture.store)
+        let gates = gates
+        service.duringStatus.withLock { $0 = { await MainActor.run { gates.guardHeld = true } } }
+        await run(make(fixture.store))
+        #expect(service.requests.isEmpty)
+        #expect(gates.sleeps == 1)
+    }
+
+    @Test func aFailedRequestIsNotRepeatedUntilTheNextLaunch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await dictate(fixture.store)
+        service.state.withLock { $0.fails = true }
+        let coordinator = make(fixture.store)
+        await run(coordinator)
+        await run(coordinator)
+        #expect(service.requests.count == 1)
+        #expect(try await title(fixture.store, id) == nil)
+        await run(make(fixture.store))
+        #expect(try await title(fixture.store, id) == Self.title)
+    }
+
+    /// The setting was turned off while the library was closed.
+    @Test func startingWithTheSettingOffRemovesTheWrittenTitles() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await dictate(fixture.store)
+        await run(make(fixture.store))
+        #expect(try await title(fixture.store, id) == Self.title)
+
+        gates.enabled = false
+        let coordinator = make(fixture.store)
+        coordinator.start(DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {}))
+        defer { coordinator.stop() }
+        for _ in 0..<500 where gates.changed.last != .some(nil) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try await title(fixture.store, id) == nil)
         #expect(gates.changed.last == .some(nil))
     }
 }
