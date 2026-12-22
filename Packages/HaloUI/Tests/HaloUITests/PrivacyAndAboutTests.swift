@@ -95,10 +95,10 @@ import Testing
 
     /// This build does not record in the background, and the pane does not promise how long transcripts are kept
     /// (the Privacy Policy states the planned 90 days; update-legal-terms, audit round 6, finding 5).
-    @Test func alwaysOnPaneSaysThisBuildDoesNotRecordInTheBackground() {
-        #expect(!AlwaysOnSettingsViewState.footer.localizedStandardContains("transcript"))
-        #expect(AlwaysOnSettingsViewState.note.contains("This build does not record in the background."))
-        #expect(!AlwaysOnSettingsViewState.note.contains("starts from Halo"))
+    @Test func alwaysOnPaneSaysWhatRecordingDoes() {
+        // Always-on records now (add-always-on slice 1b), so the pane says what it does instead.
+        #expect(AlwaysOnSettingsViewState.switchFooter.contains("awake and unlocked"))
+        #expect(!AlwaysOnSettingsViewState.switchFooter.contains("This build does not record in the background."))
     }
 
     /// Settings › Privacy says what personalization keeps and reads (add-personalization D16, D18).
