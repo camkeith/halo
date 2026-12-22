@@ -1606,10 +1606,7 @@ struct CalendarEventPopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let currentEvent { details(for: currentEvent) }
             } else if let move = movedEvent {
-                let day = move.start.formatted(
-                    Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
-                        .weekday(.abbreviated).month(.abbreviated).day())
-                Text("Moved to \(day), \(time(move.start)).")
+                Text(Self.movedText(to: move.start, calendar: calendar))
                     .foregroundStyle(HaloTokens.Color.ink.color)
             } else if let currentEvent {
                 details(for: currentEvent)
@@ -2164,9 +2161,14 @@ struct CalendarEventPopoverView: View {
         }
     }
 
-    private func time(_ date: Date) -> String {
-        date.formatted(
-            Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+    private func time(_ date: Date) -> String { CalendarTimeText.clockWithDayPeriod(date, calendar: calendar) }
+
+    /// "Moved to Thu, Dec 17, 3:00 PM." (D14).
+    static func movedText(to start: Date, calendar: Calendar) -> String {
+        let day = start.formatted(
+            Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+                .weekday(.abbreviated).month(.abbreviated).day())
+        return "Moved to \(day), \(CalendarTimeText.clockWithDayPeriod(start, calendar: calendar))."
     }
 
     /// The Date row: the display zone's day and times, a floating note, or the event's own zone's times with Time
