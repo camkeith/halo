@@ -77,6 +77,8 @@ extension DictationsStore {
         var chord: @MainActor (Bool) -> String? = { _ in "Fn" }
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
+        /// Settings › General › Write short titles (add-notes-ai D19).
+        var writesTitles: @MainActor () -> Bool = { false }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
         var dictationsDeleted: @MainActor (Set<String>) -> Void = { _ in }
         /// The last transcript's AI edit was undone (true) or redone, so the notch's More menu offers the other
@@ -1175,7 +1177,8 @@ extension DictationsStore {
     }
 
     private func restoreTitle(_ title: String, id: String, source: String) async {
-        guard let store else { return }
+        // With the setting off no title Halo wrote may show, so the removal stands (add-notes-ai D19).
+        guard let store, environment.writesTitles() else { return }
         do {
             _ = try await store.restoreItemTitle(title, for: .dictation, id: id, source: source)
         } catch {

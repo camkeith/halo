@@ -313,12 +313,14 @@
         /// A row from the same fixed values as its detail, so list and detail agree.
         private static func row(_ item: DictationDetailInput) -> DictationRowInput {
             let differs = item.cleanedText != item.rawText
-            return DictationRowInput(
+            var row = DictationRowInput(
                 id: item.id, createdAt: item.createdAt, preview: item.status == .done ? item.shownText : "",
                 appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
                 outcome: item.outcome, recovered: item.recovered, fineness: item.fineness,
                 canPlay: item.audio == .available, retryEngines: item.retryEngines,
                 aiEditUndone: differs ? item.aiEditUndone : nil, transcribing: item.transcription == .running)
+            row.writtenTitle = item.writtenTitle
+            return row
         }
 
         private static let writtenTitles = [
