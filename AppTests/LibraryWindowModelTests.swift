@@ -443,8 +443,7 @@ import Testing
         defer { window.close() }
         controller.show()
 
-        // The rail (improve-timeline) draws Today's header, the row, then the now line and the runway; Home's header
-        // sits in the pinned inset above the list.
+        // The rail (improve-timeline) draws Today's header, the row, then the now line and the runway.
         let rowIndex = mode == .timeline ? 1 : 0
         let rowCount = mode == .timeline ? 4 : 1
         let primaryClick = NSSelectorFromString("didClick:")
@@ -541,6 +540,8 @@ import Testing
         model.announce = { announced.append($0) }
         await model.storeOpened()
         #expect(model.state.load == .ready)
+        // Home opens on the Overview, which has no rows to select (add-home-dashboard D3).
+        model.state.setMode(.timeline)
 
         let selected: Set<String> = [
             LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
@@ -622,6 +623,7 @@ import Testing
         var announcements: [String] = []
         model.announce = { announcements.append($0) }
         await model.storeOpened()
+        model.state.setMode(.timeline)
         // The Timeline rail draws oldest first (improve-timeline D2); its rows take Copy from the snapshot's items.
         let timeline = model.state.timelineRail.rowIDs.compactMap(LibraryWindowState.route(rowID:)).compactMap {
             route -> String? in

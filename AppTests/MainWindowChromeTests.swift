@@ -11,7 +11,7 @@ import Testing
 /// the section root, the library's no-match results over it, and a pushed detail (D18). The Calendar section has its
 /// own case per `CalendarViewKind` (`calendarGroundSpansWindow`).
 enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
-    case empty, homeTimeline, homeList, trash, dictationsList
+    case empty, homeOverview, homeTimeline, homeList, trash, dictationsList
     case dictationsNoMatches, dictationsDetail
     /// People in the native host that Trash and Forget can withdraw, over a library that is not open.
     case people, inbox
@@ -21,6 +21,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
     @MainActor var state: LibraryWindowState {
         switch self {
         case .empty: LibraryWindowState()
+        case .homeOverview: LibraryFixtures.state(mode: .overview)
         case .homeTimeline: LibraryFixtures.state(mode: .timeline)
         case .homeList: LibraryFixtures.state(mode: .list)
         case .trash: LibraryFixtures.state(destination: .section(.trash), mode: .list)
@@ -41,7 +42,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         switch self {
         case .dictationsList, .dictationsNoMatches, .dictationsDetail:
             LibraryOwnerViews.fixed(DictationsFixtures.state(sample))
-        case .empty, .homeTimeline, .homeList, .trash:
+        case .empty, .homeOverview, .homeTimeline, .homeList, .trash:
             { _ in nil }
         case .people, .inbox:
             {

@@ -27,7 +27,8 @@ enum LibraryOwnerViews {
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
         calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
-        contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
+        contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil,
+        attentionFix: @escaping @MainActor (AttentionItem.Fix) -> Void = { _ in }
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         let graphReads: @Sendable () async throws -> Void = graphAdmission?.layoutWait ?? { @Sendable in }
         let graph =
@@ -143,6 +144,14 @@ enum LibraryOwnerViews {
                         graphInspector(.meeting(id), nil)
                     }
                     .id(id))
+            case .homeOverview:
+                // Home's Overview reads the window and streams the action items while it shows (D4). Meetings are
+                // optional: without them Due and the live meeting are simply absent.
+                guard let library else { return nil }
+                return AnyView(
+                    HomeOverviewRoot(
+                        library: library, store: library.meetingPages?.store as? LocalStore,
+                        editor: library.meetingPages?.summaries.editor, calendar: calendar, fix: attentionFix))
             case .section(.actionItems):
                 guard let library, let summaries = library.meetingPages?.summaries,
                     let store = library.meetingPages?.store as? LocalStore
@@ -348,9 +357,9 @@ private struct MeetingItemRoot: View {
         self.graphInspector = graphInspector
         self.citedSegmentID = citedSegmentID
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
-        let anchor = library.meetingCitation.flatMap { $0.meetingID == id ? $0.anchor : nil }
-        _opened = State(initialValue: anchor)
-        _plays = State(initialValue: anchor != nil)
+        let citation = library.meetingCitation.flatMap { $0.meetingID == id ? $0 : nil }
+        _opened = State(initialValue: citation?.anchor)
+        _plays = State(initialValue: citation?.plays ?? false)
     }
 
     /// Remember… on a line once the transcript is final, so the line it names stays.
@@ -439,10 +448,10 @@ private struct ActionItemsRoot: View {
         Group {
             if let items {
                 ActionItemsView(
-                    state: ActionItemsViewState(rows: items.map(Self.row)),
+                    state: ActionItemsViewState(rows: items.map(ActionItemsRow.make)),
                     perform: { action in Task { await editor.apply(action) } },
                     open: { [weak library] meeting, anchor in
-                        library?.meetingCitation = anchor.map { (meeting, $0) }
+                        library?.meetingCitation = anchor.map { (meeting, $0, true) }
                         library?.state.open(.item(.meeting, meeting))
                     })
             } else {
@@ -463,17 +472,6 @@ private struct ActionItemsRoot: View {
         }
     }
 
-    static func row(_ record: ActionItemRecord) -> ActionItemsViewState.Row {
-        let day = record.meetingDate.formatted(.dateTime.month(.abbreviated).day())
-        return .init(
-            action: MeetingSummaryMapping.action(
-                record.line,
-                speakers: .init(
-                    speakers: record.speakers.map(MeetingPageModel.speaker), callLabel: record.othersLabel,
-                    inPerson: record.inPerson)),
-            meetingID: record.meetingID,
-            meeting: "\(record.meetingTitle ?? MeetingViewState.defaultTitle) \u{00B7} \(day)")
-    }
 }
 
 /// The meeting page as an item column: its own scroll view, with the ground under the sidebar and the toolbar.

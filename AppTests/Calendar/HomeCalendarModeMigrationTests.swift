@@ -18,8 +18,9 @@ import Testing
         let defaults = defaults()
         defaults.set("calendar", forKey: "library.mode.home")
         let first = LibraryWindowModel(store: nil, defaults: defaults)
-        #expect(defaults.string(forKey: "library.mode.home") == "timeline")
-        #expect(first.state.mode(for: .home) == .timeline)
+        // The Overview introduction then forgets the rewritten mode (add-home-dashboard D2).
+        #expect(defaults.string(forKey: "library.mode.home") == nil)
+        #expect(first.state.mode(for: .home) == .overview)
         #expect(first.state.notice == .calendarMoved)
         #expect(first.state.notice?.action == .showCalendar)
 
@@ -28,7 +29,8 @@ import Testing
         let second = LibraryWindowModel(store: nil, defaults: defaults)
         #expect(second.state.notice == nil)
         #expect(defaults.string(forKey: "library.mode.home") == "calendar")
-        #expect(second.state.mode(for: .home) == .timeline)
+        // Home offers no Calendar mode, so a value written back by an old build reads as the default.
+        #expect(second.state.mode(for: .home) == .overview)
     }
 
     @Test func theModeIsRewrittenBeforeMigrationIsMarkedDone() throws {
@@ -58,6 +60,8 @@ import Testing
         for stored in [nil, "timeline", "list"] {
             let defaults = defaults()
             if let stored { defaults.set(stored, forKey: "library.mode.home") }
+            // Already introduced to the Overview, so this test sees the calendar migration alone.
+            defaults.set(true, forKey: HomeOverviewIntroduction.doneKey)
             let model = LibraryWindowModel(store: nil, defaults: defaults)
             #expect(model.state.notice == nil)
             #expect(defaults.string(forKey: "library.mode.home") == stored)

@@ -39,7 +39,10 @@ extension LibraryWindowModelTests {
         await library.storeOpened()
 
         #expect(calendar.firstWeekday == 1)
-        #expect(defaults.string(forKey: modeKey) == "timeline")
+        // The migrated mode is forgotten once for the Overview (add-home-dashboard D2); this check is about the rail.
+        #expect(defaults.string(forKey: modeKey) == nil)
+        #expect(library.state.mode == .overview)
+        library.state.setMode(.timeline)
         #expect(library.state.destination == .section(.home))
         #expect(library.state.mode == .timeline)
         #expect(library.state.notice == .calendarMoved)

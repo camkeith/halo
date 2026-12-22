@@ -44,6 +44,8 @@ import SwiftUI
     @ObservationIgnored private var hasAppeared = false
     @ObservationIgnored private(set) var sectionShown = false
     @ObservationIgnored private(set) var windowVisible = false
+    /// Home's Overview is on screen, which also needs today's events and the ticking clock (add-home-dashboard D4).
+    @ObservationIgnored private(set) var homeShown = false
     @ObservationIgnored private var mountedView: UUID?
     /// The header on screen, whose title and hidden button the menus act through.
     @ObservationIgnored var mountedHeader: UUID?
@@ -145,19 +147,30 @@ import SwiftUI
         updateSurfaceVisibility()
     }
 
+    /// Home's Overview is a calendar surface too: it draws the now and next line, so today's events must load and
+    /// the clock must keep ticking while Home shows, or "18 min left" would freeze (add-home-dashboard D4). It never
+    /// asks for calendar access. The search results, the popovers and the day ledger keep following the section
+    /// alone, so leaving Calendar for Home still drops them.
+    func setHomeShown(_ shown: Bool) {
+        guard shown != homeShown else { return }
+        homeShown = shown
+        updateSurfaceVisibility()
+    }
+
     func dismissGridPopovers() {
         popovers.dismissGridPopovers()
         model.openPopover = nil
     }
 
     private func updateSurfaceVisibility() {
-        let visible = sectionShown && windowVisible
-        if !visible {
+        if !(sectionShown && windowVisible) {
             // Occlusion does not unmount search. Its results live outside the service's expiring grid caches.
             invalidateSearch()
         }
-        model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
-        (clock as? LibraryCalendarClock)?.setSurfaceVisible(visible)
+        // Either surface keeps the events and the clock alive; the cache still drops five minutes after both go.
+        let surfaceShown = sectionShown || homeShown
+        model.service.updateVisibility(sectionShown: surfaceShown, windowVisible: windowVisible)
+        (clock as? LibraryCalendarClock)?.setSurfaceVisible(surfaceShown && windowVisible)
         updateDayLedgerDisplay()
     }
 

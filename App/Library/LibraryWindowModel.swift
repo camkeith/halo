@@ -88,8 +88,12 @@ final class LibraryWindowModel {
     /// What a meeting's page needs (add-meeting-capture D16); set once the library opens meetings, nil before and in
     /// a test host, so a meeting item keeps the built-in view.
     @ObservationIgnored var meetingPages: MeetingPageContext?
-    /// The moment Action items opens a meeting at; its page takes it when it appears (add-meeting-notes).
-    @ObservationIgnored var meetingCitation: (meetingID: String, anchor: MeetingSummaryAnchor)?
+    /// The moment Action items opens a meeting at; its page takes it when it appears (add-meeting-notes). `plays`
+    /// is true where the recording should play from there, as Action items asks; Home's Overview opens the line
+    /// silently, because a click on Home must not start a recording aloud (add-home-dashboard D4).
+    @ObservationIgnored var meetingCitation: (meetingID: String, anchor: MeetingSummaryAnchor, plays: Bool)?
+    /// The Overview's scroll offset, kept across a rebuild of its root so Back returns to the same place (D4).
+    @ObservationIgnored var homeOverviewScroll: CGFloat = 0
     @ObservationIgnored var askRunner: AskRunner?
     /// Adds items close in meaning under the word results; nil without search by meaning.
     @ObservationIgnored var embedder: (any PassageEmbedder)?
@@ -167,6 +171,8 @@ final class LibraryWindowModel {
                 return try await store.searchLibrary(query, kinds: kinds, range: range, calendar: calendar)
             }
         let calendarMoved = HomeCalendarModeMigration.run(defaults: defaults)
+        // After the calendar migration, which can have written `timeline` for somebody who never chose it (D2).
+        HomeOverviewIntroduction.run(defaults: defaults)
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
         self.pasteboard = PasteboardWriter(pasteboard: pasteboard, sourceBundleID: Bundle.main.bundleIdentifier ?? "")
@@ -262,7 +268,34 @@ final class LibraryWindowModel {
     private func tick() {
         let now = currentDate()
         if state.clock != now { state.clock = now }
+        refreshHomeYesterday()
         clockTicked?(now)
+    }
+
+    /// What needs attention, as the status menu's own list (add-home-dashboard D10). The App pushes it after each
+    /// health change; the window state keeps the rows Overview draws.
+    @ObservationIgnored private(set) var attention: [AttentionItem] = []
+
+    func setAttention(_ items: [AttentionItem]) {
+        guard items != attention else { return }
+        attention = items
+        state.attention = items.map(\.row)
+    }
+
+    /// The civil day Since yesterday was hidden for, if any. It is not stored across launches: hiding answers for
+    /// today, and tomorrow the part comes back on its own (add-home-dashboard D3).
+    @ObservationIgnored private var homeYesterdayHiddenDay: Date?
+
+    func hideHomeYesterday() {
+        homeYesterdayHiddenDay = state.calendar.startOfDay(for: state.now)
+        state.hidesYesterday = true
+    }
+
+    private func refreshHomeYesterday() {
+        guard let day = homeYesterdayHiddenDay else { return }
+        let hidden = day == state.calendar.startOfDay(for: state.now)
+        if state.hidesYesterday != hidden { state.hidesYesterday = hidden }
+        if !hidden { homeYesterdayHiddenDay = nil }
     }
 
     private func resyncClock() {

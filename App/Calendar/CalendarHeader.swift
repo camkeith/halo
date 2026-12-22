@@ -369,12 +369,15 @@ struct CalendarAnchorView: NSViewRepresentable {
 }
 
 /// The header's second line (U5): callout ink-2, wrapping at word boundaries, each event name a link-styled button
-/// that goes to it. At most two lines, with the whole line in its tooltip: unbounded wrapping made the split view's
-/// minimum detail height grow when it measured the column at a narrow width, pushing the window content off screen.
+/// that goes to it. In the Calendar header at most two lines, with the whole line in its tooltip: unbounded wrapping
+/// made the split view's minimum detail height grow when it measured the column at a narrow width, pushing the
+/// window content off screen. Home's Overview scrolls, so there it wraps in full (add-home-dashboard D4).
 struct CalendarNowNextLine: View {
     static let maximumLines = 2
 
     let line: NowNext<OccurrenceKey>
+    /// Nil wraps the line in full.
+    var lineLimit: Int? = maximumLines
     let jump: (OccurrenceKey) -> Void
 
     var body: some View {
@@ -396,7 +399,7 @@ struct CalendarNowNextLine: View {
             .haloTextStyle(HaloTokens.Typography.callout)
             .foregroundStyle(HaloTokens.Color.ink2.color)
             .tint(HaloTokens.Color.ink.color)
-            .lineLimit(Self.maximumLines)
+            .lineLimit(lineLimit)
             .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
             .environment(
