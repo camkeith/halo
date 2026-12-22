@@ -24,6 +24,11 @@ public enum AgentTools {
         AgentToolName.allCases.filter { changes || !$0.changes }.map(tool)
     }
 
+    /// What the tool list costs in every round: about 200 tokens of the template's own text, then each tool (D3).
+    public static func promptTokens(_ tools: [LLMTool]) -> Int {
+        tools.isEmpty ? 0 : 200 + tools.reduce(0) { $0 + AskPrompt.tokens($1.name + $1.description + $1.parameters) }
+    }
+
     private static func tool(_ name: AgentToolName) -> LLMTool {
         let (description, properties, required) = text(name)
         return LLMTool(
@@ -78,6 +83,17 @@ public enum AgentTools {
 
 /// The rules added to Ask's system text when tools are offered.
 public enum AgentRules {
+    /// The rules of one run. Without `changes` (Let Ask change your library off) only the read tools are offered.
+    public static func text(changes: Bool) -> String {
+        changes ? systemText : systemText + " " + changesOffText
+    }
+
+    /// The owner turned changes off, so a request for one gets this sentence and no attempt (D14).
+    public static let changesOffText =
+        "You cannot change the library now. When the owner asks for a change, say: Changes are off in Settings › Ask."
+    /// Added when the prompt lists items that Halo changed earlier in the chat (D4).
+    public static let changedItemsRule =
+        "Items you created or changed earlier in this chat are listed after the passages with their numbers."
     public static let systemText =
         "You can call tools. Call one only when the passages are not enough to answer, or when the owner asks for a "
         + "change. Write each tool call on its own line, after a blank line. An item's number is its number in the "

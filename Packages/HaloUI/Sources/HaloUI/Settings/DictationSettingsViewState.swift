@@ -466,8 +466,11 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .fn, .rightOption, .rightCommand: "\(key.name) and Control"
             }
         let reserved = key == .controlOption || key == .rightOption
-        return "In a note, hold \(keys), say what to do, then let go. For example: make a table from this note. "
+        // The store edition has no Accessibility API, so its commands stay in notes (add-voice-commands task 2.5).
+        let place = HaloEdition.isAppStore ? "In a note" : "In a note or on text you select in any app"
+        return "\(place), hold \(keys), say what to do, then let go. For example: make a table from this note. "
             + "Halo shows the result before it changes anything."
+            + (HaloEdition.isAppStore ? " In this edition voice commands work in Halo's notes." : "")
             + (reserved ? " Off while VoiceOver runs, because VoiceOver uses these keys." : "")
     }
 

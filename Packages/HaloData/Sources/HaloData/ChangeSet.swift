@@ -26,6 +26,16 @@ public struct UndoResult: Sendable, Equatable {
     var isChatTombstone = false
 }
 
+extension UndoResult {
+    /// For the App's tests.
+    public init(changeSetID: String, state: UndoState, keptFields: [String], recordedChangeSetID: String?) {
+        self.changeSetID = changeSetID
+        self.state = state
+        self.keptFields = keptFields
+        self.recordedChangeSetID = recordedChangeSetID
+    }
+}
+
 /// Change sets, field rows, and the sentences rendered from a template key plus the live title.
 enum ChangeJournal {
     private static let pinMonths = 12
@@ -38,7 +48,7 @@ enum ChangeJournal {
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
         folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil,
-        noteID: String = LocalStore.newID()
+        noteID: String = LocalStore.newID(), author: ChangeAuthor = .owner
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
@@ -53,12 +63,13 @@ enum ChangeJournal {
                 try db.execute(sql: "UPDATE note SET daily_date = NULL WHERE daily_date = ?", arguments: [dailyDate])
             }
         }
+        // The owner's text without runs is first-party. Halo's never is (add-agent-tools D7).
         let taint =
-            try runs.map {
-                TaintRuns.encode(
-                    try TaintRuns.stored(
-                        previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
-            } ?? "[]"
+            runs == nil && author == .owner
+            ? "[]"
+            : TaintRuns.encode(
+                try TaintRuns.stored(
+                    previousBody: "", previousRuns: [], nextBody: body, claimed: runs, author: author))
         try db.execute(
             sql: """
                 INSERT INTO note (
@@ -94,7 +105,7 @@ enum ChangeJournal {
         _ = try insertSet(
             db,
             refs: noteRefs(noteID),
-            author: .owner,
+            author: author,
             turnID: nil,
             messageKey: "created-note",
             createdAt: createdAt,
@@ -127,6 +138,28 @@ enum ChangeJournal {
             refs: noteRefs(noteID),
             author: author,
             turnID: turnID,
+            messageKey: "edited-note",
+            createdAt: createdAt,
+            fields: fields
+        )
+    }
+
+    /// The owner's editor save (`LocalStore.saveNote` with runs): one `edited-note` set with the labels the editor
+    /// sends, raised on the lines the save left whole (`TaintRuns.editorStored`). Nil, with nothing written, when
+    /// that leaves the note as it is (the owner typed the same letters over a labelled line, which keeps its label).
+    static func commitEditorSave(
+        _ db: Database, noteID: String, title: String?, body: String, runs: [TaintRun], createdAt: String,
+        indexedAt: String?
+    ) throws -> String? {
+        let fields = try applyEdit(
+            db, noteID: noteID, title: title, body: body, author: .owner, runs: runs, createdAt: createdAt,
+            indexedAt: indexedAt, editorLabels: true)
+        guard !fields.isEmpty else { return nil }
+        return try insertSet(
+            db,
+            refs: noteRefs(noteID),
+            author: .owner,
+            turnID: nil,
             messageKey: "edited-note",
             createdAt: createdAt,
             fields: fields
@@ -182,7 +215,7 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil
+        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil, editorLabels: Bool = false
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -207,6 +240,12 @@ enum ChangeJournal {
             // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
             _ = try TaintRuns.labels(for: body, runs: runs ?? [])
             nextRuns = runs ?? []
+        } else if editorLabels, author == .owner, let runs {
+            // The owner's editor save keeps the labels the editor sends, raised on the lines it left whole. The
+            // character matcher would pair a deleted labelled line's first characters with a line the owner typed
+            // that starts the same way, and then refuse the save or put the label on the owner's words.
+            nextRuns = try TaintRuns.editorStored(
+                previousBody: currentBody, previousRuns: previousRuns, nextBody: body, sent: runs)
         } else {
             nextRuns = try TaintRuns.stored(
                 previousBody: currentBody,
@@ -432,6 +471,9 @@ enum ChangeJournal {
                     arguments: [noteID])
             }
             try walk(db, event: .purge, noteID: noteID, handlers: handlers)
+            // The versions are gone first (`JournalDerivedData`). No purge path may DELETE a note row before its
+            // versions: the row's cascade drops its retrieval chunks while the versions still exist, and v47's chunk
+            // trigger would then keep a reply with a running step that read them (add-agent-tools D7).
             try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
         }
         try NoteGraph.deleteUnusedAttachments(db, ids: touchedAttachments)
@@ -498,7 +540,7 @@ enum ChangeJournal {
     /// reverts an undone graph edit whose result stands once more, because undoing a later edit restored it.
     static func undo(
         _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
-        graphCreatedAt: String? = nil, again: Bool = false
+        graphCreatedAt: String? = nil, again: Bool = false, keeping: Set<String> = []
     ) throws
         -> UndoResult
     {
@@ -576,7 +618,7 @@ enum ChangeJournal {
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
             return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
         }
-        let fields = try storedFields(db, changeSetID: changeSetID)
+        let fields = try storedFields(db, changeSetID: changeSetID).filter { !keeping.contains($0.name) }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         if fields.allSatisfy({ $0.kind == "property" }) {
             return try undoProperty(db, changeSetID: changeSetID, fields: fields, createdAt: createdAt)
@@ -658,6 +700,240 @@ enum ChangeJournal {
                 try undo(db, changeSetID: id, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk))
         }
         return results
+    }
+
+    /// Undoes one Ask step's available sets, newest first (add-agent-tools D7). The journal's Undo of `created-note`
+    /// would leave an empty note without a title, so a note this step created goes to Trash with its text whole while
+    /// it still holds the version and title the step wrote last, and every set of the step on it is marked undone
+    /// without reverting it. That is decided for each created note before any set is undone, so a step that created a
+    /// note and then added to it leaves no empty note. Once the owner changed it, the merge takes Halo's text out, and
+    /// the title and the note stay (`keptFields` then names `title`). A note already in Trash stays there. Every other
+    /// set is undone as the journal's Undo does. When the merge cannot take Halo's text out of a note (the owner
+    /// changed the lines Halo wrote), nothing of the step is undone: each set stays `available` and its result says so,
+    /// so a card never says "Undone" while Halo's words stand.
+    static func undoStep(
+        _ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+    ) throws -> [UndoResult] {
+        // Judging a set and then reverting it follow the same saves: the walk runs once (`CarryMemo`).
+        try CarryMemo.$current.withValue(CarryMemo()) {
+            try undoStepOnce(db, turnID: turnID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk)
+        }
+    }
+
+    private static func undoStepOnce(
+        _ db: Database, turnID: String, createdAt: String, indexedAt: String?, includesAsk: Bool
+    ) throws -> [UndoResult] {
+        let sets = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, message_key FROM change_set
+                WHERE turn_id = ? AND undo_state = 'available' ORDER BY seq DESC
+                """, arguments: [turnID])
+        // Notes the step created and that still hold what it wrote last: they go to Trash whole.
+        var whole: [String: Bool] = [:]
+        for row in sets where row["message_key"] as String == "created-note" {
+            let noteID = try createdNote(db, setID: row["id"])
+            whole[noteID] = try holdsLastWrite(db, turnID: turnID, noteID: noteID)
+        }
+        let trashedWhole = Set(whole.filter(\.value).keys)
+        if try sets.contains(where: { row in
+            try leavesHalosText(db, setID: row["id"], skipping: trashedWhole)
+        }) {
+            return sets.map {
+                UndoResult(changeSetID: $0["id"], state: .available, keptFields: ["body"], recordedChangeSetID: nil)
+            }
+        }
+        var results: [UndoResult] = []
+        var trashed: [String: String?] = [:]
+        for row in sets {
+            let setID: String = row["id"]
+            let notes = try String.fetchSet(
+                db, sql: "SELECT DISTINCT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note'",
+                arguments: [setID])
+            if notes.count == 1, let noteID = notes.first, trashedWhole.contains(noteID),
+                try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM change_field WHERE change_set_id = ? AND object_kind != 'note'",
+                    arguments: [setID]) == 0
+            {
+                if trashed[noteID] == nil {
+                    let trashedAt = try String.fetchOne(
+                        db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+                    trashed[noteID] = .some(
+                        trashedAt == nil ? try trash(db, noteID: noteID, createdAt: createdAt) : nil)
+                }
+                try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [setID])
+                let recorded = trashed[noteID] ?? nil
+                // The one Trash set belongs to the first result that names the note.
+                trashed[noteID] = .some(nil)
+                results.append(
+                    UndoResult(changeSetID: setID, state: .undone, keptFields: [], recordedChangeSetID: recorded))
+                continue
+            }
+            guard row["message_key"] as String == "created-note" else {
+                results.append(
+                    try undo(
+                        db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk))
+                continue
+            }
+            var result = try undo(
+                db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk,
+                keeping: ["title"])
+            result.keptFields = Array(Set(result.keptFields + ["title"])).sorted()
+            results.append(result)
+        }
+        return results
+    }
+
+    private static func createdNote(_ db: Database, setID: String) throws -> String {
+        guard
+            let noteID = try String.fetchOne(
+                db,
+                sql: "SELECT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note' LIMIT 1",
+                arguments: [setID])
+        else { throw StoreError.invalidJournal }
+        return noteID
+    }
+
+    /// The note still has the version and title that the turn wrote last.
+    private static func holdsLastWrite(_ db: Database, turnID: String, noteID: String) throws -> Bool {
+        guard
+            let note = try Row.fetchOne(
+                db, sql: "SELECT title, current_version_id FROM note WHERE id = ?", arguments: [noteID])
+        else { throw StoreError.invalidJournal }
+        func written(_ field: String, _ column: String) throws -> String? {
+            try String.fetchOne(
+                db,
+                sql: """
+                    SELECT change_field.\(column) FROM change_field
+                    JOIN change_set ON change_set.id = change_field.change_set_id
+                    WHERE change_set.turn_id = ? AND change_field.object_kind = 'note'
+                      AND change_field.object_id = ? AND change_field.field_name = ?
+                    ORDER BY change_set.seq DESC LIMIT 1
+                    """, arguments: [turnID, noteID, field])
+        }
+        return try note["current_version_id"] as String? == written("body", "after_version_id")
+            && note["title"] as String? == written("title", "after_value")
+    }
+
+    /// A body field of the set whose text the merge could not take out, while units the set wrote still stand with
+    /// Halo's labels in new lines. A created note's body counts from an empty one. A line equal in text and labels to
+    /// one another standing Ask set added on the note is that set's (`standingLines`).
+    private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.object_id AS note_id, change_field.before_version_id AS before_id,
+                       change_field.after_version_id AS after_id, note.current_version_id AS current_id
+                FROM change_field JOIN note ON note.id = change_field.object_id
+                WHERE change_field.change_set_id = ? AND change_field.object_kind = 'note'
+                  AND change_field.field_name = 'body'
+                  AND change_field.after_version_id IS NOT NULL
+                """, arguments: [setID])
+        {
+            guard !skipping.contains(row["note_id"] as String), let current: String = row["current_id"] else {
+                continue
+            }
+            // With no labelled unit left, none of Halo's words can stand: no need to follow the saves.
+            let currentRuns = try TaintRuns.load(db, versionID: current)
+            guard !currentRuns.isEmpty else { continue }
+            let before: String? = row["before_id"]
+            let afterBody = try SectionManifest.body(db, versionID: row["after_id"])
+            let currentBody = try SectionManifest.body(db, versionID: current)
+            if try LineMerge.leavesLabelledText(
+                beforeBody: try before.map { try SectionManifest.body(db, versionID: $0) } ?? "",
+                beforeRuns: try TaintRuns.load(db, versionID: before),
+                afterBody: afterBody,
+                afterRuns: try TaintRuns.load(db, versionID: row["after_id"]),
+                currentBody: currentBody,
+                currentRuns: currentRuns,
+                carried: try carried(
+                    db, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody, to: current,
+                    currentBody: currentBody),
+                standing: try standingLines(db, setID: setID, noteID: row["note_id"]))
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The lines that other Ask sets still standing on the note added, as `LineMerge.lineKeys`: Ask's sets of other
+    /// turns whose Undo is still available.
+    private static func standingLines(_ db: Database, setID: String, noteID: String) throws -> Set<String> {
+        var keys = Set<String>()
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.before_version_id AS before_id, change_field.after_version_id AS after_id
+                FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
+                WHERE change_field.object_kind = 'note' AND change_field.object_id = ?
+                  AND change_field.field_name = 'body' AND change_field.after_version_id IS NOT NULL
+                  AND change_set.author = 'agent' AND change_set.undo_state = 'available'
+                  AND change_set.turn_id IS NOT (SELECT turn_id FROM change_set WHERE id = ?)
+                """, arguments: [noteID, setID])
+        {
+            let before: String? = row["before_id"]
+            guard let afterBody = try? SectionManifest.body(db, versionID: row["after_id"]),
+                let beforeBody = try? before.map({ try SectionManifest.body(db, versionID: $0) }) ?? ""
+            else { continue }
+            keys.formUnion(
+                try LineMerge.addedLineKeys(
+                    beforeBody: beforeBody, beforeRuns: try before.map { try TaintRuns.load(db, versionID: $0) } ?? [],
+                    afterBody: afterBody, afterRuns: try TaintRuns.load(db, versionID: row["after_id"])))
+        }
+        return keys
+    }
+
+    /// For each unit of the note's current text, where it came from (`LineMerge.Carry`): following the note's
+    /// journaled body changes from `afterID` one save at a time with the matcher that stores labels
+    /// (`TaintRuns.matchedOldIndex`), a unit with no match in a save is `pasted` when the owner wrote that save (the
+    /// owner cannot type a label, so a labelled one was pasted or moved, possibly from Halo's line; an Undo's set is
+    /// recorded as the owner's, so text it restored counts here too) and `other` when another author did (another
+    /// step). A version the journal no longer leads to (history thinned, a save
+    /// outside the journal) is matched once, directly, to the current text, its new units counted as `pasted`.
+    /// The matcher pairs letters, not lines: a save that deletes a line can pair its first letters with a
+    /// neighbouring line that shares them (a list marker), and those then count as carried (design D7).
+    private static func carried(
+        _ db: Database, noteID: String, from afterID: String, afterBody: String, to currentID: String,
+        currentBody: String
+    ) throws -> [LineMerge.Carry] {
+        let key = afterID + "\u{0}" + currentID
+        if let known = CarryMemo.current?.maps[key] { return known }
+        let map = try walk(
+            db, noteID: noteID, from: afterID, afterBody: afterBody, to: currentID, currentBody: currentBody)
+        CarryMemo.current?.maps[key] = map
+        return map
+    }
+
+    private static func walk(
+        _ db: Database, noteID: String, from afterID: String, afterBody: String, to currentID: String,
+        currentBody: String
+    ) throws -> [LineMerge.Carry] {
+        let later = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.before_version_id AS before_id, change_field.after_version_id AS after_id,
+                       change_set.author AS author
+                FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
+                WHERE change_field.object_kind = 'note' AND change_field.object_id = ?
+                  AND change_field.field_name = 'body' AND change_field.after_version_id IS NOT NULL
+                ORDER BY change_set.seq
+                """, arguments: [noteID])
+        var version = afterID
+        var units = Array(afterBody.utf16)
+        var map: [LineMerge.Carry] = units.indices.map { .from($0) }
+        func step(to next: [UInt16], newUnits: LineMerge.Carry) throws {
+            map = try TaintRuns.matchedOldIndex(previous: units, next: next).map { $0.map { map[$0] } ?? newUnits }
+            units = next
+        }
+        for row in later where version != currentID && row["before_id"] as String? == version {
+            let next: String = row["after_id"]
+            guard let body = try? SectionManifest.body(db, versionID: next) else { break }
+            try step(to: Array(body.utf16), newUnits: row["author"] as String == "owner" ? .pasted : .other)
+            version = next
+        }
+        if version != currentID { try step(to: Array(currentBody.utf16), newUnits: .pasted) }
+        return map
     }
 
     /// Thirty days after a folder or tag was deleted (its latest deletion is at or before `cutoff`, and it was not
@@ -956,12 +1232,28 @@ enum ChangeJournal {
             }
             try requireVersion(db, versionID: beforeID, noteID: noteID)
             try requireVersion(db, versionID: afterID, noteID: noteID)
+            let afterBody = try SectionManifest.body(db, versionID: afterID)
+            let afterRuns = try TaintRuns.load(db, versionID: afterID)
+            // Which copy of a moved line is Halo's: only for a change that wrote labelled text, while the note holds
+            // a labelled unit (with none, every line is the owner's and the copies cannot differ).
+            var carry: [LineMerge.Carry]?
+            if !afterRuns.isEmpty, !runs.isEmpty, let versionID {
+                carry = try carried(
+                    db, noteID: noteID, from: afterID, afterBody: afterBody, to: versionID, currentBody: body)
+                if !nextBody.utf8.elementsEqual(body.utf8), let known = carry {
+                    // An earlier field of this Undo changed the text: its restored units are not Halo's.
+                    carry = try TaintRuns.matchedOldIndex(previous: Array(body.utf16), next: Array(nextBody.utf16))
+                        .map { $0.map { known[$0] } ?? .other }
+                }
+            }
             let reverted = try LineMerge.revert(
                 beforeBody: try SectionManifest.body(db, versionID: beforeID),
                 beforeRuns: try TaintRuns.load(db, versionID: beforeID),
-                afterBody: try SectionManifest.body(db, versionID: afterID),
+                afterBody: afterBody,
+                afterRuns: afterRuns,
                 currentBody: nextBody,
-                currentRuns: runs
+                currentRuns: runs,
+                carried: carry
             )
             nextBody = reverted.body
             runs = reverted.runs
@@ -1559,6 +1851,7 @@ public enum ChangeMessage {
         "restored-version": ("Restored an earlier version of", "Restored an earlier version"),
         "named-version": ("Named a version of", "Named a version"),
         "moved-tags-to-text": ("Moved tags into the text of", "Moved tags into a note's text"),
+        "added-to-note": ("Added to", "Added to a note"),
     ]
 
     /// Keys `commitNotes` accepts with a note subject, and with a tag subject (library-views' tag sentences).
@@ -1672,4 +1965,12 @@ public enum ChangeMessage {
         default: throw StoreError.invalidJournal
         }
     }
+}
+
+/// The carry maps (`ChangeJournal.carried`) one `undoStep` computes, by the change's after version and the note's
+/// current version, so judging a set and then reverting it walk the saves once. Bound only for the length of one
+/// synchronous `undoStep` call inside the store's write, which is the only code that touches it.
+final class CarryMemo: @unchecked Sendable {
+    @TaskLocal static var current: CarryMemo?
+    var maps: [String: [LineMerge.Carry]] = [:]
 }

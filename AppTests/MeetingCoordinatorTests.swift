@@ -43,7 +43,7 @@ import Testing
 
     /// Starts a manual meeting (in person when no other process runs input) and returns its id.
     private func startManual(_ rig: MeetingRig) async throws -> String {
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         return try #require(rig.coordinator.currentMeetingID)
     }
 
@@ -557,7 +557,7 @@ import Testing
         let rig = try await MeetingRig(gateFinishes: true)
         defer { rig.remove() }
         try #require(rig.gated).failJournals()
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(try await rig.store.meetingIDs(in: [.recording, .processing, .done, .failed]).first)
         #expect(await rig.until { rig.coordinator.currentMeetingID == nil })
         #expect(await rig.until { rig.notices.contains { $0 == .stopped(.saveFailed, nobodySpoke: true) } })
@@ -575,7 +575,7 @@ import Testing
         let first = try await startManual(rig)
         let stopping = Task { await rig.coordinator.stop(reason: .owner) }
         while rig.coordinator.currentMeetingID != nil { await Task.yield() }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         await stopping.value
         if let second = rig.coordinator.currentMeetingID {
             // The start came after the save: the new recording keeps its assertion and its activity.
@@ -1070,7 +1070,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         rig.free = 800_000_000
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.coordinator.currentMeetingID == nil)
         #expect(rig.notices == [.diskTooLow])
         #expect(MeetingNotice.diskTooLow.message == "Not enough space to record. Free up space and try again.")
@@ -1459,7 +1459,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         rig.micFails = true
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.coordinator.currentMeetingID == nil)
         #expect(rig.coordinator.activity == .idle)
         #expect(rig.notices.last == .microphoneUnavailable)
