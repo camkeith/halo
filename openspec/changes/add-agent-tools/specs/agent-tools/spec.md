@@ -84,6 +84,26 @@ Ask SHALL be able to create notes, add to them, edit, rename, move, tag and tras
 - **WHEN** Halo quits while a change is being written
 - **THEN** either the change and its card are both there at the next start, or neither is, and nothing runs again
 
+#### Scenario: Notes in a new folder
+- **WHEN** the owner writes "Put Lisbon trip and Hotel options in a folder called Lisbon" and there is none
+- **THEN** one card says "Moved 2 notes to Lisbon" with both names, and one Undo puts the notes back and removes the folder
+
+#### Scenario: A rename with links
+- **WHEN** Ask renames a note that other notes link to
+- **THEN** the links follow, open notes show them, and one Undo takes all of it back
+
+#### Scenario: The answer trashed what it cites
+- **WHEN** an answer moves a note to Trash that it also cites
+- **THEN** the answer is saved, and the number stays as plain text
+
+#### Scenario: A person at a company
+- **WHEN** the owner writes "Add Jon Bell, who works at Harbor Labs"
+- **THEN** both are in People with the workplace, and one Undo removes all three
+
+#### Scenario: A word that is there already
+- **WHEN** the owner asks to save a word that the dictionary has
+- **THEN** no second one is made, and the answer names the one that is there
+
 ### Requirement: Every change can be undone
 
 Each card SHALL offer Undo, and an answer with two or more changes SHALL offer Undo All. Undo SHALL keep the owner's later edits. Deletions by Ask SHALL go to Trash.
@@ -188,6 +208,30 @@ When an answer has read text that is not first-party, Ask SHALL run a change tha
 - **WHEN** the owner redacts or permanently deletes an item that a waiting answer used, or the item it would change
 - **THEN** the card is closed and the words it held are gone from the library file
 
+#### Scenario: Two presses of Do It
+- **WHEN** the owner presses Do It twice, or again after a restart
+- **THEN** the change is made once
+
+#### Scenario: Unsaved typing in the item
+- **WHEN** the owner has typed in the open note and presses Do It on a card for it before the note was saved
+- **THEN** the typing is saved, nothing is written, and the card says "This changed since. Ask again."
+
+#### Scenario: A name was taken since
+- **WHEN** Do It would give a note a name that another note took meanwhile
+- **THEN** nothing is written, the card says so, and it can still be pressed
+
+#### Scenario: Several items, one of them erased
+- **WHEN** a card would change three notes and the owner permanently deletes one of them
+- **THEN** no name of that note is left in the library file, and Do It changes nothing
+
+#### Scenario: Ask adds to a note and then wants to trash it
+- **WHEN** an answer that read outside text adds a line to a note the owner did not name, and then calls for that note's Trash
+- **THEN** the line is added with its card, and the Trash waits for Do It
+
+#### Scenario: A person the owner never named
+- **WHEN** the model wants to save a person, a word or a snippet whose name or text the owner did not write in that chat, also in an answer that read no outside text
+- **THEN** a card waits and nothing is saved
+
 #### Scenario: Pasted words do not count
 - **WHEN** the name of a note occurs only in text the owner pasted
 - **THEN** it does not count as named by the owner
@@ -242,7 +286,7 @@ When the owner states something lasting about themself or asks for it, Ask MAY s
 
 ### Requirement: The owner can turn changes off
 
-Settings › Ask SHALL have Let Ask change your library, on by default. With it off, only reading tools SHALL be offered. Waiting cards SHALL not run.
+Settings › Ask SHALL have Let Ask change your library, on by default. With it off, only reading tools SHALL be offered. Waiting cards SHALL not run, SHALL say why, and SHALL still offer Not Now.
 
 #### Scenario: Off
 - **WHEN** it is off and the owner asks for a new note

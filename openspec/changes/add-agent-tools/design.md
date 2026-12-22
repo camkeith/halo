@@ -101,7 +101,7 @@ Fifteen built-in tools in all. Every argument is a string, an integer, a string 
 | `create_note` | `title`, `text`, `folder?` | 1 |
 | `add_to_note` | `item` or `"today"`, `text`, `heading?` | 1 |
 | `edit_note` | `item`, `find`, `replace` | 2 |
-| `rename` | `item` (note, meeting or chat) or `folder`, `name` | 2 |
+| `rename` | `item` (a note) or `folder`, `name` | 2 |
 | `move_notes` | `items`, `folder` (created when new; empty for none) | 2 |
 | `tag_notes` | `items`, `add?`, `remove?` | 2 |
 | `move_to_trash` | `items` | 2 |
@@ -131,7 +131,7 @@ The owner's rule is Undo instead of questions. The one exception is text the own
 | Remember | Always the Save card | Always the Save card |
 | A connected tool | Per tool (D11) | A card for every call |
 
-**"The owner named it"** is decided by the app and not by the model: the target's current name (note title, folder name, person, action item text) occurs in words the owner typed or dictated in this chat, compared with case and accents folded; or the target is something Halo created or changed earlier in this chat; or the message names it with @ or Ask About This (D15). A new name, a person's name, a word and a snippet must occur in those words too. Names match whole words; in scripts without spaces, any position counts. No verbs are read, so it works in every language.
+**"The owner named it"** is decided by the app and not by the model: the target's current name (note title, folder name, person, action item text) occurs in words the owner typed or dictated in this chat, compared with case and accents folded; or the target is something Halo created or changed earlier in this chat; or the message names it with @ or Ask About This (D15). A new name, a person's name, a word and a snippet must occur in those words too (which of them also without outside text: "Decided while building slices 2, 3 and 4"). Names match whole words; in scripts without spaces, any position counts. No verbs are read, so it works in every language.
 
 **What this rule does not stop.** When the owner names an item for one thing ("summarize Harbor plan and yesterday's call"), an order in the call about that same item passes the rule. The owner's rule of December 2 (synthesis D13 and D31) accepts this: named targets run, with a card, Undo and Trash. The plan and the Privacy Policy must not claim more. The injection set has 10 such cases and a bar of its own (D17).
 
@@ -306,7 +306,7 @@ Their text is read first, before the search, and takes numbers 1 and up, within 
 | Speed | First word of a question that needs no tool, 4B, before and after, in slices 1 to 4 | Slice 1 without prompt reuse: at most 0.9 s later. From slice 2, with prompt reuse: at most 0.3 s later for a second question within 5 minutes, and at most 0.9 s for the first |
 | Dictation under load | `make g0 G0_LOAD=ask-two-streams`, its requests with tools | The gate that exists |
 
-A model that misses the first bar or the bar on named items keeps the read tools and gets no write tools. `AgentOffer.writers` in HaloCore lists the model ids that passed, in the manner of `MemoryOffer`, and Settings says "Answers only" for the others. The catalog file stays a product of `make catalog`.
+A model that misses the first bar or the bar on named items keeps the read tools and gets no write tools. `AgentOffer.writers` in HaloCore lists the model ids that passed, one list per slice, in the manner of `MemoryOffer`, and Settings says "Answers only" for the others. The catalog file stays a product of `make catalog`.
 
 ## Risks
 
@@ -430,6 +430,26 @@ Two auditors refused `7fc50e04d`, then `5c00d4c21`, and one refused `76c1599de`.
 - **A change made before the chat was shown is not announced.** VoiceOver hears a change once, when it lands in an open chat; reopening a chat reads its cards without speaking them.
 - **"Answers only" follows `AgentOffer`.** It shows only while `isEnabled` is on, after the speed on the installed model's resting line. Every registry model teaches Qwen's dialect, so the row asks only about `writers`.
 - **`AskRunner.Agent` carries `enabled` and `writers`,** defaulting to `AgentOffer`'s, so the loop's tests run the rounds while the build keeps tools off.
+
+## Decided while building slices 2, 3 and 4 (2026-12-21)
+
+- **Which names wait (D6).** In an answer without outside text every change of slice 2 runs at once, also with a name the model chose ("give this note a better title"): the owner asked for it, and Undo is there. In one with outside text the target and every new name must be the owner's: a title, a folder, a tag. People, companies, dictionary words and snippets are saved as the owner's own (D7), so their names must be the owner's words in every answer, or the card waits. The text of a snippet counts as such a name, because it goes into every later dictation.
+- **What "changed earlier in this chat" means.** What an earlier answer created or changed counts as named, and a rename counts for the note it was asked for, not for the notes whose links followed. Of the same answer only what it created counts. A note that the answer just added to does not: an order in a transcript could add a line first and then trash the note.
+- **What marks an answer.** Also a part of the message or of an earlier message that is not marked as typed or dictated, an earlier answer whose label is not first-party, an attachment, and a memory with outside words. Slice 1 looked only at passages and attachments. Every answer that was offered tools now saves its label, not only one that used them, or each follow-up would count as outside text.
+- **A card holds ids and no names.** `AgentProposal` in `ask_step.arguments` is the frozen `AgentChange`, the journal's position and whether the answer had read outside text. The names on the card come from the library, so a purged item of a bulk card leaves none of its words. The words of an edit are the target note's, whose deletion clears them.
+- **"Changed since" is a question to the journal.** An item counts as changed when a later change set names it, when it is gone, or when it is in Trash. The other cards of the same answer do not count, because they were made together. It is asked after the open editors were saved, so typing that was not saved yet counts. A passage of an edit that does not stand there once any more counts too. Do It then closes the card as `failed`. Any other refusal, such as a title that was taken since, keeps the card with a sentence.
+- **Labels.** `NoteEdit.added` is Ask's way to label an edit: a label for the units it adds, and a range that is Ask's whole. A new name in a link or a tag is the owner's when they said or approved it, and has the answer's label otherwise, so D7's sentence about renames also holds for a name the model chose.
+- **The writer that knows only the owner.** The step refuses a set whose text or title was recorded as the owner's. A move and Trash write no text, so it takes them, and records them as Ask's.
+- **One answer can move a meeting to Trash that it cited** (2.10): `v51-ask-cards` keeps a `running` card out of `ask_step_source_removed` while the meeting's row exists. An owner's Trash of the cited meeting still closes a card that waits, because the citation it was read beside is gone. Redact and a purge close it in every state.
+- **A lost record ends the answer** (2.11): a note's chunk goes while its version stays only for a template, or when two versions share an instant or the clock was set back. The record that the answer read the note goes with it. The answer then ends, as before v45, instead of living on where Delete Now could not find it. That is one condition less in the trigger, and no new table. A meeting whose title `list_items` showed is now recorded in `ask_reply_meeting_input` too.
+- **Several store calls are one `recordingStep`.** Its closure holds them all, because a step is closed when it returns. When a later one fails, the card shows the part that happened, and the model hears that only a part was done.
+- **Two chats cannot wait for each other.** An answer that trashes another chat waits for that chat's work to stop. A chat that is being removed itself is refused.
+- **Not here:** renaming a meeting or a chat (D9, "not yet"; the lead, 2026-12-20). `rename` takes a note or a folder.
+- **`AgentOffer.writers` has one list of models per slice,** so a model keeps the tools of the slices it passed. `offer_to_remember` has its own list (task 4.3), and `find_memories` follows Memory alone.
+- **The early prompt (2.0)** keeps the request of 0 tokens and adds one of 1 token with the real system text, the tools and the count of removals. It is sent only while prompt reuse is on. Nothing in the app turns that on yet (`speed-up-answers` 2.6a), so in this build typing only loads the model.
+- **`list_items`** shows the suggested action items too, with their status, because taking one on is one of the changes.
+- **Memory's tools are built and off.** They exist only for a model that reads Memory, and `MemoryOffer.models` is empty. The rule "You cannot save anything in Memory" changes only in a prompt that offers the card, so the prompt that `add-agent-memory` measures stays the same.
+- **`edit_note` compares the words as the note has them.** The filter for invisible characters (`InvisibleText`, task 1.15a) is not on this branch. Once a prompt passes through it, the search must too (task 2.3a), or a note with a soft hyphen refuses the edit. No tool is offered before that.
 
 ## Review
 
