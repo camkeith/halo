@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import HaloCore
 import Testing
@@ -174,6 +175,59 @@ struct DictationControllerCommandTests {
         #expect(calls.events == [.keyDown, .began, .words("make it shorter"), .settled(.command)])
         #expect(await rig.waitForIdle())
         expectNothingWritten(snapshots: 1)
+    }
+
+    /// What can wait ahead of Control in the same stall: the last typed letter or Shift comes up, or macOS turned a tap
+    /// off.
+    enum EventAhead: CaseIterable {
+        case letterUp, shiftUp, tapDisabled
+
+        func event(at ticks: UInt64) -> KeyEvent {
+            switch self {
+            case .letterUp: .keyUp(keyCode: CGKeyCode(kVK_ANSI_A), machTime: ticks)
+            case .shiftUp: .flags(keyCode: CGKeyCode(kVK_Shift), flags: .maskSecondaryFn, machTime: ticks)
+            case .tapDisabled: .tapDisabled(.timeout)
+            }
+        }
+    }
+
+    /// That event finds every key up already, but only the ones behind it say what the hold was.
+    @Test(arguments: EventAhead.allCases)
+    func anEventAheadOfTheCommandKeyNeverEndsTheHold(_ ahead: EventAhead) async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(500))
+        rig.source.send(ahead.event(at: rig.nextTick))
+        rig.controlDown()
+        rig.advance(.milliseconds(900))
+        rig.fnUp()
+        rig.controlUp()
+        #expect(await eventually { calls.events.count >= 2 && calls.events.last != .began })
+        #expect(await rig.waitForIdle())
+        #expect(calls.events == [.keyDown, .began, .words("make it shorter"), .settled(.command)])
+        expectNothingWritten(snapshots: 1)
+    }
+
+    /// With nothing waiting behind it, an event still ends a hold whose key-up was lost, before the 250 ms check does.
+    @Test func aLostKeyUpStillEndsTheHoldAtTheNextEvent() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.advance(.milliseconds(200))
+        rig.source.flags = []
+        rig.source.send(.keyUp(keyCode: CGKeyCode(kVK_ANSI_A), machTime: rig.nextTick))
+        #expect(await eventually { calls.events == [.keyDown, .settled(.discarded)] })
+    }
+
+    /// Event times that run backwards count as no time at all.
+    @Test func aCommandKeyStampedBeforeTheHoldStillJoinsIt() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.source.flags.formUnion([.maskControl])
+        rig.source.send(.flags(keyCode: CGKeyCode(kVK_Control), flags: rig.source.flags, machTime: 1))
+        #expect(await eventually { controller.isCommand })
+        rig.escape()
+        #expect(await rig.waitForIdle())
     }
 
     /// Control pressed after the first second is late even when the stall let the key-down be handled just before it.

@@ -824,9 +824,7 @@ public struct InputEnvironment: Sendable, Equatable {
         // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4). Not before the
         // command key: its event says what was held when it went down, and on a stalled main thread the hold may have
         // ended since. The events after it and the 250 ms check end that hold (add-voice-commands D1).
-        if !mapper.joinsCommand(event) {
-            for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
-        }
+        if !mapper.joinsCommand(event) { releaseKeys(at: machTime, before: event) }
         switch mapper.map(event) {
         case .none:
             break
@@ -836,7 +834,7 @@ public struct InputEnvironment: Sendable, Equatable {
             pendingKeyMachTime = nil
             if case .keyDown(let time, _) = input, mapper.commandHeld { feed(.commandJoined(at: time)) }
         case .reconcile:
-            reconcile()
+            releaseKeys(at: machTime, before: event)
         }
         updateKeyTap()
     }
@@ -857,10 +855,19 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
-    /// Releases what `currentFlags()` no longer reports held.
+    /// The 250 ms check while a hold listens.
     private func reconcile() {
-        for input in mapper.reconcile(flags: source.currentFlags(), at: mach_absolute_time()) { feed(input) }
+        releaseKeys(at: mach_absolute_time())
         updateKeyTap()
+    }
+
+    /// Releases what `currentFlags()` no longer reports held. Not while a modifier press waits behind `event` on a
+    /// stalled main thread: it may be the command key of a hold that has ended since, and the waiting events say what
+    /// was held when (add-voice-commands D1). The last of them and the 250 ms check look again.
+    private func releaseKeys(at machTime: UInt64, before event: KeyEvent? = nil) {
+        let flags = source.currentFlags()
+        guard source.workAdmission?.hasPending(behind: event) != true else { return }
+        for input in mapper.reconcile(flags: flags, at: machTime) { feed(input) }
     }
 
     /// The key tap exists only while the dictation key or the chord is held (D3), or while the notch dial is pinned
@@ -963,8 +970,6 @@ public struct InputEnvironment: Sendable, Equatable {
                 while !Task.isCancelled {
                     await clock.sleep(for: Self.reconcileInterval)
                     guard !Task.isCancelled else { return }
-                    // Events that wait on a stalled main thread go first: each of them reconciles too.
-                    guard self?.source.workAdmission?.hasPending != true else { continue }
                     self?.reconcile()
                 }
             }

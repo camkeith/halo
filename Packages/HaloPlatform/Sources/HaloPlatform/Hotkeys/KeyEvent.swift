@@ -70,8 +70,12 @@ public final class DictationWorkAdmission: Sendable {
         state.withLock { !$0.sessionHeld && $0.pending == 0 }
     }
 
-    /// A modifier press was delivered and is not handled yet.
-    public var hasPending: Bool { state.withLock { $0.pending > 0 } }
+    /// A modifier press waits behind `event`, the one being handled now; with none, any press that is not handled yet.
+    func hasPending(behind event: KeyEvent? = nil) -> Bool {
+        var own = 0
+        if case .flags(_, let flags, _) = event, Self.possiblePress(flags) { own = 1 }
+        return state.withLock { $0.pending > own }
+    }
 
     /// Sample admission while serialized with key delivery. The caller does the work after unlocking.
     public func admitExchange() -> ContinuousClock.Instant? {
