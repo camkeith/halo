@@ -1,6 +1,7 @@
 import Foundation
 
-/// Where `add_to_note` puts its text (add-agent-tools D5): at the end of the note, or at the end of one section.
+/// Where `add_to_note` puts its text (add-agent-tools D5): at the end of the note, or at the end of one section. And
+/// which passage `edit_note` replaces.
 public enum AgentNoteText {
     /// The note after the addition, the UTF-16 range of the added text in it, and the range of everything inserted,
     /// which takes the step's taint run so no unit of the addition is left to the store's default label: the added
@@ -59,6 +60,47 @@ public enum AgentNoteText {
         return Addition(
             body: before + "\n" + text + after, added: added..<addedEnd,
             inserted: at < utf16.count && utf16[at] == 0x0A ? added..<(addedEnd + 1) : at..<addedEnd)
+    }
+
+    /// The note after one passage was replaced, and where the new words stand in it.
+    public struct Replacement: Equatable, Sendable {
+        public var body: String
+        public var written: Range<Int>
+    }
+
+    /// Replaces `find`, which must stand in the note exactly once, as an editor's find and replace. It never rewrites
+    /// more than that passage, so a small model cannot drop the rest of a note. The comparison is of UTF-16 units, and a
+    /// match inside one character ("e" in a decomposed "é") does not count.
+    public static func replacing(_ find: String, with text: String, in body: String) throws(AgentCallError)
+        -> Replacement
+    {
+        guard !find.isEmpty else { throw AgentCallError("find is empty") }
+        let units = Array(body.utf16)
+        let wanted = Array(find.utf16)
+        let whole = body as NSString
+        var found: [Range<Int>] = []
+        if units.count >= wanted.count {
+            for start in 0...(units.count - wanted.count) where units[start] == wanted[0] {
+                let range = start..<(start + wanted.count)
+                guard units[range].elementsEqual(wanted),
+                    whole.rangeOfComposedCharacterSequences(for: NSRange(range)) == NSRange(range)
+                else { continue }
+                found.append(range)
+            }
+        }
+        guard let range = found.first else {
+            throw AgentCallError(
+                "the note does not have those words. Copy them exactly as the note has them, or open it again")
+        }
+        guard found.count == 1 else {
+            throw AgentCallError(
+                "those words stand in the note \(found.count) times. Give a longer passage that stands there once")
+        }
+        let new = Array(text.utf16)
+        guard !new.elementsEqual(wanted) else { throw AgentCallError("find and replace are the same") }
+        return Replacement(
+            body: String(decoding: units[..<range.lowerBound] + new + units[range.upperBound...], as: UTF16.self),
+            written: range.lowerBound..<(range.lowerBound + new.count))
     }
 
     public static func headings(in body: String) -> [Heading] {
