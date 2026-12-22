@@ -60,7 +60,8 @@ public struct DictationListView: View {
                         actions.open(row.id)
                     }
                     TimelineRowView(
-                        time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
+                        time: row.time, title: AttributedString(row.title),
+                        caption: row.caption.map { .text($0) },
                         ledger: row.ledger, copied: state.copiedIDs.contains(row.id) || state.copiedID == row.id,
                         label: position?.accessibilityLabel(for: row) ?? row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
@@ -183,6 +184,7 @@ public struct DictationListView: View {
             case .correct:
                 Button(item.title) { actions.requestCorrect(row.id) }
                     .keyboardShortcut("e", modifiers: .command)
+            case .removeTitle: Button(item.title) { actions.removeWrittenTitle(row.id) }
             case .delete:
                 Divider()
                 Button(item.title) { actions.delete(row.id) }

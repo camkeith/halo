@@ -10,13 +10,15 @@ import Testing
         """
 
     @Test func acceptsACleanAnswer() {
-        #expect(ItemTitler.resolve(reply: "Moving the dentist appointment", source: Self.source)
-            == .accepted("Moving the dentist appointment"))
+        #expect(
+            ItemTitler.resolve(reply: "Moving the dentist appointment", source: Self.source)
+                == .accepted("Moving the dentist appointment"))
     }
 
     @Test func cleansQuotesAndAStopBeforeChecking() {
-        #expect(ItemTitler.resolve(reply: " \"Moving the dentist appointment.\" ", source: Self.source)
-            == .accepted("Moving the dentist appointment"))
+        #expect(
+            ItemTitler.resolve(reply: " \"Moving the dentist appointment.\" ", source: Self.source)
+                == .accepted("Moving the dentist appointment"))
     }
 
     @Test func takesTheFirstLineOfAChattyAnswer() {

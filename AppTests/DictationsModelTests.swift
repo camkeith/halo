@@ -229,6 +229,41 @@ import Testing
         #expect(spoken.lines == ["Copied"])
     }
 
+    /// add-notes-ai D17: the title reaches the row and the detail, Remove takes it away and Undo puts it back.
+    @Test func halosTitleShowsAndCanBeRemovedAndUndone() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let words = "please move the dentist appointment to next week because of the trip"
+        let id = DictationHistory.key(try await dictate(fixture.store, words, minutesAgo: 1))
+        let title = "Move the dentist appointment"
+        #expect(
+            try await fixture.store.saveItemTitle(
+                title, for: .dictation, id: id, source: words, model: "test/model", at: Self.now))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        #expect(model.state.sections.first?.rows.first?.writtenTitle == title)
+        #expect(model.state.detail?.writtenTitle == title)
+
+        undo.beginUndoGrouping()
+        await model.removeWrittenTitle(id: id)
+        undo.endUndoGrouping()
+        #expect(model.state.sections.first?.rows.first?.writtenTitle == nil)
+        #expect(model.state.detail?.writtenTitle == nil)
+        #expect(try await fixture.store.itemTitleRecord(kind: .dictation, id: id)?.removed == true)
+
+        undo.undo()
+        for _ in 0..<500 where model.state.detail?.writtenTitle == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.state.detail?.writtenTitle == title)
+        #expect(model.state.sections.first?.rows.first?.writtenTitle == title)
+    }
+
     @Test func dictationsAreGroupedNewestFirst() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

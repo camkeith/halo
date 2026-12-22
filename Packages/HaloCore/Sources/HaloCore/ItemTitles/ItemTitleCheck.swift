@@ -80,7 +80,8 @@ public enum ItemTitleCheck {
         guard !content.isEmpty else { return .noContentWord }
         guard content.isSubset(of: MeetingSummaryWords.content(source)) else { return .notInSource }
         let names = Set(MeetingSummaryWords.names(title).map(MeetingSummaryWords.root))
-        let said = Set(MeetingSummaryWords.withNumbers(MeetingSummaryWords.tokens(source)).map(MeetingSummaryWords.root))
+        let said = Set(
+            MeetingSummaryWords.withNumbers(MeetingSummaryWords.tokens(source)).map(MeetingSummaryWords.root))
         guard names.isSubset(of: said) else { return .notInSource }
         guard agreesWithItsSentence(title, content: content, source: source) else { return .opposed }
         return nil

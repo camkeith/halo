@@ -22,6 +22,8 @@
             /// The transcript player (add-transcript-player D17).
             case playerIdle, playerLoading, playerPaused, playerShort, playerLong, playerTriple, playerSpeed
             case playerChapters, playerSticky, playerUntimed, playerContrast, playerHover, playerJump
+            /// Halo's short titles in the list and over the detail (add-notes-ai D17).
+            case titles, titledDetail
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations. `deleting` opens the
@@ -130,10 +132,10 @@
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
                 .playerTriple, .playerSpeed, .playerChapters, .playerSticky, .playerUntimed, .playerContrast,
-                .playerHover, .playerJump:
+                .playerHover, .playerJump, .titledDetail:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .unavailable, .list, .fieldGroup, .searchResults,
-                .noMatches:
+                .noMatches, .titles:
                 break
             }
             return window
@@ -221,6 +223,8 @@
                         return input
                     }, selection: mail.id)
             case .detail: build(selection: mail.id)
+            case .titles: build(rows: items.map(titledRow), selection: mail.id)
+            case .titledDetail: build(selection: mail.id) { $0.writtenTitle = writtenTitles[mail.id] }
             case .detailCleaned: build(selection: cleaned.id)
             case .playing:
                 build(selection: mail.id) { input in
@@ -315,6 +319,18 @@
                 outcome: item.outcome, recovered: item.recovered, fineness: item.fineness,
                 canPlay: item.audio == .available, retryEngines: item.retryEngines,
                 aiEditUndone: differs ? item.aiEditUndone : nil, transcribing: item.transcription == .running)
+        }
+
+        private static let writtenTitles = [
+            notesID: "Report, planning review room and agenda",
+            "fixture-mail": "Feedback on the new layout",
+            "fixture-messages": "Running ten minutes late",
+        ]
+
+        private static func titledRow(_ item: DictationDetailInput) -> DictationRowInput {
+            var row = row(item)
+            row.writtenTitle = writtenTitles[item.id]
+            return row
         }
 
         /// A ready player for `item`, timed, at the fixture source's position.
