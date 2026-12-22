@@ -228,6 +228,42 @@ import Testing
         }
     }
 
+    /// A speaker's typed name, which labels lines, so its first value counts too, and the links that show another name
+    /// in its place (add-meeting-speakers D8).
+    @Test func speakers() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let id = try await f.meeting()
+            try await store.replaceSegments(
+                meetingID: id, track: .others,
+                with: [
+                    .init(startMs: 700, endMs: 900, text: "Yes", speaker: 0),
+                    .init(startMs: 900, endMs: 1_200, text: "No", speaker: 1),
+                ], engine: "ultra", ms: 1)
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try #require(speakers.count == 2)
+            func name(_ name: String?) async throws {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: name], at: f.start)
+            }
+            try await f.raises("a first name") { try await name("Jon") }
+            try await f.raises("another name") { try await name("Cameron") }
+            try await f.raises("a cleared name") { try await name(nil) }
+            try await f.raises("a line of another speaker") {
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE transcript_segment SET speaker_id = ? WHERE text = 'No'", arguments: [speakers[0]])
+                }
+            }
+            try await f.raises("two speakers joined") {
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?",
+                        arguments: [speakers[0], speakers[1]])
+                }
+            }
+        }
+    }
+
     @Test func chats() async throws {
         try await withFixture { f in
             let store = f.store
@@ -283,6 +319,53 @@ import Testing
         }
     }
 
+    /// Every way a memory stops being read (add-agent-memory). Saving one takes nothing away.
+    @Test func memories() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let later = f.start.addingTimeInterval(10 * 86_400)
+            let id = try await store.tell("Jon leads the harbor", at: f.start)
+            try await f.isQuiet("save") { try await store.tell("The pier is red", at: f.start) }
+            let changed = "Cameron leads the harbor"
+            try await f.raises("replace") {
+                try await store.changeMemory(id: id, to: changed, marks: typed(changed), on: nil, at: later)
+            }
+            let corrected = "Cameron leads the pier"
+            try await f.raises("correct") {
+                try await store.correctMemory(id: id, to: corrected, marks: typed(corrected), at: later)
+            }
+            try await f.raises("end") { try await store.endMemory(id: id, on: on("2027-01-25"), at: later) }
+
+            let sent = try await store.ask(toRemember: "Jon sails", at: f.start)
+            let copy = try await store.branchConversation(throughVersionID: sent.version.id, at: f.start)
+            let saved = try await store.saveMemory(
+                "Jon sails", kind: .fact, from: .asked(versionID: sent.version.id, range: sent.words), confirmed: false,
+                at: f.start)
+            guard case .saved(_, let changeSet) = saved else {
+                Issue.record("not saved")
+                return
+            }
+            try await f.raises("undo of a new memory") {
+                let result = try await store.undoChangeSet(id: changeSet, at: f.start)
+                #expect(result.state == .undone)
+            }
+            let again = try await store.save(
+                "Jon sails", from: .asked(versionID: sent.version.id, range: sent.words), at: f.start)
+            try await f.raises("forget") { try await store.forget(again) }
+            let copied = try #require(try await store.conversation(id: copy)?.selectedPath().first)
+            #expect(copied.text == "[forgotten]")
+
+            try await f.raises("a chat that expires, whose memory stays") {
+                _ = try await store.applyAskRetention(keepDays: 1, at: later)
+            }
+            #expect(try await store.memories(includingPast: true).isEmpty == false)
+            try await f.raises("forget all") {
+                try await store.forgetMemory(try await store.memoryForgetQuestion(id: nil), eraseDictation: true)
+            }
+            #expect(try await store.memories(includingPast: true).isEmpty)
+        }
+    }
+
     // MARK: The commit
 
     /// Not earlier: a request could take the new count and still read the old text.
@@ -327,6 +410,43 @@ import Testing
         #expect(f.removed.count >= count)
         try await f.raises("after opening again") { try await f.store.deleteNoteNow(id: try await f.note()) }
         await f.close()
+    }
+
+    // MARK: Who hears of it
+
+    /// The model service is told of every rise. One that was busy hears the newest count, not a list.
+    @Test(.timeLimit(.minutes(2))) func aListenerHearsTheCountOfEveryCommitThatRemovedText() async throws {
+        try await withFixture { f in
+            let kept = try await f.note()
+            let gone = try await f.note(title: "Pier")
+            f.removed.raise()
+            var counts = f.removed.counts.makeAsyncIterator()
+            #expect(await counts.next() == f.removed.count)
+            try await f.store.deleteNoteNow(id: gone)
+            #expect(await counts.next() == f.removed.count)
+            let before = f.removed.count
+            try await f.edit(kept, "The plan")
+            try await f.edit(kept, "The harbor", after: 2)
+            #expect(f.removed.count >= before + 2)
+            #expect(await counts.next() == f.removed.count)
+        }
+    }
+
+    /// Two threads can raise the count at once, a commit and a switch in Settings. A listener that ended on the older
+    /// of the two would tell the service a count that a question from before the newer one also carries.
+    @Test(.timeLimit(.minutes(2))) func aListenerEndsOnTheNewestCountWhenManyRaiseIt() async {
+        let removed = RemovedText()
+        for round in 1...50 {
+            var counts = removed.counts.makeAsyncIterator()
+            _ = await counts.next()
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<8 {
+                    group.addTask { for _ in 0..<50 { removed.raise() } }
+                }
+            }
+            #expect(removed.count == round * 400)
+            #expect(await counts.next() == removed.count)
+        }
     }
 
     // MARK: What removes nothing
@@ -450,12 +570,13 @@ import Testing
         ask_blob: hash file_id wrapped_file_key kind uti byte_count page_count line_count created_at
         ask_conversation: id created_at updated_at last_model_id
         ask_reply: id version_id state started_at finished_at model_id duration_ms evidence_kinds \
-          evidence_passages evidence_items failure evidence_dates
+          evidence_passages evidence_items failure evidence_dates taint
         ask_reply_meeting_input: reply_id meeting_id generation
         ask_reply_memory: reply_id version_id
         ask_reply_retrieval_input: reply_id chunk_id
         ask_retrieval_citation: reply_id number chunk_id span_offsets folder_scope
         ask_source: reply_id number kind item_id span_start span_end item_date meeting_generation
+        ask_step: id reply_id ordinal turn_id tool server_id state item_kind item_id item_count created_at
         ask_turn: id conversation_id parent_version_id created_at
         agent_input_span: version_id ordinal start_utf16 end_utf16 origin taint source_kind source_id source_revision
         ask_version: id turn_id ordinal sent_at selected copied_from
@@ -823,6 +944,10 @@ import Testing
             id: reply, state: .done, text: word, modelID: "test-model", durationMs: 1,
             sources: [AskSourceRecord(number: 1, kind: "note", itemID: note, excerpt: word, title: word), transcript],
             at: start)
+        // A card that waits holds its frozen call (add-agent-tools D8).
+        try await store.saveStep(
+            AskStepWrite(replyID: reply, tool: "add_to_note"), state: .proposed, itemKind: "note", itemID: note,
+            arguments: #"{"item":1,"text":"\#(word) step"}"#, at: start)
         // Names.
         func person(_ name: String) async throws -> GraphOwnerIdentity {
             try await store.createGraphIdentity(kind: .person, displayName: name, at: start).identity

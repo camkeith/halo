@@ -100,6 +100,116 @@ enum TaintRuns {
         return "[\(parts.joined(separator: ","))]"
     }
 
+    /// The labels of the owner's editor save (`LocalStore.saveNote`): the labels the editor sends, which follow each
+    /// character through typing, cut and paste, raised to the previous label on every unit of a line the save left
+    /// whole (a line diff, so a deleted line's first characters are never paired with a line that starts the same
+    /// way). The editor can label typed text as the owner's, but a save never lowers the label of a line it did not
+    /// change (Mark as My Writing does that), and it never fails for a label. Letters typed over a labelled line that
+    /// leave it as it was keep the label, since the line is whole.
+    ///
+    /// Two passes. Lines equal in text and in the labels they carry pair first, so of two lines with the same words
+    /// the one the editor sends with the owner's labels is the owner's. The second pass pairs the lines left by
+    /// their words alone, and only inside one gap between two consecutive first-pass pairs, never across one: a line
+    /// the owner typed on the other side of a line with text the save kept keeps its own label, also when its words
+    /// equal a line the save deleted (code audit round 6, B-1). Only such a line separates: blank lines are not
+    /// compared, and a line the save edited is no pair. So a line of Halo's the owner deletes and types again in its
+    /// place, or with only blank or edited lines between the two places, is still raised, as the save cannot tell it
+    /// from letters typed over the line in place.
+    /// The cost: a move the editor sends without its labels loses the floor, which the live editor never does.
+    static func editorStored(
+        previousBody: String, previousRuns: [TaintRun], nextBody: String, sent: [TaintRun]
+    ) throws -> [TaintRun] {
+        let previousUnits = Array(previousBody.utf16)
+        let nextUnits = Array(nextBody.utf16)
+        try validate(sent, count: nextUnits.count, allowFirstParty: true)
+        var labels = Array(repeating: TaintLabel.firstParty, count: nextUnits.count)
+        for run in sent {
+            for index in run.start..<run.end { labels[index] = run.label }
+        }
+        let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
+        // Only lines with units: an empty line has nothing to raise, and blank lines, all equal, could otherwise make
+        // a diff through them alone as long as one through a labelled line the save left whole.
+        let oldLines = lineRanges(previousUnits).filter { !$0.isEmpty }
+        let newLines = lineRanges(nextUnits).filter { !$0.isEmpty }
+        let oldText = oldLines.map { Array(previousUnits[$0]) }
+        let newText = newLines.map { Array(nextUnits[$0]) }
+        // Lines the save left whole with the labels they had pair first: of two lines with the same words (Halo's
+        // copy beside the owner's), the one the editor sends with the owner's labels is the owner's, and the other
+        // was deleted. Only the lines left then pair by their words alone, and those are raised.
+        let same = keptPairs(
+            old: zip(oldText, oldLines.map { Array(previousLabels[$0]) }).map(LabelledLine.init),
+            new: zip(newText, newLines.map { Array(labels[$0]) }).map(LabelledLine.init))
+        // The word-only pass runs inside one gap between two consecutive first-pass pairs at a time, never across
+        // one: a line the owner typed on the other side of a line with text the save kept does not take the label of
+        // a line the save deleted (code audit round 6, B-1). A blank or edited line is no pair and bounds no gap.
+        var kept: [(old: Int, new: Int)] = []
+        var oldCursor = 0
+        var newCursor = 0
+        for gap in 0...same.count {
+            let oldEnd = gap < same.count ? same[gap].old : oldLines.count
+            let newEnd = gap < same.count ? same[gap].new : newLines.count
+            let gapOld = Array(oldCursor..<oldEnd)
+            let gapNew = Array(newCursor..<newEnd)
+            kept += keptPairs(old: gapOld.map { oldText[$0] }, new: gapNew.map { newText[$0] }).map {
+                (old: gapOld[$0.old], new: gapNew[$0.new])
+            }
+            oldCursor = oldEnd + 1
+            newCursor = newEnd + 1
+        }
+        for (old, new) in kept {
+            for offset in 0..<newLines[new].count {
+                let index = newLines[new].lowerBound + offset
+                labels[index] = maximum(labels[index], previousLabels[oldLines[old].lowerBound + offset])
+            }
+        }
+        return coalesce(labels)
+    }
+
+    private struct LabelledLine: Equatable {
+        var units: [UInt16]
+        var labels: [TaintLabel]
+    }
+
+    /// The pairs of equal elements a diff of `old` to `new` keeps, in order.
+    private static func keptPairs<Element: Equatable>(old: [Element], new: [Element]) -> [(old: Int, new: Int)] {
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in new.difference(from: old) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        return Array(
+            zip(old.indices.filter { !removed.contains($0) }, new.indices.filter { !inserted.contains($0) })
+        ).map { (old: $0.0, new: $0.1) }
+    }
+
+    /// Each line's units without its line end, so a last line that only gained one is the same line. A line ends at
+    /// a line feed, a carriage return (with the line feed after it, if any), U+0085, U+2028 or U+2029 (the line ends
+    /// `NSString` counts).
+    private static func lineRanges(_ units: [UInt16]) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var start = 0
+        var index = 0
+        while index < units.count {
+            switch units[index] {
+            case 10, 0x85, 0x2028, 0x2029:
+                ranges.append(start..<index)
+                start = index + 1
+            case 13:
+                ranges.append(start..<index)
+                if index + 1 < units.count, units[index + 1] == 10 { index += 1 }
+                start = index + 1
+            default:
+                break
+            }
+            index += 1
+        }
+        ranges.append(start..<units.count)
+        return ranges
+    }
+
     /// One label per UTF-16 unit. An empty run list is first-party for the whole body.
     static func labels(for body: String, runs: [TaintRun]) throws -> [TaintLabel] {
         try labelValues(count: body.utf16.count, runs: runs)

@@ -147,6 +147,7 @@ import Testing
             "v43-learned-sources",
             "v44-agent-memory",
             "v46-meeting-speakers",
+            "v47-ask-steps",
             "v50-item-titles",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
@@ -993,7 +994,10 @@ import Testing
         let composer = try await field(in: panel)
         composer.insertText("First question", replacementRange: NSRange(location: NSNotFound, length: 0))
         composer.keyDown(with: key("\r", code: 36, in: panel))
-        try await wait(in: panel) { session.preview?.text == "Working" && composer.string.isEmpty }
+        // Text cannot be attached while the question is still being sent, and its reply can show before that ends.
+        try await wait(in: panel) {
+            session.preview?.text == "Working" && composer.string.isEmpty && !session.isSending
+        }
         let chatID = try #require(controller.chatID)
         composer.insertText("Unsent draft", replacementRange: NSRange(location: NSNotFound, length: 0))
         _ = try #require(session.attachPastedText(String(repeating: "Fixture words. ", count: 100)))

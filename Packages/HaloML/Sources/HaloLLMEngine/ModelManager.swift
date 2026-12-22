@@ -93,7 +93,7 @@ public actor ModelManager {
     /// The embedding model unloads after this long without a request.
     public static let embedderIdle: Duration = .seconds(120)
     /// What the last Ask prompts left goes this long, at the latest, after the last Ask request that began to read its
-    /// prompt with it ended (speed-up-answers D6). The Privacy Policy is to name this time (task 2.8).
+    /// prompt with it ended (speed-up-answers D6). The Privacy Policy names this time: change both together.
     static let reuseIdle: Duration = .seconds(300)
     /// A kept state's bytes beside its attention keys and values: the linear layers' fixed state, rounded up.
     static let keptStateFixedBytes: Int64 = 64 << 20
@@ -173,7 +173,8 @@ public actor ModelManager {
     private let reuse = PromptReuse<any RunnerCheckpoint>()
     private var reuseTimer: Task<Void, Never>?
     /// Ask requests that began to read their prompt with `reuse`. Only these may have kept or used a state, so only
-    /// these start the five minutes again when they end; one cancelled before its turn does not (D6).
+    /// these start the five minutes again when they end; one cancelled before its turn does not, and neither does one
+    /// whose count of removals is out of date by then (D6).
     private var reuseReaders: Set<UUID> = []
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
@@ -427,7 +428,10 @@ public actor ModelManager {
         case .agent, .rewrite, .notes: break
         }
         if let removals = request.removals, removals > reuse.removals { textRemoved(count: removals) }
-        defer { if reuseReaders.remove(request.id) != nil { scheduleReuseExpiry() } }
+        defer {
+            // One from before a removal cannot have used or left anything of what is kept now, so it does not hold it.
+            if reuseReaders.remove(request.id) != nil, request.removals == reuse.removals { scheduleReuseExpiry() }
+        }
         do {
             return try await runJob(id: request.id) { [self] in
                 try await generateHoldingToken(
@@ -578,7 +582,8 @@ public actor ModelManager {
 
     /// An Ask request for no tokens loads its model while the owner types (speed-up-answers D2). It must stay harmless:
     /// it waits for dictation, and it throws rather than wait for memory or unload anything, the search model included.
-    /// The question itself may do both. Holds the token.
+    /// The question itself may do both. One race is accepted: `load` reads the free memory again, so when another app
+    /// took some in between, the search model can still go. Holds the token.
     private func loadEarly(_ id: ModelSpec.ID) async throws {
         if main?.spec.id == id || second?.spec.id == id { return }
         await env.gate.waitUntilOpen()

@@ -4,8 +4,8 @@ import HaloPlatform
 import HaloUI
 
 /// The dial's controls and menus (improve-notch-island D12, D13, D21). Each control runs the status item's own
-/// action (`StatusItemController.Actions`), so none activates Halo; only Open Dictations, Open Halo and Settings…
-/// bring Halo forward. More and Microphone pop up from the panel under their slot, and Undo AI Edit goes through
+/// action (`StatusItemController.Actions`), so none activates Halo; only Open Dictations, Open Meeting, Open Halo and
+/// Settings… bring Halo forward. More and Microphone pop up from the panel under their slot, and Undo AI Edit goes through
 /// `DictationsModel`, then the dial's meta row confirms what Paste and Copy now use.
 @MainActor final class NotchTools: NSObject {
     struct Dependencies {
@@ -74,6 +74,14 @@ import HaloUI
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: undoAIEditFromShortcut()
+        // The meeting's controls each do one thing (add-notch-meetings D8, D9): Stop never starts a meeting, Pause
+        // never resumes, and Record Zoom call records only that call. Only Open Meeting brings Halo forward.
+        case .startMeeting: actions.startMeeting()
+        case .stopMeeting: return actions.stopMeeting()
+        case .recordOffer(let pid, let appName): actions.recordOfferedCall(pid, appName)
+        case .pauseMeeting: actions.pauseMeeting()
+        case .resumeMeeting: actions.resumeMeeting()
+        case .openMeeting: actions.openMeeting()
         case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: return false
         }
         return true

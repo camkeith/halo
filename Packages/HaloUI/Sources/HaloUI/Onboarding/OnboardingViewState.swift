@@ -151,7 +151,7 @@ public enum AnywhereMessage: Sendable, Equatable {
     case appNotAllowed(app: String)
     case tooShort, nothingHeard, transcriptionFailed
     /// The status item's notices (D14) for the words held for Paste Last and the waiting failures.
-    case focusChanged, pausedTooLong, interrupted, pasteboardRejected, microphoneUnavailable, noEngine
+    case focusChanged, pausedTooLong, interrupted, pasteboardRejected, quitting, microphoneUnavailable, noEngine
 
     public func text(key: String) -> String {
         switch self {
@@ -172,6 +172,7 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
         case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
         case .pasteboardRejected: "Couldn't write to the clipboard. Use Paste Last Transcript."
+        case .quitting: "Halo was quitting, so not inserted. Use Paste Last Transcript."
         case .microphoneUnavailable: "Microphone unavailable."
         case .noEngine: "The speech model isn't ready yet."
         }

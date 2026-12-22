@@ -87,6 +87,7 @@ jobs:
       - run: make g0-check
       - run: make memory-check
       - run: make design-contrast-check
+      - run: make agent-check
       - run: make bench-check
       - run: make brain-check
       # On the self-hosted runner HALO_SLOT (set in the runner's .env) shares the Mac's build slots with local work.

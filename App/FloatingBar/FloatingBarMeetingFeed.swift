@@ -15,10 +15,11 @@ enum FloatingBarMeetingChoice: Equatable {
 
     /// A dictation takes the bar while it runs; the offer, then meeting mode, take it while dictation is idle.
     /// A 1 hour or launch hide does not hide a live meeting or its notices (DESIGN.md Hidden); presenting hides both,
-    /// and the coordinator already keeps offers off the bar then (D12).
+    /// and the coordinator already keeps offers off the bar then (D12). With `onNotch` the notch draws the meeting, so
+    /// meeting mode stays off the bar; only the meeting moves, the call offer still shows here (add-notch-meetings D6).
     static func make(
         dictationIdle: Bool, activity: MeetingActivity, elapsedMilliseconds: Int, level: Double,
-        notice: MeetingNotice?, hideState: CaptureHideState
+        notice: MeetingNotice?, hideState: CaptureHideState, onNotch: Bool = false
     ) -> FloatingBarMeetingChoice {
         guard dictationIdle else { return .dictation }
         let elapsed = TimeInterval(elapsedMilliseconds) / 1_000
@@ -30,7 +31,7 @@ enum FloatingBarMeetingChoice: Equatable {
             }
         if hideState == .hiddenWhilePresenting { return state == nil ? .dictation : .hidden }
         if let notice { return .notice(notice) }
-        if let state { return .meeting(state) }
+        if let state, !onNotch { return .meeting(state) }
         return .dictation
     }
 }
@@ -57,12 +58,12 @@ enum FloatingBarMeetingChoice: Equatable {
         observe()
     }
 
-    func choice(dictationIdle: Bool, hideState: CaptureHideState) -> FloatingBarMeetingChoice {
+    func choice(dictationIdle: Bool, hideState: CaptureHideState, onNotch: Bool = false) -> FloatingBarMeetingChoice {
         guard let coordinator else { return .dictation }
         return FloatingBarMeetingChoice.make(
             dictationIdle: dictationIdle, activity: coordinator.activity,
             elapsedMilliseconds: coordinator.elapsedMilliseconds, level: coordinator.level, notice: notice,
-            hideState: hideState)
+            hideState: hideState, onNotch: onNotch)
     }
 
     /// The louder track's smoothed level, read by the hourglass on its display link.
@@ -113,16 +114,16 @@ enum FloatingBarMeetingChoice: Equatable {
         Task { await coordinator.perform(action) }
     }
 
-    /// The bar's Pause or Resume.
-    func togglePause() {
+    /// The bar's Pause and Resume, one way each (add-notch-meetings D8): each is a no-op in the wrong state. The
+    /// controller holds a double-click and a click just after the button changed (`FloatingBarController.pauseTapped`).
+    func pause() {
         guard let coordinator else { return }
-        Task {
-            if case .paused = coordinator.activity {
-                await coordinator.resume()
-            } else {
-                await coordinator.pause()
-            }
-        }
+        Task { await coordinator.pause() }
+    }
+
+    func resume() {
+        guard let coordinator else { return }
+        Task { await coordinator.resume() }
     }
 
     /// The bar's Stop.

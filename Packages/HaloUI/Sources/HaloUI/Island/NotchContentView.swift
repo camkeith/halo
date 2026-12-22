@@ -13,6 +13,13 @@ public struct NotchContentState: Sendable, Equatable {
         case still(badge: HaloNotice.Role?)
     }
 
+    /// A meeting's dot in the leading wing (add-notch-meetings D1). Recording and paused differ by shape, not only by
+    /// color: the solid dot, gold while recording; while paused an ink-3 dot beside the mark, or `pause.fill` alone.
+    public enum MeetingDot: Sendable, Equatable {
+        case recording
+        case paused
+    }
+
     /// The one reading in the right wing.
     public enum Trailing: Sendable, Equatable {
         /// A timer or the latency figure, Martian Mono 11.
@@ -87,6 +94,8 @@ public struct NotchContentState: Sendable, Equatable {
     /// The shape this content belongs to; the body column is its width.
     public var shape: NotchShapeState
     public var leading: Leading?
+    /// A meeting is open: its dot outside the leading mark, or alone in the settled 24 pt wing (D1).
+    public var meetingDot: MeetingDot?
     /// Monotonic start of the waist draw-on, present only while capture is warming.
     public var warmingSince: TimeInterval?
     public var trailing: Trailing?
@@ -165,6 +174,20 @@ public struct NotchContentState: Sendable, Equatable {
 
     var trailingWingX: CGFloat { metrics.n / 2 + Self.wingGap }
 
+    /// The meeting dot's frame in shape coordinates (x from the axis, y down from the top), nil without a dot. Beside a
+    /// mark it sits outside it, `meetingDotGap` from the ribbon; alone it is centred in the settled wing (D1).
+    public var meetingDotFrame: CGRect? {
+        guard let meetingDot else { return nil }
+        let side = leading == nil && meetingDot == .paused ? Self.meetingPauseSide : MeetingBarState.dotSize
+        let centerX: CGFloat =
+            if leading != nil {
+                -(metrics.n / 2 + Self.wingGap + Self.ribbonWidth + Self.meetingDotGap + side / 2)
+            } else {
+                -(metrics.n / 2 + (HaloTokens.Island.overdraw + HaloTokens.Island.wingBadge) / 2)
+            }
+        return CGRect(x: centerX - side / 2, y: (metrics.h - side) / 2, width: side, height: side)
+    }
+
     /// Wing reach needed before the common opacity goes to zero. Use the same type and gap as the view.
     public var readyWingClearance: CGFloat {
         let readingWidth: CGFloat
@@ -222,6 +245,12 @@ public struct NotchContentState: Sendable, Equatable {
     static let shelfTopShort: CGFloat = NotchLayout.hubBaseShort - rowTop
     /// The leading mark's right edge and the trailing reading's left edge sit 6 pt from the housing.
     static let wingGap: CGFloat = 6
+    /// The leading mark's ribbon, the visible width of the 28 pt mark frame.
+    static let ribbonWidth: CGFloat = 18
+    /// Between the ribbon and the meeting dot outside it (D1).
+    static let meetingDotGap: CGFloat = 10
+    /// The settled paused meeting's `pause.fill`, alone in the 24 pt wing.
+    static let meetingPauseSide: CGFloat = 10
 }
 
 /// What the island's controls do. The App routes each to the same backend as its status menu item.
@@ -294,8 +323,9 @@ public struct NotchContentView: View {
                         warmingSince: state.warmingSince, meterActivity: meterActivity
                     )
                     .overlay(alignment: .bottomTrailing) {
-                        // S5: the pause badge on the mark's corner, in ink-2 (never gold).
-                        if case .paused = model.kind {
+                        // S5: the pause badge on the mark's corner, in ink-2 (never gold); a paused meeting's mark
+                        // carries it too (add-notch-meetings D1).
+                        if case .paused = model.kind.glyphKind {
                             MarkBadge(symbol: "pause.circle.fill", tint: HaloTokens.Color.ink2)
                                 .offset(x: -1, y: -1)
                                 .transition(.opacity)
@@ -311,6 +341,27 @@ public struct NotchContentView: View {
             .offset(
                 x: center - metrics.n / 2 - NotchContentState.wingGap - 9 - side / 2,
                 y: metrics.h / 2 - side / 2)
+        }
+        if let dot = state.meetingDot, let frame = state.meetingDotFrame {
+            meetingDot(dot, alone: state.leading == nil)
+                .frame(width: frame.width, height: frame.height)
+                .offset(x: center + frame.minX, y: frame.minY)
+        }
+    }
+
+    /// The meeting's dot: never animated, never gold while paused, hidden from VoiceOver (the island's value says it).
+    @ViewBuilder private func meetingDot(_ dot: NotchContentState.MeetingDot, alone: Bool) -> some View {
+        switch dot {
+        case .recording:
+            RecordingDot(token: HaloTokens.Color.goldInk)
+        case .paused where alone:
+            Image(systemName: "pause.fill")
+                .font(.system(size: NotchContentState.meetingPauseSide, weight: .bold))
+                .foregroundStyle(HaloTokens.Color.ink3.color)
+                .transaction { $0.animation = nil }
+                .accessibilityHidden(true)
+        case .paused:
+            RecordingDot(token: HaloTokens.Color.ink3)
         }
     }
 
@@ -457,6 +508,9 @@ public struct NotchContentView: View {
                     if slot.enabled, let chord = slot.chord {
                         Text(chord).haloTextStyle(HaloTokens.Typography.monoMeta)
                     }
+                    if slot.enabled, let hint = slot.alternateHint {
+                        Text(hint).haloTextStyle(HaloTokens.Typography.caption)
+                    }
                 }
             } else {
                 Text(meta.text)
@@ -581,8 +635,7 @@ public struct NotchContentView: View {
     private func iconButton(_ slot: DialSlot, focused: Bool) -> some View {
         let hovered = state.hoveredControl == slot.id
         return Button {
-            let option = NSEvent.modifierFlags.contains(.option)
-            let action = option ? (slot.alternate ?? slot.action) : slot.action
+            let action = slot.action(option: NSEvent.modifierFlags.contains(.option))
             switch action {
             case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
                 if case .dial(let dial) = state.body, let session = dial.transcriptSession {
@@ -604,8 +657,9 @@ public struct NotchContentView: View {
         .overlay {
             if focused { focusRing(cornerRadius: HaloTokens.Radius.lg + 2).padding(-2) }
         }
-        .help(slot.label)
+        .help(slot.help)
         .accessibilityLabel(slot.label)
+        .accessibilityHint(slot.alternateDescription ?? "")
     }
 
     private func focusRing(cornerRadius: CGFloat) -> some View {

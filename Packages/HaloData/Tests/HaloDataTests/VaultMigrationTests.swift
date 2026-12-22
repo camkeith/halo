@@ -58,6 +58,7 @@ import Testing
             "v43-learned-sources",
             "v44-agent-memory",
             "v46-meeting-speakers",
+            "v47-ask-steps",
             "v50-item-titles",
         ]
         for pass in 1...2 {

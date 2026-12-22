@@ -289,8 +289,9 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case copyLastTranscript
     /// The switcher's create row: the note with this title, created when missing, opened (add-notes-editor D18).
     case createNote(title: String)
-    /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
-    case toggleMeeting
+    /// Record Meeting (`stop` false) or Stop Recording Meeting (`stop` true), as the palette named it: each acts only
+    /// in that state, so a row listed before the meeting changed never undoes it (add-notch-meetings D8).
+    case meeting(stop: Bool)
     case newChat
     case quickAsk
     case stopAllReplies
@@ -1089,7 +1090,8 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
-            case .recordMeeting, .stopRecording: return .toggleMeeting
+            case .recordMeeting: return .meeting(stop: false)
+            case .stopRecording: return .meeting(stop: true)
             case .newChat: return .newChat
             case .quickAsk: return .quickAsk
             case .stopAllReplies: return .stopAllReplies

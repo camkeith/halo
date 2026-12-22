@@ -204,6 +204,26 @@ import Testing
         #expect(result.text == "Jon orders the tiles; payment is due today." && runner.acceptableText == nil)
     }
 
+    /// A withheld result for another app is shown and copied as plain text too, finished or stopped.
+    @Test func aWithheldResultForAnotherAppIsPlainText() async {
+        let reply = "<rewrite>Jon orders the tiles; **payment** is due today."
+        let finished = runner(Fake([Fake.reply(reply + "</rewrite>")]))
+        finished.run(planted, plainText: true)
+        await finished.settle()
+        let stopped = runner(Fake([Fake.hang(.phase(.writing), .text(reply + "\n"))]))
+        stopped.run(planted, plainText: true)
+        #expect(await eventually { !blocks(stopped).isEmpty })
+        stopped.stop()
+        await stopped.settle()
+        for runner in [finished, stopped] {
+            guard case .withheld(let result) = runner.state else {
+                Issue.record("Not withheld: \(runner.state)")
+                continue
+            }
+            #expect(result.text == "Jon orders the tiles; payment is due today." && runner.acceptableText == nil)
+        }
+    }
+
     @Test func aReplyCutOffByTheLimitOffersNothing() async {
         let runner = runner(Fake([Fake.reply("<rewrite>Long text</rewrite>", finish: .length)]))
         runner.run(table)
