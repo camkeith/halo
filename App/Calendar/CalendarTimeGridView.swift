@@ -29,7 +29,12 @@ extension EnvironmentValues {
     var window: DayStripWindow
     var offset: CGFloat = 0
     var columnWidth: CGFloat = 120
+    /// The width the columns share, between the gutter and a scroll bar that is always shown.
     var viewport: CGFloat = 840
+    /// What a scroll bar that is always shown takes beside the hours; 0 while bars show only when scrolling.
+    var scrollBarWidth =
+        NSScroller.preferredScrollerStyle == .legacy
+        ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     /// True while the strip moves sideways: hover pauses and popovers close.
     var isMoving = false
     /// Counts Reduce Motion fades; the columns fade once per change.
@@ -732,7 +737,8 @@ struct CalendarDayHeaderView: View {
         let allDay = grid.layout.allDay
         let calendar = grid.calendar
         let rows = Self.allDayRows(grid: grid, columnWidth: strip.columnWidth)
-        VStack(spacing: 0) {
+        // The rule crosses the whole header; the days and their bars end where the hours do, before a scroll bar.
+        VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 ForEach(grid.days, id: \.self) { day in
                     dayTitle(day, calendar: calendar)
@@ -741,7 +747,7 @@ struct CalendarDayHeaderView: View {
                 }
             }
             .frame(
-                minWidth: 0, maxWidth: .infinity, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight,
+                minWidth: 0, maxWidth: strip.viewport, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight,
                 alignment: .leading
             )
             .clipped()
@@ -768,7 +774,7 @@ struct CalendarDayHeaderView: View {
                     }
                 }
                 .frame(
-                    minWidth: 0, maxWidth: .infinity, minHeight: rows.total, maxHeight: rows.total,
+                    minWidth: 0, maxWidth: strip.viewport, minHeight: rows.total, maxHeight: rows.total,
                     alignment: .topLeading
                 )
                 .clipped()
