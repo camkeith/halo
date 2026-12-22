@@ -1067,7 +1067,11 @@ actor AskRunner: AskQuitWork {
                 // No tools beside a live web search or for an "as of" question (add-agent-tools D3).
                 let tools = liveWeb == nil && result.snapshot == nil ? agentTools(for: model.id) : nil
                 let changed = tools == nil ? [] : try await changedItems(in: earlier)
-                let named = tools == nil ? [] : try await namedByEarlierChanges(in: earlier)
+                let named =
+                    tools == nil
+                    ? []
+                    : try await namedByEarlierChanges(
+                        in: earlier, labels: store.replyDetails(conversationID: chatID).mapValues(\.taint))
                 let promptTools = tools.map { Self.promptTools($0, changed: changed.map(\.item)) }
                 func prompt(_ passages: [AskPrompt.Passage], withTools: Bool = true) -> AskPrompt.Result {
                     AskPrompt.build(

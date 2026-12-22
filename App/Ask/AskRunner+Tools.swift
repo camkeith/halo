@@ -57,11 +57,16 @@ extension AskRunner {
     }
 
     /// Everything Halo created or changed in earlier answers of this chat, which counts as named by the owner (D6). A
-    /// rename names the note it was asked for, not those whose links followed.
-    func namedByEarlierChanges(in earlier: [AskVersion]) async throws -> Set<AgentItem> {
+    /// rename names the note it was asked for, not those whose links followed. A note that an answer with outside text
+    /// only added to is not named: an order in that text could add a line first and trash the note in the next answer.
+    /// `labels` are the answers' labels by version; none counts as outside text.
+    func namedByEarlierChanges(in earlier: [AskVersion], labels: [String: TaintLabel?]) async throws -> Set<AgentItem> {
         var items: Set<AgentItem> = []
-        for reply in earlier.compactMap(\.reply) {
+        for version in earlier {
+            guard let reply = version.reply else { continue }
+            let hadOutsideText = labels[version.id] != .some(.firstParty)
             for step in try await store.steps(replyID: reply.id) where step.state == .applied {
+                if hadOutsideText, step.tool == AgentToolName.addToNote.rawValue { continue }
                 if step.tool == AgentToolName.rename.rawValue {
                     if let kind = step.itemKind, let id = step.itemID { items.insert(AgentItem(kind: kind, id: id)) }
                 } else {

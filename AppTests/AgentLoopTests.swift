@@ -191,6 +191,46 @@ import Testing
         #expect(reply.state == .done && reply.text == "Done.")
     }
 
+    /// What an answer that read outside text only added to does not count as named in the next one (D6): an order in that
+    /// text could add a line first and trash the note a question later. What it created is Halo's own.
+    @Test(arguments: [TaintLabel.firstParty, .thirdParty])
+    func aLineAddedBesideOutsideTextDoesNotNameTheNote(_ label: TaintLabel) async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let budget = try await rig.store.createNote(title: "Budget", body: "One", at: rig.instant)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "What was said?", origins: [AskInputSpan(0..<14, .typed)],
+            sentAt: rig.instant, lookIn: .init(shipped: [.notes]))
+        let chat = try await rig.store.createConversation(firstVersion: version, attachments: [], at: rig.instant)
+        let turn = AgentTurn(replyID: try await rig.store.beginReply(versionID: version.id, at: rig.instant))
+        let writer = AgentWriter(store: rig.store, notes: rig.coordinator, now: { rig.instant })
+        var run = AgentRun(passages: [.init(kind: "note", id: budget)], outside: label != .firstParty)
+        let calls = [
+            LLMToolCall(name: "add_to_note", arguments: #"{"item":"1","text":"More"}"#),
+            LLMToolCall(name: "create_note", arguments: #"{"title":"Recap","text":"Boats at noon"}"#),
+        ]
+        for call in calls {
+            rig.tick()
+            _ = try await writer.write(
+                try #require(AgentToolName(rawValue: call.name)),
+                try AgentArguments(call, offered: AgentTools.offered(changes: true)), turn: turn, run: &run
+            ).result.get()
+        }
+        try await rig.store.finishReply(
+            id: turn.replyID, state: .done, text: "Added.", modelID: nil, durationMs: 1, sources: [], taint: label,
+            at: rig.instant)
+        let path = try #require(try await rig.store.conversation(id: chat)).selectedPath()
+        let labels = try await rig.store.replyDetails(conversationID: chat).mapValues(\.taint)
+        let runner = toolRunner(rig, ScriptedModel([]))
+        let recap = try #require(try await rig.store.noteID(forTitleKey: TitleKey.make("Recap")))
+        let named = try await runner.namedByEarlierChanges(in: path, labels: labels)
+        #expect(named.contains(AgentItem(kind: "note", id: recap)))
+        #expect(named.contains(AgentItem(kind: "note", id: budget)) == (label == .firstParty))
+        // An answer without a label counts as one with outside text.
+        let unlabelled = try await runner.namedByEarlierChanges(in: path, labels: [:])
+        #expect(unlabelled == [AgentItem(kind: "note", id: recap)])
+    }
+
     /// The answer cites a note that it moved to Trash: it is saved, with that number as plain text (D8).
     @Test func anAnswerThatTrashedWhatItCitesIsSaved() async throws {
         let rig = try await NotesRig()
