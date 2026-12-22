@@ -73,7 +73,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Partly exists:** faster Ask answers: the model loads while a question is typed (not while a meeting records), and `make llm-latency` measures the service; prompt reuse and the store's removed-text count are built, and stay off until the app sends the count (task 2.6a) (`openspec/changes/speed-up-answers`)
 - **Partly exists:** a meeting's transcript follows its playback, word by word, with chapters from its summary or the first words said (`openspec/changes/add-meeting-replay`)
 - **Partly exists:** voice commands, in notes only: the gesture, the panel and the checks; other apps and spoken questions are not built (`openspec/changes/add-voice-commands`)
-- **Partly exists:** always-on's store, capture and speech halves (slice 1a): conversations as `meeting` rows with an origin, late zeros, two hard limits, the recorder and the speech session; no control, list, setting or legal text exists, and nothing can start it (`openspec/changes/add-always-on`)
+- **Partly exists:** always-on's store, capture and speech halves (slice 1a): conversations as `meeting` rows with an origin, late zeros, two hard limits, the recorder and the speech session; no control, list or setting shows it, the legal text describes it only as planned, and nothing can start it (`openspec/changes/add-always-on`)
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
 ## 3. Decided architecture
