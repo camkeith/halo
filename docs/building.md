@@ -137,7 +137,7 @@ TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test
 TEST_RUNNER_HALO_GPU_TESTS=1 make test
 ```
 
-Maintainers rebuild the bundled language model catalog with `make catalog`. It builds with `-O`, runs Halo's gate (load, protocol, Ask and notes tests from `Evals/llm-gate/`, and the speed check) on every installed language model Halo offers through the Debug `HaloLLM` service, writes `App/Resources/ModelCatalog.json` and lints it. It takes minutes per model and uses the GPU, so run it on an otherwise idle Mac, never during a latency measurement and never in CI.
+Maintainers rebuild the bundled language model catalog with `make catalog`. It builds with `-O` and without MLX's debug checks (`NDEBUG=1`), runs Halo's gate (load, protocol, Ask and notes tests from `Evals/llm-gate/`, and the speed check) on every installed language model Halo offers through the Debug `HaloLLM` service, writes `App/Resources/ModelCatalog.json` and lints it. It takes minutes per model and uses the GPU, so run it on an otherwise idle Mac, never during a latency measurement and never in CI.
 
 `make test` also includes a main-window capture test that needs an awake, unlocked GUI session (CI skips it). If your session cannot have one, skip that test locally:
 

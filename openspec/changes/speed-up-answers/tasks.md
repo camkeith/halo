@@ -108,7 +108,7 @@ Useful alone: faster writing on the 9B model (4B to be measured), shorter waits 
   - Verify: identical tokens; decode speed is higher on 9B and, if decode-ahead stays on for it, on 4B; `longestStepMs` does not rise by more than 5% for any model. Drop any part that fails this for a model and record it in `design.md` D8.
 - [ ] 3.7 (Open: no such Mac is available, 5.2. Small Macs were not measured.) **On a 16 GB or 24 GB Mac** if one is available: the same run for that Mac's pick, and the peak memory of a 2,000-token prompt.
   - Verify: results recorded with the Mac's name. Without such a Mac, write in the pull request that small Macs were not measured.
-- [ ] 3.8 Documents: `Packages/HaloML/CLAUDE.md` rows for the loader, runner and memory policy; `CLAUDE.md` command table.
+- [x] 3.8 Documents: `Packages/HaloML/CLAUDE.md` rows for the loader, runner and memory policy; `CLAUDE.md` command table.
   - Verify: `make docs-check` passes.
 
 ## 4. Slice 4: bigger test sets (size L)
