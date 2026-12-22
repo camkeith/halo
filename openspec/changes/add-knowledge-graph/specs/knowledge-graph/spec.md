@@ -52,8 +52,16 @@ Build your brain SHALL offer skippable, independent Calendar history and Contact
 
 #### Scenario: Recurring events and a recording
 - **WHEN** two eligible occurrences of one scoped recurring series fall in the last 12 months and a recorded meeting carries the exact key of one occurrence
-- **THEN** one Event node holds distinct occurrence evidence, one logical `ATTENDED` relation per Person/series uses only that person's eligible occurrence intervals, invitations are labelled as such, and the recording links with `OCCURRENCE_OF` to the same Event
-- **AND** the gap between occurrences is not attendance, replay or a moved occurrence does not duplicate a proven identity, same-name events in another calendar do not merge, and an ambiguous link remains unresolved
+- **THEN** one Event node holds distinct occurrence evidence, one logical `ATTENDED` relation per Person/series uses only that person's eligible occurrence intervals and states that it rests on an invitation, and the recording links with `OCCURRENCE_OF` to the same Event
+- **AND** the gap between occurrences is not attendance, replay or a moved occurrence does not duplicate a proven identity, same-name events in another calendar do not merge, and an ambiguous link remains unresolved, two recordings of one occurrence included
+
+#### Scenario: An invitation is not presence
+- **WHEN** any reader returns an `ATTENDED` relation whose evidence is a calendar occurrence
+- **THEN** the relation reports the basis `invited`, never `present`, and it is returned only to a reader that asked for calendar relations while the refresh it came from is the active one
+
+#### Scenario: A calendar is refreshed
+- **WHEN** the owner refreshes a calendar in which an occurrence moved and another is gone
+- **THEN** the moved occurrence keeps its identity and evidence row with its new time, only the missing occurrence's evidence is removed, and a position the owner pinned for a person with other evidence stays
 
 #### Scenario: Partial access and Forget
 - **WHEN** Contacts yields a limited grant or permission is lost mid-backfill, and the owner Forgets the source
@@ -69,11 +77,19 @@ Build your brain SHALL offer skippable, independent Calendar history and Contact
 
 ### Requirement: Graph seeding reuses committed source writers
 
-Halo SHALL resumably seed entities and layer B from eligible committed notes and finalized meetings and reconcile C only through committed producer projections with intact review status. Backfill SHALL NOT infer facts from prose, rerun a summarizer or index unapproved sources. Matches and co-occurrences SHALL retain exact evidence; activity days SHALL count surviving distinct evidence. Unlinked mentions and editor `@` completion SHALL reuse the alias index.
+Halo SHALL resumably seed entities and layer B from eligible committed notes and finalized meetings and reconcile C only through committed producer projections with intact review status. Backfill SHALL NOT infer facts from prose, rerun a summarizer or index unapproved sources. Matches and co-occurrences SHALL retain exact evidence. Activity days SHALL count surviving distinct evidence. Unlinked mentions and editor `@` completion SHALL reuse the alias index.
 
 #### Scenario: Replay and revision changes during backfill
 - **WHEN** backfill is interrupted, a committed note changes behind its cursor, and another source has a generated unreviewed action
 - **THEN** dirty-source reprocessing uses the current eligible version once, variant duplicate jobs do not create additional edges, and the unreviewed action is not accepted or summarized again
+
+#### Scenario: Many people are named together
+- **WHEN** one note version or meeting names 25 known people and companies, some of them more than once
+- **THEN** the 20 named most often are paired once each, a tie goes by identifier, an unresolved name pairs nobody, and publishing the same text again adds no pair
+
+#### Scenario: Activity days are counted again
+- **WHEN** a person's evidence changes and their days are rebuilt
+- **THEN** each day holds the number of distinct surviving notes, meetings and occurrences, a second version of a note on one day counts once, and a position the owner pinned does not move
 
 #### Scenario: Link a real mention from the inspector
 - **WHEN** an alias appears in body text, a code span, and an already linked passage
@@ -81,7 +97,7 @@ Halo SHALL resumably seed entities and layer B from eligible committed notes and
 
 ### Requirement: Effective state and journaled relationship edits
 
-Halo SHALL journal layer E edits with stable identities, dependencies, `author` and optional `turnID`, without exposing agent dispatch. Accepted single-valued state SHALL not overlap per subject, predicate and scope. Replace and End SHALL preserve history. Tainted input SHALL NOT auto-close an owner edge; propose a bound review action instead. Undo/Redo SHALL respect later edits and removal of evidence.
+Halo SHALL journal layer E edits with stable identities, dependencies, `author` and optional `turnID`, without exposing agent dispatch. Accepted single-valued state SHALL not overlap per subject, predicate and scope. A replacement SHALL name the assertion it closes. Replace and End SHALL preserve history. Tainted input SHALL NOT auto-close an owner edge; propose a bound review action instead. Undo/Redo SHALL respect later edits and removal of evidence.
 
 #### Scenario: A voice label binds to an existing Person
 - **WHEN** the authorized row 16c consumer resolves a confirmed Person and explicitly binds a label to that Person under the expected revisions
@@ -91,6 +107,12 @@ Halo SHALL journal layer E edits with stable identities, dependencies, `author` 
 #### Scenario: A source tries to replace the current owner
 - **WHEN** a tainted meeting suggests changing a single-valued responsibility already set by the owner
 - **THEN** the owner edge remains effective and a bound supersede card shows the proposed change; explicit approval creates the journaled replacement without clearing provenance or rewriting the old validity interval retroactively
+
+#### Scenario: Replace one workplace with another
+- **WHEN** the owner replaces a workplace with another company from a stated date, for a time or for good
+- **THEN** one undoable edit closes the old assertion on that date, opens the new one, and lets the old one continue after a replacement that ends first
+- **AND** a second job held at the same time stays, since a workplace is single-valued per person and company
+- **AND** a date outside the old assertion, or a replacement that would run over a state stated for a later time, is refused, and erasing one of the two companies keeps the other's assertion
 
 #### Scenario: Undo a merge after a later edit
 - **WHEN** the owner merges two Persons, edits one surviving alias and then undoes the merge
@@ -103,6 +125,14 @@ Halo SHALL ship People with a Companies toggle, pushed Person/Organization pages
 #### Scenario: The same ambiguity appears on every reindex
 - **WHEN** revisions of an eligible meeting contain repeated instances of the same unresolved surface
 - **THEN** review presents one deduplicated issue in the daily batch rather than per-span alerts, and confirmation rechecks the latest eligible evidence under the journal transaction
+
+#### Scenario: A standing answer meets someone new
+- **WHEN** the owner chose Always or Ignore for a shared name and another person with that name is added, or two of its people are kept separate
+- **THEN** Always no longer answers and the name is asked about again, and Ignore holds only while the same records share the name
+
+#### Scenario: Merge two records that were kept separate
+- **WHEN** a merge, or the Redo of one, would join two records that the owner kept separate, directly or through a third record
+- **THEN** nothing is merged until the owner takes Keep Separate back
 
 #### Scenario: Resolve a stale Inbox card by keyboard
 - **WHEN** a keyboard or VoiceOver user acts on a conflict whose source changed after the card was displayed
@@ -136,6 +166,10 @@ Halo SHALL register graph invalidation before startup sweeps. Purge, Forget, Red
 ### Requirement: Vault exports only eligible graph data
 
 Explicit Obsidian export SHALL project eligible current layer E links with validity using the Vault ID/path map and approved namespaced representation. Export Everything SHALL include approved portable owner-authored graph records. Neither SHALL export source-only Contacts/Calendar fields, address metadata, derived caches or review suggestions, create fake target files, or bypass the destination and purge fence.
+
+#### Scenario: Graph export is not approved yet
+- **WHEN** the owner exports before O3 approves graph data in exports, as in 0.0.2
+- **THEN** no export contains a person, company, relation, address or graph identifier
 
 #### Scenario: Re-export a relation after its target is purged
 - **WHEN** an eligible note-to-note relation was previously exported and the target is now purged

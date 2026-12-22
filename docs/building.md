@@ -190,7 +190,7 @@ Other targets:
 | `make bench-publish` | validate a completed run and write aggregate results locally |
 | `make bench-golden` | regenerate scorer parity fixtures with regex and kaldialign from PyPI through uv (network, opt-in) |
 | `make bench-latency` | measure end of speech to insertion in a scratch TextEdit document (opt-in) |
-| `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes |
+| `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes. `G0_LOAD=brain-saturated` runs the graph's and the word index's background work at once on temporary libraries, and its report also refuses a trial where either stood still |
 | `make vault-acceptance` | run the opt-in Vault scale tests with synthetic notes and versions on an idle Mac on AC power |
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
 | `make memory-check` | tests of the memory questions' checker and scorer (`Evals/memory/`), no app, network or model needed; CI runs it |
