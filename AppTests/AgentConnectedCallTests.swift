@@ -381,11 +381,15 @@ import Testing
     @Test func stopDuringACallIsRecordedAsUnknown() async throws {
         try await with(.always) { fixture, _ in
             fixture.server.gate.close()
-            let running = Task { try await run(fixture) }
+            let offered = fixture.host.offered(for: "x")
+            let running = Task {
+                await fixture.host.call(
+                    Self.call, offered: offered, chatID: "c1", replyID: "r1", hasReadOutsideText: false)
+            }
             try await mcpWait { fixture.server.calls.count == 1 }
             running.cancel()
             fixture.server.gate.open()
-            _ = try? await running.value
+            _ = await running.value
             #expect(fixture.records.states == [.unknown])
             #expect(fixture.host.cards["r1"]?.first?.state == .unknown)
         }

@@ -117,6 +117,8 @@ nonisolated final class MCPTestServer: Sendable {
         var answer: @Sendable (String) throws -> String = { _ in #"{"content":[{"type":"text","text":"done"}]}"# }
         /// Runs when a call arrives, before it is answered.
         var arrived: @Sendable (String) -> Void = { _ in }
+        /// Tokens the server no longer takes.
+        var refuses: Set<String> = []
         /// The token the server takes. Nil takes everyone.
         var token: String?
         var methods: [MCPProtocol.Method] = []
@@ -129,6 +131,8 @@ nonisolated final class MCPTestServer: Sendable {
     let state = Mutex(State())
     /// While it is closed, a call waits here.
     let gate = Gate()
+    /// While it is closed, a handshake waits here, with its answer already decided.
+    let handshakes = Gate()
 
     final class Gate: Sendable {
         private let state = Mutex((isOpen: true, waiting: [CheckedContinuation<Void, Never>]()))
@@ -181,8 +185,9 @@ nonisolated final class MCPTestServer: Sendable {
             return try await egress.request(permit) {
                 let refused = server.state.withLock { state in
                     state.methods.append(message.method)
-                    return state.token != nil && state.token != token
+                    return (state.token != nil && state.token != token) || token.map(state.refuses.contains) == true
                 }
+                if message.method == .initialize { await server.handshakes.pass() }
                 if refused {
                     return try await read(
                         MCPAnswer(

@@ -89,6 +89,9 @@ import Observation
     @ObservationIgnored private var store: LocalStore?
     @ObservationIgnored private var sessions: [String: Session] = [:]
     @ObservationIgnored private var renewals: [String: Task<MCPSecret.Session, any Error>] = [:]
+    /// Raised by Sign Out, Remove and a new sign-in. Work that began with an older one may neither save nor use what it
+    /// holds, or it would undo what the owner just did.
+    @ObservationIgnored private var credentials: [String: Int] = [:]
     /// Every transport that may still run, also one that is only being tried or is on its way to its end. Quit ends them.
     @ObservationIgnored private var open: [UUID: any MCPTransport] = [:]
     @ObservationIgnored private var offline: ModelEgressPolicy.OfflineObservation?
@@ -228,7 +231,7 @@ import Observation
 
     func finishSignIn(_ id: String, session: MCPSecret.Session) async -> String? {
         guard entry(id) != nil else { return nil }
-        stopRenewing(id)
+        endCredential(id)
         do {
             try reach.secrets.save(.session(session), server: id)
         } catch {
@@ -241,7 +244,7 @@ import Observation
 
     /// Forgets the sign-in on this Mac. The server's tools stay, and need a new one.
     func signOut(_ id: String) {
-        stopRenewing(id)
+        endCredential(id)
         do {
             try reach.secrets.remove(server: id)
         } catch {
@@ -258,7 +261,7 @@ import Observation
     /// leaves the server in the list, so the owner can try again.
     func remove(_ id: String) async -> String? {
         guard let store else { return nil }
-        stopRenewing(id)
+        endCredential(id)
         do {
             try reach.secrets.remove(server: id)
         } catch {
@@ -327,10 +330,13 @@ import Observation
     /// starts afresh.
     func use<Value>(_ id: String, _ body: (MCPConnection) async throws -> Value) async throws -> Value {
         guard let server = entry(id)?.server else { throw MCPFailure.notReached }
+        let credential = credentials[id]
         let connection: MCPConnection
         do {
-            connection = try await connected(server)
+            connection = try await connected(server, credential: credential)
         } catch {
+            // The owner signed out, removed the server or signed in anew. The session and the status are theirs now.
+            guard credentials[id] == credential else { throw MCPFailure.cancelled }
             end(id)
             statuses[id] = Self.status(after: error, signedIn: signedIn.contains(id))
             throw error
@@ -373,36 +379,46 @@ import Observation
         }
     }
 
-    private func connected(_ server: MCPServerRecord) async throws -> MCPConnection {
+    /// - Parameter credential: what `credentials` said when the use began. It is checked after every wait.
+    private func connected(_ server: MCPServerRecord, credential: Int?) async throws -> MCPConnection {
         let id = server.id
         guard !egress.isOffline else { throw MCPFailure.offline }
         var secret = try reach.secrets.secret(server: id)
         if case .session(let session)? = secret, session.tokens.isStale(now: reach.signIn.now()) {
-            secret = .session(try await renewed(session, for: id))
+            secret = .session(try await renewed(session, for: id, credential: credential))
         }
         do {
-            return try await connected(server, secret: secret)
+            return try await connected(server, secret: secret, credential: credential)
         } catch MCPFailure.needsSignIn {
+            try requireCredential(credential, of: id)
             // A token can end before its time. Only the handshake went out, so it is tried once more with a new one.
             guard case .session(let session)? = secret, session.tokens.refresh != nil else {
                 throw MCPFailure.needsSignIn(challenge: nil)
             }
-            return try await connected(server, secret: .session(try await renewed(session, for: id)))
+            let renewed = try await renewed(session, for: id, credential: credential)
+            return try await connected(server, secret: .session(renewed), credential: credential)
         }
     }
 
-    private func connected(_ server: MCPServerRecord, secret: MCPSecret?) async throws -> MCPConnection {
+    private func requireCredential(_ credential: Int?, of id: String) throws(MCPFailure) {
+        guard credentials[id] == credential else { throw .cancelled }
+    }
+
+    private func connected(
+        _ server: MCPServerRecord, secret: MCPSecret?, credential: Int?
+    ) async throws -> MCPConnection {
         let id = server.id
         let token = Self.token(in: secret)
         if let live = sessions[id], live.token == token, !live.transport.isOver {
             try await live.ready.value
+            try requireCredential(credential, of: id)
             return live.connection
         }
         end(id)
         guard let transport = transport(for: server, secret: secret) else { throw MCPFailure.malformed }
         let connection = MCPConnection(transport: transport, accepted: Self.accepted(server.kind))
         statuses[id] = .connecting
-        let ready = Task { try await self.check(connection, of: id) }
+        let ready = Task { try await self.check(connection, of: id, credential: credential) }
         let key = UUID()
         open[key] = transport
         sessions[id] = Session(connection: connection, transport: transport, key: key, token: token, ready: ready)
@@ -411,21 +427,24 @@ import Observation
         } onCancel: {
             ready.cancel()
         }
+        try requireCredential(credential, of: id)
         return connection
     }
 
     /// The handshake and the tool list. A tool that is not what the owner saw is off from here on (D11).
-    private func check(_ connection: MCPConnection, of id: String) async throws {
+    private func check(_ connection: MCPConnection, of id: String, credential: Int?) async throws {
         let clock = ContinuousClock()
         let started = clock.now
         do {
             let fetched = try await connection.tools(serverID: id)
             logConnect(ok: true, since: started)
             logTools(fetched)
+            try requireCredential(credential, of: id)
             guard try await store?.updateMCPTools(serverID: id, fetched: fetched, connectedAt: .now) != nil else {
                 throw MCPFailure.cancelled
             }
             await reload()
+            try requireCredential(credential, of: id)
             statuses[id] = .idle
         } catch {
             logConnect(ok: false, since: started)
@@ -434,26 +453,40 @@ import Observation
     }
 
     /// One refresh at a time: a server may take each refresh token only once.
-    private func renewed(_ session: MCPSecret.Session, for id: String) async throws -> MCPSecret.Session {
-        if let running = renewals[id] { return try await running.value }
+    private func renewed(
+        _ session: MCPSecret.Session, for id: String, credential: Int?
+    ) async throws -> MCPSecret.Session {
+        try requireCredential(credential, of: id)
+        if let running = renewals[id] {
+            let renewed = try await running.value
+            try requireCredential(credential, of: id)
+            return renewed
+        }
         let task = Task {
             let renewed = try await reach.signIn.refresh(session)
             // Remove and Sign Out may have deleted the secret meanwhile. It must not come back.
             try Task.checkCancellation()
+            try requireCredential(credential, of: id)
             try reach.secrets.save(.session(renewed), server: id)
             return renewed
         }
         renewals[id] = task
         defer { if renewals[id] == task { renewals[id] = nil } }
         do {
-            return try await task.value
+            let renewed = try await task.value
+            try requireCredential(credential, of: id)
+            return renewed
         } catch is MCPSignInFlow.Refusal {
             // The server no longer takes the sign-in, so the owner signs in again.
             throw MCPFailure.needsSignIn(challenge: nil)
         }
     }
 
-    private func stopRenewing(_ id: String) { renewals.removeValue(forKey: id)?.cancel() }
+    /// What was read, renewed or connected with the secret until now is over.
+    private func endCredential(_ id: String) {
+        credentials[id, default: 0] += 1
+        renewals.removeValue(forKey: id)?.cancel()
+    }
 
     private func transport(for server: MCPServerRecord, secret: MCPSecret?) -> (any MCPTransport)? {
         switch server.kind {

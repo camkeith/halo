@@ -312,19 +312,66 @@
             await fixture.close()
         }
 
-        /// The owner removes a server, or signs out, while Halo renews its token. The new one must not be kept.
-        @Test(arguments: [true, false]) func aRefreshThatEndsAfterRemoveKeepsNothing(removes: Bool) async throws {
+        enum Act: CaseIterable, Sendable { case signOut, remove, signInAsSomeoneElse }
+        enum Wait: CaseIterable, Sendable {
+            /// The token is renewed.
+            case refresh
+            /// The server is about to refuse the token, after which Halo would renew it.
+            case handshake
+            /// The token was renewed, and the server is about to take it.
+            case handshakeAfterRefresh
+        }
+
+        /// What the owner does while Halo waits for a server must hold when the server answers.
+        @Test(arguments: Act.allCases, Wait.allCases)
+        func whatTheOwnerDidMeanwhileHolds(act: Act, wait: Wait) async throws {
             let world = World()
             let fixture = try await MCPFixture(signIn: world.signIn())
             let id = try await fixture.add()
-            try fixture.secrets.save(stale(world), server: id)
-            Web.hold("\(world.issuer)/token")
-            let running = Task { try await fixture.tools.use(id) { _ in } }
-            try await mcpWait { world.requests("/token").count == 1 }
-            if removes { _ = await fixture.tools.remove(id) } else { fixture.tools.signOut(id) }
+            let fresh = MCPSecret.Session(
+                tokens: .init(access: "a0", refresh: "r0", expires: Date(timeIntervalSince1970: 9_000)),
+                client: .init(id: "client-1"), tokenEndpoint: "\(world.issuer)/token", resource: world.server)
+            try fixture.secrets.save(wait == .handshake ? .session(fresh) : stale(world), server: id)
+            fixture.server.state.withLock { $0.refuses = ["a0"] }
+            await fixture.tools.open(fixture.store)
+            let handshakes = fixture.server.methods.filter { $0 == .initialize }.count
+            if wait == .refresh { Web.hold("\(world.issuer)/token") } else { fixture.server.handshakes.close() }
+
+            var used = false
+            let running = Task { try await fixture.tools.use(id) { _ in used = true } }
+            try await mcpWait {
+                wait == .refresh
+                    ? world.requests("/token").count == 1
+                    : fixture.server.methods.filter { $0 == .initialize }.count > handshakes
+            }
+            var other = fresh
+            other.tokens = .init(access: "b1", refresh: "s1", expires: Date(timeIntervalSince1970: 9_000))
+            let acting = Task { [other] in
+                switch act {
+                case .signOut: fixture.tools.signOut(id)
+                case .remove: _ = await fixture.tools.remove(id)
+                case .signInAsSomeoneElse: _ = await fixture.tools.finishSignIn(id, session: other)
+                }
+            }
+            try await mcpWait {
+                act == .signInAsSomeoneElse
+                    ? fixture.secrets.all[id] == .session(other) : fixture.secrets.all.isEmpty
+            }
             Web.release("\(world.issuer)/token")
-            _ = try? await running.value
-            #expect(fixture.secrets.all.isEmpty)
+            fixture.server.handshakes.open()
+            await acting.value
+            await #expect(throws: MCPFailure.cancelled) { try await running.value }
+
+            #expect(!used)
+            #expect(fixture.secrets.all == (act == .signInAsSomeoneElse ? [id: .session(other)] : [:]))
+            // The refused token was not renewed behind the owner's back.
+            #expect(world.requests("/token").count == (wait == .handshake ? 0 : 1))
+            switch act {
+            case .signOut: #expect(fixture.tools.status(of: id) == .signedOut)
+            case .remove: #expect(fixture.tools.entries.isEmpty)
+            case .signInAsSomeoneElse:
+                #expect(fixture.tools.status(of: id) == .idle && fixture.tools.signedIn == [id])
+            }
             await fixture.close()
         }
 
