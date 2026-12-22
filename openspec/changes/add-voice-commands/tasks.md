@@ -143,7 +143,7 @@ Useful alone: "make a table from this note", and rewriting a selection in a note
   - Verify: `CommandPromptTests.theSystemTextsChangeOnlyOnPurpose` pins the new text; the D16 reports are linked here.
 
 - [ ] 1.28 Audit 3 follow-ups (build note 80): the guard reads a long run once, has a time limit, stops with its command and keeps its verdicts; a command key handled late still makes a command; an older command is known after a newer one began.
-  - Verify: HaloCore `CommandGuardTimeTests`; HaloPlatform `KeyMapperTests.onlyTheCommandKeyOfAHoldJoinsIt` and `DictationControllerCommandTests` (`aCommandKeyHandledLateStillMakesACommand`, `aWholeCommandDuringAStallIsNeverTyped`, `aStallNeverMakesALateControlACommand`, `anOlderCommandIsStillKnownAfterANewerOneBegan`); in CI, `NotchPresentingTests.anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation` and `CommandRunnerTests.endingTheCommandEndsItsCheck`.
+  - Verify: HaloCore `CommandGuardTimeTests`; HaloPlatform `KeyMapperTests.onlyTheCommandKeyOfAHoldJoinsIt` and `DictationControllerCommandTests` (`aCommandKeyHandledLateStillMakesACommand`, `aWholeCommandDuringAStallIsNeverTyped`, `anEventAheadOfTheCommandKeyNeverEndsTheHold`, `aCommandKeyStampedBeforeTheHoldStillJoinsIt`, `aStallNeverMakesALateControlACommand`, `anOlderCommandIsStillKnownAfterANewerOneBegan`); in CI, `NotchPresentingTests.anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation` and `CommandRunnerTests.endingTheCommandEndsItsCheck`.
   - Status: built; the package tests pass. Open until the two App tests pass in CI: whoever reads that run ticks it.
 
 ## 2. Slice 2: selected text in any app (size L; needs slice 1)

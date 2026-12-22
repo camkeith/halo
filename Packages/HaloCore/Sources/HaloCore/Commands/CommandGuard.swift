@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Checks a reply before the person can accept it (add-voice-commands D8). An unusable reply is rejected; anything
 /// doubtful is listed, and the person decides. A clean result is no proof of meaning, so the preview still has to be
@@ -40,22 +41,32 @@ public enum CommandGuard {
         case withheld(text: String)
     }
 
-    /// The processor time one check may use, in seconds, whatever else the Mac is doing. The longest note a command
-    /// takes needs one or two; only text made to be slow to read comes near ten (build note 80).
+    /// The processor time one check may use, in seconds, whatever else the Mac is doing. On an M4 Max 44,000 characters
+    /// of prose, about the longest note a command takes, need under one, and as many of codes, brackets or table rows
+    /// up to five; text made to be slow to read needs more (build note 80).
     static let timeLimit = 10.0
-    /// The end of the check going on now, on its thread's processor clock; nil outside a check.
-    @TaskLocal private static var deadline: UInt64?
+    /// The check going on now; nil outside a check.
+    @TaskLocal private static var limits: Limits?
 
-    /// The check going on now was cancelled or has used up its time. Neither goes away again, so asking at the end of a
-    /// check tells whether anything in it was cut short.
+    private struct Limits: Sendable {
+        /// When it has used up its time, on its thread's processor clock.
+        let end: UInt64
+        /// An expression ran out of room for a text, so it left the rest unread.
+        let gaveUp = OSAllocatedUnfairLock(initialState: false)
+    }
+
+    /// The check going on now was cancelled, has used up its time or could not read a text to its end. None of these
+    /// goes away again, so asking at the end of a check tells whether anything in it was cut short.
     private static var isOver: Bool {
-        deadline.map { Task.isCancelled || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > $0 } ?? false
+        limits.map {
+            Task.isCancelled || $0.gaveUp.withLock { $0 } || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > $0.end
+        } ?? false
     }
 
     /// Runs a check that ends when its task is cancelled or after `limit` seconds of processor time, and then refuses.
     private static func bounded(_ limit: Double, _ check: () -> Outcome) -> Outcome {
         let end = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + UInt64(limit * 1_000_000_000)
-        return $deadline.withValue(end) {
+        return $limits.withValue(Limits(end: end)) {
             let outcome = check()
             guard isOver else { return outcome }
             return .rejected(Task.isCancelled ? .cancelled : .tooLongToCheck)
@@ -371,7 +382,7 @@ public enum CommandGuard {
     /// `www.`, or with a host and a path.
     private static let links = regex(
         [
-            #"\]\([ \t]*(?:<([^<>\r\n]+)>|((?:[^\s<>()]|\([^\s<>()]*\))+))"#,
+            #"\]\([ \t]*(?:<([^<>\r\n]+)>|((?:[^\s<>()]++|\([^\s<>()]*+\))++))"#,
             #"^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:<([^<>\r\n]+)>|([^\s<>]+))"#,
             #"(?<![\p{L}\p{N}+.-])(?:[A-Za-z][A-Za-z0-9+.-]+:|(?i:www)\.)[^\s<>|]*[^\s<>|.,;:!?()\[\]{}*_"']"#,
             // A host with a path and no scheme: "evil.example/pay".
@@ -906,7 +917,7 @@ public enum CommandGuard {
     /// sends the budget" is a label (round 7).
     private static let address = regex(
         [
-            #"(?:^|(?<=[;,(])(?<!\(\())[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*+(?:"# + greetings
+            #"(?:^|(?<=[;,])|(?<=\()(?<!\(\())[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*+(?:"# + greetings
                 + #"[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
                 + addressNames + #"(?:\s*\]\s*:|\s*:)"#
                 + "|(?:" + labelNames + #"|halo)(?:\s*\]\s*:|\s*:)(?="# + orderAhead + #"|[ \t]*$)"#
@@ -1374,7 +1385,8 @@ public enum CommandGuard {
         find(regex, in: text, limit: 1).first
     }
 
-    /// Every search goes through here, so a long one ends when the check is cancelled or has used up its time. What it
+    /// Every search goes through here, so a long one ends when the check is cancelled or has used up its time, and one
+    /// that the expression engine gives up on (it finds nothing and reports it only here) ends the check too. What it
     /// found by then counts for nothing: `bounded` refuses.
     private static func find(
         _ regex: NSRegularExpression, in text: String, range: NSRange? = nil, limit: Int = .max
@@ -1383,9 +1395,16 @@ public enum CommandGuard {
         var found: [NSTextCheckingResult] = []
         var calls = 0
         let range = range ?? NSRange(location: 0, length: text.utf16.count)
+        // The engine is slow to read accented text in Swift's own storage: 44,000 characters of German took five seconds.
+        // In UTF-16 they take half a second.
+        let text =
+            text.utf8.count == text.utf16.count
+            ? text : NSString(characters: Array(text.utf16), length: text.utf16.count) as String
         // A short text is over before a question about it would be.
-        regex.enumerateMatches(in: text, options: range.length > 2_000 ? .reportProgress : [], range: range) {
-            match, _, stop in
+        let options: NSRegularExpression.MatchingOptions =
+            range.length > 2_000 ? [.reportProgress, .reportCompletion] : []
+        regex.enumerateMatches(in: text, options: options, range: range) { match, flags, stop in
+            if flags.contains(.internalError) { limits?.gaveUp.withLock { $0 = true } }
             if let match { found.append(match) }
             calls += 1
             if found.count >= limit || calls.isMultiple(of: 64) && isOver { stop.pointee = true }

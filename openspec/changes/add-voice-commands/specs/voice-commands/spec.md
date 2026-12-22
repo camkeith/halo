@@ -12,7 +12,7 @@ Halo SHALL treat a held dictation session as a command only when Control is held
 - **THEN** the session stays a dictation and its words are typed
 
 #### Scenario: Control in the first second, handled late
-- **WHEN** Control is pressed within the first second of a hold and Halo is too busy to handle it until later, even after every key is up
+- **WHEN** Control is pressed within the first second of a hold and Halo is too busy to handle it until later, even after every key is up, whatever other key came up before it
 - **THEN** the session is a command and none of its words are typed
 
 #### Scenario: A system shortcut
@@ -157,7 +157,7 @@ Before a result can be accepted Halo SHALL list, for newly written text, each nu
 - **AND** text after the envelope, a second envelope, an envelope that never closes, a closing tag without an opening one (also before the opening one) or reasoning that never ends is still rejected; an opening tag quoted inside reasoning opens nothing
 
 #### Scenario: A text that is slow to check
-- **WHEN** a note or a reply is made so that checking it takes more than ten seconds of processor time
+- **WHEN** a note or a reply is made so that checking it takes more than ten seconds of processor time, or cannot be read to its end
 - **THEN** the reply is refused like an unusable one, also when the person stopped it, and none of it is offered as checked
 - **AND** a long run without spaces, such as 10,000 underscores or hexadecimal digits, is checked in full, and Esc, Stop's own check and a new command end a check that is still going on
 
