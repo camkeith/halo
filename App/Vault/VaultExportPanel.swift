@@ -29,12 +29,8 @@ import HaloData
 
             let waitForWork: VaultExchange.Wait = { try await gate.waitForVaultWork() }
             let waitForHistory: VaultExchange.Wait = {
-                while true {
-                    try await gate.waitForVaultWork()
-                    let recording = await meetingIsRecording()
-                    if !recording, VaultExchange.historyPowerAndIdleReady() { return }
-                    try await Task.sleep(for: .milliseconds(500))
-                }
+                try await VaultExchange.waitForHistoryReady(
+                    waitForWork: waitForWork, meetingIsRecording: { await meetingIsRecording() })
             }
             let time = Date()
             let background = Task.detached(priority: selection.includesHistory ? .background : .utility) {
