@@ -28,8 +28,8 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
 
 - [ ] 1.9 `ModelManager.askModel` takes the request's model (D6). Verify: `ModelManagerTests` for an unknown id with a spec (loads), a spec with another id (`malformedSpec`), a malformed spec, and an old request without one.
   - Waits for `agent-notes` to merge (`ModelManager.swift`).
-- [ ] 1.10 Test that each `SupportedModelTypes` entry is in `LLMTypeRegistry.shared`. Verify: `SupportedModelTypesTests` in `HaloLLMEngineTests`.
-  - Written on 2026-12-21 (`SupportedModelTypesTests`). It is a HaloML test, so its first run is on CI; tick it when that run passed.
+- [x] 1.10 Test that each `SupportedModelTypes` entry is in `LLMTypeRegistry.shared`. Verify: `SupportedModelTypesTests` in `HaloLLMEngineTests`.
+  - `SupportedModelTypesTests`, written on 2026-12-21; its 3 tests passed in the app's test run of 2026-12-22.
 - [ ] 1.11 Change `QuickCheck` (D13): no tool renders, a system message first, "Ok" and "OK." accepted. Verify: `QuickCheckTests`: a template without tools passes, one that raises on a system message fails with `templateFails`, "Okay." and "OK, sure" still fail. `make test` passes with the gate's own tool tests unchanged.
   - Waits for `agent-notes` to merge (`QuickCheck.swift`). Until then a model whose template drops tools, Gemma 3 among them, fails its check after the download. Raise `AddedModels.checkVersion` with this change, so that such a model is checked again.
 - [ ] 1.12 The quick check fails a model that can never fit instead of waiting (D8). Verify: `ModelManagerTests` with the fake memory: above the working set it returns a failed result with both figures, loads nothing and leaves the main model resident; the 9B on a 16 GB Mac with too little free memory still waits.
