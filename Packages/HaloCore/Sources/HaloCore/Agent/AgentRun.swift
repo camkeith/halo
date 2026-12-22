@@ -27,6 +27,8 @@ public struct AgentRun: Equatable, Sendable {
     /// All results of one run together.
     public static let resultTokens = 4_000
     public static let maximumChangedItems = 5
+    /// Cards that may wait for the owner in one reply, one per tool at most (D6).
+    public static let maximumCards = 3
     static let leftOut = "(left out to save room)"
 
     /// Whether the run has read text that the owner did not write. It never clears.
@@ -36,6 +38,7 @@ public struct AgentRun: Equatable, Sendable {
     private var finished: [LLMToolCall: String] = [:]
     private var round = 0
     private var wrongCalls = 0
+    private var cards: Set<AgentToolName> = []
 
     /// - Parameters:
     ///   - passages: the sources in the prompt, in the order of their numbers, which start at 1.
@@ -63,6 +66,17 @@ public struct AgentRun: Equatable, Sendable {
         sources.append(source)
         return (sources.count, true)
     }
+
+    // MARK: Cards
+
+    /// How many calls of this reply wait for the owner (D6).
+    public var cardCount: Int { cards.count }
+
+    /// Whether a card of this tool already waits, so a second one is refused.
+    public func hasCard(for tool: AgentToolName) -> Bool { cards.contains(tool) }
+
+    /// Records a card that now waits for the owner.
+    public mutating func opened(card tool: AgentToolName) { cards.insert(tool) }
 
     // MARK: Reading
 
