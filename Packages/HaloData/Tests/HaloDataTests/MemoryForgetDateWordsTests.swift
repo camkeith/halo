@@ -72,6 +72,18 @@ import Testing
         #expect(try await names(words, told).all)
     }
 
+    /// The words of a memory are looked for as its texts are read, without accents.
+    @Test(arguments: [
+        ("Jon's café is in Málaga", "The cafe Jon has is in Malaga."),
+        ("Jon's café is in Málaga", "In Málaga is the café that Jon has."),
+        ("Jon's cafe is in Malaga", "In Málaga is the café that Jon has."),
+        ("Cameron plays the naïve hero", "The naïve hero is played by Cameron."),
+    ])
+    func forgetNamesWhatTellsItWithAccents(_ words: String, _ told: String) async throws {
+        let named = try await names(words, told, beside: ["The café is open.", "Jon was in Málaga."])
+        #expect(named.all && named.nothingElse)
+    }
+
     /// Another day, month or year in its place is not close, and in a date the day and the year are two numbers.
     @Test(arguments: [
         ("I got sober on March 14 2025", "Jon got sober on March 8 2025."),

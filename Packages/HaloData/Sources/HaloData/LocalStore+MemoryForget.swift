@@ -567,9 +567,14 @@ struct MemoryMentions {
         } else if all.count > 1 {
             sets = [times.isEmpty ? all : times]
         }
-        let dates = Set(times.map(\.text))
+        // Texts are read without accents, so "café" is looked for as "cafe".
+        let dates = Set(times.map { MemoryPhrases.folded($0.text) })
         let numbers = numbers(in: words, dates: dates)
-        return sets.map { Way(terms: $0.map { ($0.text, $0.prefix) }, numbers: numbers, dates: dates) }
+        return sets.map { set in
+            Way(
+                terms: set.map { (MemoryPhrases.folded($0.text), $0.prefix.map(MemoryPhrases.folded)) },
+                numbers: numbers, dates: dates)
+        }
     }
 
     /// The year of "March 14 2025" stands beside "March", as the day does.
