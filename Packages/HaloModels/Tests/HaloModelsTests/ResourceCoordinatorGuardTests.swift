@@ -66,6 +66,32 @@ import Testing
         #expect(!coordinator.shouldPause())
     }
 
+    /// A voice command's own rewrite starts as soon as its words are final (add-voice-commands D3).
+    @Test func aZeroHoldOverReleasesAndPublishesAtOnce() async {
+        let fixture = Fixture()
+        let coordinator = fixture.coordinator()
+        var changes = coordinator.guardChanges().makeAsyncIterator()
+        let command = UUID()
+        coordinator.keyDown(session: command)
+        #expect(await changes.next() == true)
+        coordinator.settled(session: command, at: fixture.clock.now, holdOver: .zero)
+        #expect(!coordinator.isGuardHeld)
+        #expect(await changes.next() == false)
+
+        // Another dictation keeps it held, and a dictation's own second is never cut short.
+        let dictation = UUID()
+        coordinator.keyDown(session: dictation)
+        coordinator.keyDown(session: command)
+        coordinator.settled(session: command, at: fixture.clock.now, holdOver: .zero)
+        #expect(coordinator.isGuardHeld)
+        coordinator.keyDown(session: command)
+        coordinator.settled(session: dictation, at: fixture.clock.now)
+        coordinator.settled(session: command, at: fixture.clock.now, holdOver: .zero)
+        #expect(coordinator.isGuardHeld)
+        fixture.clock.advance(.seconds(1))
+        #expect(!coordinator.isGuardHeld)
+    }
+
     @Test func verificationStartedWhileHeldWaitsForTheRelease() async throws {
         let fixture = Fixture()
         let coordinator = fixture.coordinator()

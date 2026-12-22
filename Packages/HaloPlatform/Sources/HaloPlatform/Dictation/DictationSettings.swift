@@ -17,6 +17,7 @@ import Observation
         public static let keyBehavior = "dictation.keyBehavior"
         public static let controlOption = "dictation.controlOption"
         public static let keySpace = "dictation.keySpace"
+        public static let commands = "dictation.commands"
         public static let microphone = "dictation.microphone"
         /// The chosen microphone's name as last seen, for the missing-device line (D6, D14).
         public static let microphoneName = "dictation.microphoneName"
@@ -224,6 +225,11 @@ import Observation
         set { keySpaceChoice = newValue }
     }
 
+    /// Voice commands: the dictation key with Control (add-voice-commands D13).
+    public var commands: Bool {
+        didSet { defaults.set(commands, forKey: Key.commands) }
+    }
+
     /// Automatic, or one input device by its UID (D6).
     public var microphone: MicrophoneSelection {
         didSet {
@@ -339,6 +345,7 @@ import Observation
         keyBehavior = defaults.string(forKey: Key.keyBehavior).flatMap(DictationKeyBehavior.init(rawValue:)) ?? .hold
         controlOptionChoice = defaults.object(forKey: Key.controlOption) as? Bool
         keySpaceChoice = defaults.object(forKey: Key.keySpace) as? Bool ?? true
+        commands = defaults.object(forKey: Key.commands) as? Bool ?? true
         microphone =
             switch defaults.string(forKey: Key.microphone) {
             case nil, Self.automaticValue?, ""?: .automatic
@@ -374,6 +381,7 @@ import Observation
         controlOptionChoice = nil
         defaults.removeObject(forKey: Key.controlOption)
         keySpaceChoice = true
+        commands = true
         microphone = .automatic
         microphoneName = nil
         speechPin = nil

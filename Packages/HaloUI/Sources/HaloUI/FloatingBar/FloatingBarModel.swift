@@ -151,12 +151,14 @@ public struct FloatingBarInput: Equatable, Sendable {
     /// The speech model is being prepared again after a macOS update, so a dictation that is Writing may take
     /// longer (add-model-self-test D16).
     public var gettingReady: Bool
+    /// The hold is a voice command: the bar says so in its one word (add-voice-commands D14).
+    public var command: Bool
     /// The session's language, nil while the owner dictates in one language.
     public var language: ShownLanguage?
 
     public init(
         kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, markOnly: Bool = false,
-        gettingReady: Bool = false, language: ShownLanguage? = nil
+        gettingReady: Bool = false, command: Bool = false, language: ShownLanguage? = nil
     ) {
         self.kind = kind
         self.levelDBFS = levelDBFS
@@ -164,6 +166,7 @@ public struct FloatingBarInput: Equatable, Sendable {
         self.at = at
         self.markOnly = markOnly
         self.gettingReady = gettingReady
+        self.command = command
         self.language = language
     }
 }
@@ -179,6 +182,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var frozenElapsed: TimeInterval?
     public var finalizingSince: Date?
     public fileprivate(set) var markOnly = false
+    /// Listening and Writing are for a voice command (add-voice-commands D14).
+    public var command: Bool
     /// Words Writing adds after `FloatingBarMotion.gettingReadyDelay`; nil in every other state.
     public var writingNote: FloatingBarWritingNote?
     /// The dictation's language; nil outside a dictation and with one language.
@@ -193,6 +198,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         frozenElapsed: TimeInterval? = nil,
         finalizingSince: Date? = nil,
         writingNote: FloatingBarWritingNote? = nil,
+        command: Bool = false,
         language: ShownLanguage? = nil
     ) {
         self.kind = kind
@@ -203,18 +209,21 @@ public struct FloatingBarModel: Equatable, Sendable {
         self.frozenElapsed = frozenElapsed
         self.finalizingSince = finalizingSince
         self.writingNote = writingNote
+        self.command = command
         self.language = language
     }
 
     public static let hidden = FloatingBarModel()
 
     /// The state's size before any timer passes an hour.
-    public var size: CGSize { noteSize ?? FloatingBarFrame.size(for: kind, showsLanguage: languageCode != nil) }
+    public var size: CGSize {
+        noteSize ?? commandSize ?? FloatingBarFrame.size(for: kind, showsLanguage: languageCode != nil)
+    }
 
-    /// The code the bar draws after its label. The bar reduced to its mark shows none, and a Writing note needs the
-    /// whole width.
+    /// The code the bar draws after its label. The bar reduced to its mark shows none, a Writing note needs the whole
+    /// width, and a voice command has its own word.
     public var languageCode: String? {
-        guard !markOnly, writingNote == nil else { return nil }
+        guard !markOnly, writingNote == nil, !command else { return nil }
         switch kind {
         case .listening, .paused, .writing, .ready: return language?.code
         case .hidden, .notice, .meeting, .meetingNotice: return nil
@@ -227,9 +236,22 @@ public struct FloatingBarModel: Equatable, Sendable {
         return CGSize(width: FloatingBarFrame.noticeSize.width, height: FloatingBarFrame.barHeight)
     }
 
+    private var commandSize: CGSize? {
+        guard showsCommand else { return nil }
+        return CGSize(width: FloatingBarFrame.commandWidth, height: FloatingBarFrame.barHeight)
+    }
+
+    private var showsCommand: Bool {
+        guard command, !markOnly else { return false }
+        switch kind {
+        case .listening, .writing: return true
+        default: return false
+        }
+    }
+
     /// The bar's size at `date`: a labeled bar widens once its timer reads h:mm:ss.
     public func size(at date: Date) -> CGSize {
-        noteSize
+        noteSize ?? commandSize
             ?? FloatingBarFrame.size(
                 for: kind, pastAnHour: elapsed(at: date) >= FloatingBarFrame.hour, showsLanguage: languageCode != nil)
     }
@@ -262,6 +284,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     /// Visible label. Push-to-talk listening and writing keep it off the bar; VoiceOver still has one.
     public var visibleLabel: String? {
         guard !markOnly else { return nil }
+        if showsCommand { return writingNote?.text ?? Self.commandLabel }
         return switch kind {
         case .listening(let labeled): labeled ? "Listening" : nil
         case .writing(let labeled): writingNote?.text ?? (labeled ? "Writing" : nil)
@@ -271,10 +294,15 @@ public struct FloatingBarModel: Equatable, Sendable {
         }
     }
 
+    public static let commandLabel = "Command"
+
     public var accessibilityLabel: String {
         switch kind {
-        case .listening: language.map { "Listening, \($0.name)" } ?? "Listening"
-        case .writing: writingNote.map { "Writing. \($0.text)" } ?? "Writing"
+        case .listening:
+            command
+                ? IslandCaptureCopy.listeningForCommand : language.map { "Listening, \($0.name)" } ?? "Listening"
+        case .writing:
+            writingNote.map { "Writing. \($0.text)" } ?? (command ? IslandCaptureCopy.recognizingCommand : "Writing")
         case .paused: "Dictation paused"
         case .ready: "Text inserted"
         case .notice(let notice):
@@ -296,7 +324,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     public func showsPause(hovering: Bool) -> Bool {
         guard !markOnly else { return false }
         return switch kind {
-        case .listening(let labeled): labeled || hovering
+        // A command is spoken in one hold and cannot pause.
+        case .listening(let labeled): !command && (labeled || hovering)
         case .paused: true
         case .writing, .ready, .notice, .hidden, .meeting, .meetingNotice: false
         }
@@ -378,6 +407,8 @@ public enum FloatingBarFrame {
     public static let wellSize = CGSize(width: 40, height: 28)
     public static let narrowWidth: CGFloat = 124
     public static let labeledWidth: CGFloat = 248
+    /// The mark, the word Command, and the timer or Hide.
+    public static let commandWidth: CGFloat = 180
     /// A labeled bar whose timer reads h:mm:ss, so the label and the timer both fit whole.
     public static let labeledHourWidth: CGFloat = 268
     /// From here the timer reads h:mm:ss.
@@ -519,6 +550,7 @@ public enum FloatingBarReducer {
         next.startedAt = nil
         next.frozenElapsed = nil
         next.writingNote = nil
+        next.command = false
         next.language = nil
         if case .recording(_, let level) = state { next.fill = fillFraction(level) }
         return next
@@ -528,6 +560,7 @@ public enum FloatingBarReducer {
         var next = model
         next.reduceMotion = input.reduceMotion
         next.markOnly = input.markOnly
+        next.command = input.command
         next.writingNote = nil
         next.language = input.language
         let fraction = fillFraction(input.levelDBFS)

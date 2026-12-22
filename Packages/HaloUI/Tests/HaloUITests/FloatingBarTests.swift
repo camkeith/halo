@@ -72,6 +72,43 @@ import Testing
         #expect(held.showsTimer(at: t0.addingTimeInterval(5)))
     }
 
+    /// A voice command says its one word in a bar that fits it, and cannot pause (add-voice-commands D14).
+    @Test func aCommandIsNamedWhileListeningAndWriting() throws {
+        try HaloFonts.registerBundledFonts()
+        func step(_ model: FloatingBarModel, _ kind: FloatingBarInput.Kind, after: TimeInterval, command: Bool = true)
+            -> FloatingBarModel
+        {
+            FloatingBarReducer.step(
+                model,
+                FloatingBarInput(
+                    kind: kind, levelDBFS: -24, reduceMotion: false, at: t0.addingTimeInterval(after), command: command)
+            )
+        }
+        let dictation = step(.hidden, .listening(labeled: false), after: 0, command: false)
+        #expect(dictation.visibleLabel == nil && dictation.size.width == 124)
+        // Control joins.
+        let listening = step(dictation, .listening(labeled: false), after: 0.4)
+        #expect(listening.visibleLabel == "Command")
+        #expect(listening.accessibilityLabel == "Listening for a command")
+        #expect(listening.size == CGSize(width: 180, height: 36))
+        #expect(!listening.showsPause(hovering: true) && listening.showsHide(hovering: true))
+        var writing = step(listening, .finalizing, after: 2)
+        #expect(writing.visibleLabel == "Command" && writing.size == listening.size)
+        writing = step(writing, .finalizing, after: 2.2)
+        #expect(writing.kind == .writing(labeled: false) && writing.visibleLabel == "Command")
+        #expect(writing.accessibilityLabel == "Recognizing your command")
+        // The panel is the surface now.
+        let idle = step(writing, .idle, after: 3, command: false)
+        #expect(idle.kind == .hidden && !idle.command)
+        // The mark, the word, the timer and their gaps fit.
+        let word = HaloFonts.nsFont(HaloTokens.Typography.label, size: HaloTokens.Typography.label.size)
+        let timer = HaloFonts.nsFont(HaloTokens.Typography.monoTimer, size: HaloTokens.Typography.monoTimer.size)
+        let width =
+            FloatingBarFrame.wellSize.width + ("Command" as NSString).size(withAttributes: [.font: word]).width
+            + max(28, ("12:34" as NSString).size(withAttributes: [.font: timer]).width + HaloTokens.Spacing.xs)
+        #expect(width + 3 * HaloTokens.Spacing.sm + 2 * HaloTokens.Spacing.xs <= FloatingBarFrame.commandWidth)
+    }
+
     @Test func writingWaitsThenLoopsWithoutMotionReduction() {
         var model = step(.listening(labeled: true), level: -12)
         let fill = model.fill
@@ -357,6 +394,13 @@ import Testing
             reduceMotion: false)
         #expect(meeting.languageCode == nil)
         #expect(meeting.size == FloatingBarFrame.meetingSize)
+    }
+
+    @Test func aVoiceCommandKeepsItsOwnWordAndWidth() {
+        let model = FloatingBarModel(kind: .listening(labeled: false), command: true, language: Self.spanish)
+        #expect(model.languageCode == nil)
+        #expect(model.size.width == FloatingBarFrame.commandWidth)
+        #expect(model.accessibilityLabel == "Listening for a command")
     }
 
     @Test func aWritingNoteTakesTheWholeBar() {

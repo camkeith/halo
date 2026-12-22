@@ -195,6 +195,13 @@ import Testing
                 == "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys.")
         #expect(S.keySpaceTitle == "Fn + Space locks hands-free")
         #expect(
+            fn.commandsFootnote == "In a note, hold Fn and Control, say what to do, then let go. "
+                + "For example: make a table from this note. Halo shows the result before it changes anything.")
+        let chord = S(key: .controlOption).commandsFootnote
+        #expect(chord.hasPrefix("In a note, hold Control, Option and Command, say"))
+        #expect(chord.hasSuffix("Off while VoiceOver runs, because VoiceOver uses these keys."))
+        #expect(S(key: .rightCommand).commandsFootnote.hasPrefix("In a note, hold Right Command and Control, say"))
+        #expect(
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
                 "Show Halo controls", "Hide while presenting", "Undo AI edit", "Open Dictations",

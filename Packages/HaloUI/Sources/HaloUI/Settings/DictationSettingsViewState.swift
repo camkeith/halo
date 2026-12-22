@@ -304,6 +304,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var addedLanguages: [AddedLanguage]
     /// The apps whose language Halo remembers, by name.
     public var appLanguages: [AppLanguage]
+    /// Voice commands (add-voice-commands D13); the App sets both.
+    public var commands = true
+    /// No language model is installed or on its way, so a command could only say that it needs one.
+    public var commandsNeedModel = false
 
     public static let noFieldTitle = "No text field"
     /// The No text field section's id, a `DictationSettingsView` scroll target.
@@ -481,6 +485,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let controlOptionFootnote =
         "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys."
     public static let keySpaceTitle = "Fn + Space locks hands-free"
+    public static let commandsRowID = "commands"
+    public static let commandsTitle = "Voice commands"
+    public static let commandsNeedModelLine = "Needs a language model."
+    public static let openModelsTitle = "Open Models"
     public static let cancelTitle = "Cancel"
     public static let cancelValue = "Esc, while dictating"
     public static let openKeyboardSettingsTitle = "Open Keyboard Settings"
@@ -502,6 +510,19 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     /// Fn + Space is offered only when the key is Fn (D4).
     public var showsKeySpace: Bool { key == .fn }
+
+    /// The keys of a command, and what VoiceOver takes of them.
+    public var commandsFootnote: String {
+        let keys =
+            switch key {
+            case .controlOption: "Control, Option and Command"
+            case .fn, .rightOption, .rightCommand: "\(key.name) and Control"
+            }
+        let reserved = key == .controlOption || key == .rightOption
+        return "In a note, hold \(keys), say what to do, then let go. For example: make a table from this note. "
+            + "Halo shows the result before it changes anything."
+            + (reserved ? " Off while VoiceOver runs, because VoiceOver uses these keys." : "")
+    }
 
     /// The "also start dictation" toggle would be a dead control while Control and Option is the key itself
     /// (add-onboarding-shortcuts D2).
@@ -891,6 +912,8 @@ public struct DictationSettingsActions: Sendable {
     public var setKeyBehavior: @MainActor @Sendable (DictationSettingsViewState.KeyBehavior) -> Void
     public var setControlOption: @MainActor @Sendable (Bool) -> Void
     public var setKeySpace: @MainActor @Sendable (Bool) -> Void
+    public var setCommands: @MainActor @Sendable (Bool) -> Void
+    public var openModels: @MainActor @Sendable () -> Void
     /// A language id.
     public var setLanguage: @MainActor @Sendable (String) -> Void
     /// The added languages and the remembered apps (add-writing-styles-and-languages D7): a language id, then an
@@ -942,6 +965,8 @@ public struct DictationSettingsActions: Sendable {
         setKeyBehavior: @escaping @MainActor @Sendable (DictationSettingsViewState.KeyBehavior) -> Void = { _ in },
         setControlOption: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setKeySpace: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setCommands: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        openModels: @escaping @MainActor @Sendable () -> Void = {},
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         addLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         removeLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -980,6 +1005,8 @@ public struct DictationSettingsActions: Sendable {
         self.setKeyBehavior = setKeyBehavior
         self.setControlOption = setControlOption
         self.setKeySpace = setKeySpace
+        self.setCommands = setCommands
+        self.openModels = openModels
         self.setLanguage = setLanguage
         self.addLanguage = addLanguage
         self.removeLanguage = removeLanguage

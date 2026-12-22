@@ -149,6 +149,8 @@ struct MenuTrackingObserver {
     /// Everything the renderer reads from the rest of the App, as values.
     struct Snapshot: Equatable {
         var state: DictationState = .idle
+        /// The capture is a voice command (add-voice-commands D14).
+        var isCommand = false
         var hide: CaptureHideState = .shown
         var surface: HaloSurface = .floatingBar
         var metrics: NotchMetrics?
@@ -1703,8 +1705,11 @@ struct MenuTrackingObserver {
         deps.gapsPeriodic(Self.isCompact(shape))
         if shapeChanged {
             let clickShape =
-                shape == .compactCapture(hovered: true)
-                ? NotchLayout.target(.compactCapture(hovered: false), metrics: metrics) : nil
+                if case .compactCapture(hovered: true, let command) = shape {
+                    NotchLayout.target(.compactCapture(hovered: false, command: command), metrics: metrics)
+                } else {
+                    nil as NotchShape?
+                }
             hitTester?.setShape(
                 target,
                 bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics),
@@ -2086,7 +2091,7 @@ struct MenuTrackingObserver {
             if wingsOut { return .capturingDial }
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .aware, .rest:
-            if wingsOut { return .compactCapture(hovered: captureHovered) }
+            if wingsOut { return .compactCapture(hovered: captureHovered, command: snapshot.isCommand) }
             if hover.phase == .aware { return .aware(notice: notchAwareNotice != nil) }
             return .rest
         }
@@ -2118,7 +2123,7 @@ struct MenuTrackingObserver {
                 state.leading = .still(badge: notice.role)
                 state.trailing = notice.trailing.map(Self.trailing)
             }
-        case .compactCapture(let hovered):
+        case .compactCapture(let hovered, _):
             state.leading = .live(wing)
             state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
             state.trailing = captureReading()
@@ -2144,6 +2149,11 @@ struct MenuTrackingObserver {
     /// The capture wing's one reading (report 17 §3.2, S2 to S7).
     private func captureReading() -> NotchContentState.Trailing? {
         let timer = TimerFormat.dictation(Int(machine.elapsed))
+        if snapshot.isCommand, [.warming, .listening, .writing].contains(machine.capture),
+            machine.destination != .noInput
+        {
+            return .text(FloatingBarModel.commandLabel)
+        }
         switch machine.capture {
         case .warming, .listening:
             switch machine.destination {
@@ -2253,7 +2263,7 @@ struct MenuTrackingObserver {
         let atHousingLine = metrics.t - metrics.h < 0.5
         switch shape {
         case .aware: return clickOnly || increaseContrast || atHousingLine
-        case .compactCapture(hovered: true), .compactNotice(hovered: true): return reduceMotion || atHousingLine
+        case .compactCapture(hovered: true, _), .compactNotice(hovered: true): return reduceMotion || atHousingLine
         default: return false
         }
     }
@@ -2269,9 +2279,9 @@ struct MenuTrackingObserver {
         }
         let row = metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
             .replacingOccurrences(of: " \u{00B7} ", with: ", ")
-        // "Listening, Spanish, into Slack": the code in the wing is not read out.
-        guard machine.capture == .listening || machine.capture == .warming, let language = snapshot.language,
-            row.hasPrefix("Listening")
+        // "Listening, Spanish, into Slack": the code in the wing is not read out. A voice command shows no code.
+        guard machine.capture == .listening || machine.capture == .warming, !snapshot.isCommand,
+            let language = snapshot.language, row.hasPrefix("Listening")
         else { return row }
         return "Listening, \(language.name)" + row.dropFirst("Listening".count)
     }
@@ -2283,6 +2293,7 @@ struct MenuTrackingObserver {
             return DialCatalog.metaRow(for: inputs)
         case .capturing(_, let paused):
             if paused { return IslandCaptureCopy.paused }
+            if snapshot.isCommand, machine.destination != .noInput { return IslandCaptureCopy.listeningForCommand }
             switch machine.destination {
             case .field: return "Listening \u{00B7} into \(machine.appName ?? NoticeMapping.unknownApp)"
             case .tray:
@@ -2293,7 +2304,8 @@ struct MenuTrackingObserver {
             case .pending, .unknown, .timer, .figure, .empty: return "Listening"
             }
         case .writing:
-            return machine.gettingReady ? IslandCaptureCopy.gettingReady : IslandCaptureCopy.writing
+            if machine.gettingReady { return IslandCaptureCopy.gettingReady }
+            return snapshot.isCommand ? IslandCaptureCopy.recognizingCommand : IslandCaptureCopy.writing
         }
     }
 

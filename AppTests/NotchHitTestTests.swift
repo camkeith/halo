@@ -302,6 +302,19 @@ import Testing
         #expect(rig.canvas.commits.last?.content.trailing == .text("00:05"))
     }
 
+    @Test func aVoiceCommandShowsAndSaysNoLanguage() {
+        let rig = NotchRig(clock: { 10 })
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.pushToTalk, sessionID: UUID())
+            $0.isCommand = true
+            $0.language = ShownLanguage(code: "ES", name: "Spanish")
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+        #expect(rig.canvas.commits.last?.content.trailing != .text("ES"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue == "Listening for a command")
+    }
+
     @Test func aMissingFieldKeepsItsSymbolWithSeveralLanguages() {
         let rig = NotchRig(clock: { 10 })
         rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")

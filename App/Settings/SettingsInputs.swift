@@ -23,6 +23,9 @@ struct SettingsInputs: Equatable {
     var keyBehavior: DictationKeyBehavior = .hold
     var controlOption = false
     var keySpace = true
+    /// Voice commands, and that no model is installed or on its way for them (add-voice-commands D13).
+    var commands = true
+    var commandsNeedModel = false
     /// The main language, the ones added to it and the installed apps with a language of their own
     /// (add-writing-styles-and-languages D7).
     var language: DictationLanguage = .en
@@ -114,6 +117,7 @@ struct SettingsInputs: Equatable {
         keyBehavior = settings.keyBehavior
         controlOption = settings.controlOption
         keySpace = settings.keySpace
+        commands = settings.commands
         showHaloIn = settings.showHaloIn
         showLatency = settings.showLatency
         showLastDictation = settings.showLastDictation
@@ -180,7 +184,7 @@ struct SettingsInputs: Equatable {
             case .automatic: nil
             case .device(let uid): uid
             }
-        return S(
+        var state = S(
             hotkeyReady: report.hotkeyReady,
             listener: listener(inputs.listener),
             backgroundSeen: inputs.backgroundDelivery == .seen,
@@ -233,6 +237,9 @@ struct SettingsInputs: Equatable {
                     id: $0.app.id, name: $0.app.name, iconKey: $0.app.path, language: $0.language.rawValue)
             }
         )
+        state.commands = inputs.commands
+        state.commandsNeedModel = inputs.commandsNeedModel
+        return state
     }
 
     /// The Writing style section (add-writing-styles-and-languages D6): each kind's apps and style, and what a style

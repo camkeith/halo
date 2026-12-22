@@ -367,6 +367,8 @@ final class FakeTargetAX: AccessibilityClient {
         var selection: String?
         var selectionReads = 0
         var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] = []
+        var holdsContext = false
+        var waitingContext: [CheckedContinuation<Void, Never>] = []
     }
 
     let world: World
@@ -391,6 +393,19 @@ final class FakeTargetAX: AccessibilityClient {
     /// What the next context reads answer for the caret context.
     func setCaretContext(_ context: CaretContext?) {
         state.withLock { $0.context.caret = context.map { ContextCaret(before: $0.before, after: $0.after) } }
+    }
+
+    /// Context reads wait until `releaseContext()`, like a slow AX walk.
+    func holdContext() { state.withLock { $0.holdsContext = true } }
+    var contextReadsWaiting: Int { state.withLock { $0.waitingContext.count } }
+
+    func releaseContext() {
+        let waiting = state.withLock { state in
+            state.holdsContext = false
+            defer { state.waitingContext = [] }
+            return state.waitingContext
+        }
+        for continuation in waiting { continuation.resume() }
     }
 
     func release() {
@@ -430,8 +445,15 @@ final class FakeTargetAX: AccessibilityClient {
 
     /// Returns the set context with only the requested fields, as the live walker does.
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
-        state.withLock { state in
-            state.contextReads.append((token, window, options))
+        await withCheckedContinuation { continuation in
+            let held = state.withLock { state in
+                state.contextReads.append((token, window, options))
+                if state.holdsContext { state.waitingContext.append(continuation) }
+                return state.holdsContext
+            }
+            if !held { continuation.resume() }
+        }
+        return state.withLock { state in
             let read = state.context
             return ContextRead(
                 caret: options.caret ? read.caret : nil, around: options.around ? read.around : nil,
@@ -674,6 +696,9 @@ final class DictationRig {
         key(down: false, code: CGKeyCode(kVK_Option), bits: Self.optionBits)
         key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
     }
+
+    func controlDown() { key(down: true, code: CGKeyCode(kVK_Control), bits: Self.controlBits) }
+    func controlUp() { key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits) }
 
     func otherKey(_ code: CGKeyCode = CGKeyCode(kVK_LeftArrow)) {
         tick += 1_000

@@ -270,6 +270,10 @@ struct IslandFullScreenState {
             for await signal in controller.signals() {
                 guard let self else { return }
                 if case .settled(let session, let outcome, let milliseconds, let engine, let cleanup) = signal {
+                    if outcome == .command || session == controller.lastCommandID {
+                        self.commandEnded(outcome)
+                        continue
+                    }
                     self.hallmarkSession = session
                     self.hallmark = Self.hallmark(
                         engine: engine, milliseconds: milliseconds, cleanupModel: cleanup ?? "rules")
@@ -323,6 +327,14 @@ struct IslandFullScreenState {
     /// For the language of the app in front, which is what a dictation started now uses.
     private var speechReady: Bool {
         sources.speech()?.engine(for: sources.settings.language) != nil
+    }
+
+    /// A command leaves the last dictation's hallmark and notices alone; a failed one says why (add-voice-commands
+    /// D2).
+    private func commandEnded(_ outcome: DictationOutcome) {
+        guard case .failed(let failure) = outcome else { return }
+        let speech: NoticeMapping.Speech = failure == .noSpeechEngine ? noticeSpeech() : .serviceFailed
+        sources.notices.commandFailed(failure, context: noticeContext(speech: speech))
     }
 
     // Keep the settled stream and the hotkey path independent of the journal read.
@@ -462,6 +474,7 @@ struct IslandFullScreenState {
         if case .inserted = controller.state { host.lastLatency = latencySeconds() }
         var snapshot = IslandHost.Snapshot()
         snapshot.state = controller.presenter == .system ? controller.state : .idle
+        snapshot.isCommand = controller.isCommand
         snapshot.hide = controller.hideState
         snapshot.surface = surface
         snapshot.metrics = availableMetrics
