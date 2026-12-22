@@ -3,7 +3,8 @@
 usage:
   bench.py score <run-dir> [--data DIR] [--leaderboard FILE]
   bench.py compare <run-a> <run-b> [--sets ID ...] [--data DIR]
-  bench.py publish <run-dir> [--latency FILE] [--wer-only] [--out FILE] [--data DIR] [--pins FILE] [--leaderboard FILE]
+  bench.py publish <run-dir> [--latency FILE] [--terms FILE] [--wer-only] [--out FILE] [--data DIR] [--pins FILE]
+                             [--leaderboard FILE]
   bench.py golden      (make bench-golden: the real regex and kaldialign packages, through uv)
   bench.py selftest    (make bench-check: standard library only, no network, models or datasets)
 
@@ -26,6 +27,15 @@ seconds; call and chunk for Earnings-22) and earnings22-chunked/references.jsonl
 `publish --latency FILE` reads the latency summary of `make bench-latency` (task 6.1):
   {"fixtures": [{"fixture", "count", "inserted", "p50", "p95", "max", "outcomes", "routes",
                  "target", "loadAverage", "power", "note"}]}
+
+`publish --terms FILE` reads the dictionary-recall report (add-dictionary-recall-bench), which the term-recall
+harness's stage 2 writes to build/eval/personalization-report.json:
+  {"terms": {"protocol", "run": {"split", "clips", "measured", "mac", "power", "loadStart", "loadEnd",
+                                "models": {"speech", "boost"}, "dictionary": {...}},
+             "spokenNames", "hardTerms", "easyTerms", "distractorNames", "drawnTerms", "referenceWords",
+             "rows": [{"row", "boostedTerms", "hardFound", "hardRecall", "easyKept", "easyRetention",
+                       "falseAlarms", "falseAlarmsPerThousandWords", "drawnFalseAlarms",
+                       "snapP50Milliseconds"}]}}
 """
 from __future__ import annotations
 
@@ -93,6 +103,22 @@ LATENCY_NOTE = ("Audio came from a file through the add-dictation harness, so ne
                 "capture hub is included.")
 LATENCY_KEYS = ["fixture", "count", "inserted", "p50", "p95", "max", "outcomes", "routes", "target", "loadAverage",
                 "power", "note"]
+# The dictionary-recall benchmark (add-dictionary-recall-bench D1 to D5): the published figure is the dev split's
+# 100 clips against one dictionary of exactly 1,000 terms, scored for a cold and a warm use history.
+TERMS_PROTOCOL = "dictionary-recall-1000"
+DRAWING = Path(__file__).resolve().parent.parent / "personalization" / "dictionary-dev.json"
+TERMS_SPLIT = "dev"
+TERMS_CLIPS = 100
+TERMS_SIZE = 1000
+TERMS_ROWS = ["cold", "warm"]
+TERMS_BOOST_CAP = 50
+TERMS_DATASET = "argmaxinc/contextual-earnings22"
+TERMS_REVISION = "59d7f94771cc197984d8038e494c83abeff87282"
+TERMS_LICENSE = "CC-BY-SA-4.0 (argmaxinc/contextual-earnings22 dataset card); derived from Rev's Earnings-22"
+TERMS_ATTRIBUTION = "Earnings-22, Rev.com; contextual keyword lists by Argmax (argmaxinc)"
+TERMS_MAC_FIELDS = ["chip", "model", "memoryBytes", "macOS", "macOSBuild"]
+TERMS_COUNTS = ["spokenNames", "hardTerms", "easyTerms", "distractorNames", "drawnTerms", "referenceWords"]
+TERMS_ROW_COUNTS = ["boostedTerms", "hardFound", "easyKept", "falseAlarms", "drawnFalseAlarms"]
 
 
 class BenchError(Exception):
@@ -725,8 +751,123 @@ def latency_refusal(latency: object) -> Optional[str]:
     return None
 
 
+def numbers(values: Iterable[object]) -> bool:
+    return all(type(value) in (int, float) and math.isfinite(value) for value in values)
+
+
+def whole(values: Iterable[object]) -> bool:
+    return all(type(value) is int and value >= 0 for value in values)
+
+
+def recorded_load(load: object) -> bool:
+    """A one-minute load was recorded, whatever it was: recall does not depend on it, timing does."""
+    return isinstance(load, list) and len(load) >= 1 and numbers(load[:1]) and load[0] >= 0
+
+
+def terms_refusal(document: object) -> Optional[str]:
+    """Why the dictionary-recall report cannot be published, or None (add-dictionary-recall-bench D5)."""
+    terms = document.get("terms") if isinstance(document, dict) else None
+    if not isinstance(terms, dict):
+        return "the report holds no terms section; run the harness's stage 2 with the 1,000-term dictionary"
+    if terms.get("protocol") != TERMS_PROTOCOL:
+        return f"the terms section is not the {TERMS_PROTOCOL} protocol"
+    run = terms.get("run")
+    if not isinstance(run, dict):
+        return "the terms section records no run"
+    if run.get("split") != TERMS_SPLIT:
+        return f"only the {TERMS_SPLIT} split is published; the run used {run.get('split')!r}"
+    if run.get("clips") != TERMS_CLIPS:
+        return f"the published protocol scores {TERMS_CLIPS} clips; the run scored {run.get('clips')}"
+    drawing = run.get("dictionary")
+    if not isinstance(drawing, dict):
+        return "the run records no dictionary"
+    if drawing.get("size") != TERMS_SIZE:
+        return f"the published protocol needs a dictionary of {TERMS_SIZE} terms, not {drawing.get('size')}"
+    committed = read_json(DRAWING)
+    if any(drawing.get(key) != committed[key] for key in ("names", "drawn", "seed", "digest")):
+        return "the dictionary is not the committed drawing (its names, drawn terms, seed or digest differ)"
+    if drawing.get("dataset") != TERMS_DATASET or drawing.get("revision") != TERMS_REVISION:
+        return f"the dictionary was drawn from {drawing.get('dataset')} at {drawing.get('revision')}"
+    if not isinstance(run.get("measured"), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", run["measured"]):
+        return "the run has no measurement date"
+    mac = run.get("mac")
+    missing = [k for k in TERMS_MAC_FIELDS if not isinstance(mac, dict) or mac.get(k) in (None, "")]
+    if missing:
+        return f"the run lacks the Mac fields {', '.join(missing)}"
+    if not isinstance(run.get("power"), str) or not run["power"].strip():
+        return "the run records no power source"
+    if not (recorded_load(run.get("loadStart")) and recorded_load(run.get("loadEnd"))):
+        return "the run records no one-minute load at its start and end"
+    models = run.get("models")
+    if not isinstance(models, dict) or set(models) != {"speech", "boost"}:
+        return "the run names no speech and boosting model"
+    for name, pin in models.items():
+        if not isinstance(pin, dict) or not all(isinstance(pin.get(k), str) and pin[k].strip()
+                                                for k in ("repo", "revision")):
+            return f"the {name} model has no repository and revision"
+    if not whole([terms.get(key) for key in TERMS_COUNTS]):
+        return f"the terms section needs whole counts for {', '.join(TERMS_COUNTS)}"
+    if terms["hardTerms"] + terms["easyTerms"] != terms["spokenNames"]:
+        return "the hard and easy terms do not add up to the spoken names"
+    if terms["referenceWords"] == 0 or terms["spokenNames"] == 0:
+        return "the terms section scored no words or no spoken name"
+    rows = terms.get("rows")
+    if not isinstance(rows, list) or [r.get("row") if isinstance(r, dict) else None for r in rows] != TERMS_ROWS:
+        return f"the terms section must hold the rows {', '.join(TERMS_ROWS)}"
+    for row in rows:
+        name = row["row"]
+        if not whole([row.get(key) for key in TERMS_ROW_COUNTS]):
+            return f"{name}: the row needs whole counts for {', '.join(TERMS_ROW_COUNTS)}"
+        if row["boostedTerms"] > TERMS_BOOST_CAP:
+            return f"{name}: Halo boosts at most {TERMS_BOOST_CAP} terms, not {row['boostedTerms']}"
+        if row["hardFound"] > terms["hardTerms"] or row["easyKept"] > terms["easyTerms"]:
+            return f"{name}: the row found more terms than the clips hold"
+        if not numbers([row.get(key) for key in ("hardRecall", "easyRetention", "falseAlarmsPerThousandWords")]):
+            return f"{name}: the row's shares must be finite numbers"
+        if not 0 <= row["hardRecall"] <= 100 or not 0 <= row["easyRetention"] <= 100:
+            return f"{name}: the row's shares must be percentages"
+        for key, part, of in (("hardRecall", row["hardFound"], terms["hardTerms"]),
+                              ("easyRetention", row["easyKept"], terms["easyTerms"])):
+            # Either rounding of an exact half: Swift rounds it up, Python's round() would not.
+            if abs(row[key] - (part * 100 / of if of else 0)) > 0.05 + 1e-9:
+                return f"{name}: {key} does not match its counts"
+        alarms = row["falseAlarms"] * 1000 / terms["referenceWords"]
+        if abs(row["falseAlarmsPerThousandWords"] - alarms) > 0.05:
+            return f"{name}: falseAlarmsPerThousandWords does not match its counts"
+    return None
+
+
+def terms_block(terms: dict, wer_only: bool) -> dict:
+    """The published `terms` of results.json: counts, shares, revisions, the date, the Mac and its load."""
+    run = terms["run"]
+    drawing, mac = run["dictionary"], run["mac"]
+    timed = not wer_only and has_timing_load(run["loadStart"], run["loadEnd"])
+    rows = []
+    for row in terms["rows"]:
+        published = {key: row[key] for key in
+                     ["row", "boostedTerms", "hardFound", "hardRecall", "easyKept", "easyRetention", "falseAlarms",
+                      "falseAlarmsPerThousandWords", "drawnFalseAlarms"]}
+        snap = row.get("snapP50Milliseconds")
+        published["snapP50Milliseconds"] = round(snap, 1) if timed and type(snap) in (int, float) else None
+        rows.append(published)
+    return {
+        "protocol": TERMS_PROTOCOL,
+        "measured": run["measured"],
+        "mac": {"model": mac["model"], "chip": mac["chip"], "memoryGB": round(mac["memoryBytes"] / 2 ** 30),
+                "macOS": mac["macOS"], "macOSBuild": mac["macOSBuild"], "power": run["power"],
+                "loadAverage": {"start": run["loadStart"], "end": run["loadEnd"]}},
+        "dataset": {"source": TERMS_DATASET, "revision": TERMS_REVISION, "license": TERMS_LICENSE,
+                    "attribution": TERMS_ATTRIBUTION, "split": run["split"], "clips": run["clips"]},
+        "models": {name: {"repo": pin["repo"], "revision": pin["revision"]} for name, pin in run["models"].items()},
+        "dictionary": {key: drawing[key] for key in ("size", "names", "drawn", "seed", "digest")},
+        "spokenNames": terms["spokenNames"], "hardTerms": terms["hardTerms"], "easyTerms": terms["easyTerms"],
+        "distractorNames": terms["distractorNames"], "drawnTerms": terms["drawnTerms"],
+        "referenceWords": terms["referenceWords"], "rows": rows,
+    }
+
+
 def build_results(report: dict, meta: dict, pins: dict, board: Optional[dict], latency: Optional[dict],
-                  wer_only: bool) -> dict:
+                  terms: Optional[dict], wer_only: bool) -> dict:
     sets_meta = meta["sets"]
     first = sets_meta[DEFAULT_SETS[0]]
     ordered = sorted(sets_meta.values(), key=lambda info: info.get("start") or "")
@@ -769,6 +910,8 @@ def build_results(report: dict, meta: dict, pins: dict, board: Optional[dict], l
         })
     if latency is not None:
         results["latency"] = [{k: entry[k] for k in LATENCY_KEYS if k in entry} for entry in latency["fixtures"]]
+    if terms is not None:
+        results["terms"] = terms_block(terms["terms"], wer_only)
     return results
 
 
@@ -791,7 +934,7 @@ def forbidden_content(results: dict) -> Optional[str]:
 
 
 def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboard: Path,
-            latency_path: Optional[Path], wer_only: bool) -> Optional[str]:
+            latency_path: Optional[Path], terms_path: Optional[Path], wer_only: bool) -> Optional[str]:
     """Writes the results file, or returns why the run cannot be published (the file is then unchanged)."""
     if wer_only and latency_path is not None:
         return "--wer-only defers every timing figure, so it cannot publish latency"
@@ -810,9 +953,15 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
         refusal = latency_refusal(latency)
         if refusal:
             return refusal
+    terms = None
+    if terms_path is not None:
+        terms = read_json(terms_path)
+        refusal = terms_refusal(terms)
+        if refusal:
+            return refusal
     report = score_snapshot(run_dir, data_dir, leaderboard, pins, meta, records)
     board = read_json(leaderboard) if leaderboard.exists() else None
-    results = build_results(report, meta, pins, board, latency, wer_only)
+    results = build_results(report, meta, pins, board, latency, terms, wer_only)
     problem = forbidden_content(results)
     if problem:
         return problem
@@ -831,7 +980,8 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
 
 def cmd_publish(args: argparse.Namespace) -> int:
     refusal = publish(Path(args.run), Path(args.out), Path(args.data), Path(args.pins), Path(args.leaderboard),
-                      Path(args.latency) if args.latency else None, args.wer_only)
+                      Path(args.latency) if args.latency else None,
+                      Path(args.terms) if args.terms else None, args.wer_only)
     if refusal:
         print(f"error: {refusal}", file=sys.stderr)
         return 1
@@ -1117,9 +1267,11 @@ def selftest_publish(check) -> None:
         out = tmp / "results.json"
         sentinel = '{"sentinel": true}\n'
 
-        def attempt(run: Path, pins_path: Path = PINS, latency: Optional[Path] = None) -> Optional[str]:
+        def attempt(run: Path, pins_path: Path = PINS, latency: Optional[Path] = None,
+                    terms: Optional[Path] = None) -> Optional[str]:
             out.write_text(sentinel)
-            refusal = publish(run, out, TESTDATA / "data", pins_path, TESTDATA / "leaderboard.json", latency, False)
+            refusal = publish(run, out, TESTDATA / "data", pins_path, TESTDATA / "leaderboard.json", latency, terms,
+                              False)
             check(f"refused publish leaves the file unchanged ({run.name})", refusal is None or
                   out.read_text() == sentinel)
             return refusal
@@ -1204,6 +1356,123 @@ def selftest_publish(check) -> None:
             check(f"publish complete direct-insertion timing ({count} per fixture)",
                   refusal is None and len(read_json(out)["latency"]) == 3, str(refusal))
 
+        terms = tmp / "terms.json"
+
+        committed = read_json(DRAWING)
+
+        def terms_report(**changes) -> dict:
+            """A report in the shape the harness's stage 2 writes, with 100 clips and 1,000 terms."""
+            run = {
+                "split": "dev", "clips": 100, "measured": "2026-12-21", "power": "AC Power",
+                "loadStart": [2.1, 3.0, 4.0], "loadEnd": [2.5, 3.1, 4.1],
+                "mac": {"chip": "Test Chip", "model": "Mac00,0", "memoryBytes": 48 * 2 ** 30, "macOS": "26.1",
+                        "macOSBuild": "25B78"},
+                "models": {"speech": {"repo": "FluidInference/parakeet-ultra-coreml", "revision": "a" * 40},
+                           "boost": {"repo": "FluidInference/parakeet-ctc-110m-coreml", "revision": "b" * 40}},
+                "dictionary": {**{key: committed[key] for key in ("size", "names", "drawn", "seed", "digest")},
+                               "dataset": TERMS_DATASET, "revision": TERMS_REVISION},
+            }
+            rows = [{"row": "cold", "boostedTerms": 50, "hardFound": 20, "hardRecall": 28.2, "easyKept": 97,
+                     "easyRetention": 99.0, "falseAlarms": 4, "falseAlarmsPerThousandWords": 0.2,
+                     "drawnFalseAlarms": 0, "everydayOverwritten": 0, "replacements": 180,
+                     "snapP50Milliseconds": 2.4},
+                    {"row": "warm", "boostedTerms": 50, "hardFound": 46, "hardRecall": 64.8, "easyKept": 98,
+                     "easyRetention": 100.0, "falseAlarms": 6, "falseAlarmsPerThousandWords": 0.3,
+                     "drawnFalseAlarms": 0, "everydayOverwritten": 0, "replacements": 210,
+                     "snapP50Milliseconds": 2.5}]
+            document = {"protocol": TERMS_PROTOCOL, "run": run, "spokenNames": 169, "hardTerms": 71, "easyTerms": 98,
+                        "distractorNames": 9_900, "drawnTerms": 90_000, "referenceWords": 20_000, "rows": rows}
+            document.update(changes)
+            return {"split": "dev", "clips": 100, "terms": document}
+
+        def change_run(document: dict, **changes) -> dict:
+            document["terms"]["run"].update(changes)
+            return document
+
+        def change_dictionary(document: dict, **changes) -> dict:
+            document["terms"]["run"]["dictionary"].update(changes)
+            return document
+
+        def change_row(document: dict, index: int, **changes) -> dict:
+            document["terms"]["rows"][index].update(changes)
+            return document
+
+        for name, document, *reason in (
+            ("a report without a terms section", {"clips": 100}),
+            ("a section without a run", terms_report(run=None), "records no run"),
+            ("a run without a dictionary", change_run(terms_report(), dictionary=None), "records no dictionary"),
+            ("a dictionary without a seed", change_dictionary(terms_report(), seed=None), "committed drawing"),
+            ("another drawing's digest", change_dictionary(terms_report(), digest="c" * 64), "committed drawing"),
+            ("a missing count", terms_report(drawnTerms=None), "whole counts for spokenNames"),
+            ("hard and easy that miss the spoken names", terms_report(spokenNames=170), "do not add up to the spoken"),
+            ("no reference words", terms_report(referenceWords=0), "scored no words"),
+            ("a missing row count", change_row(terms_report(), 0, falseAlarms=None), "needs whole counts"),
+            ("a share that is not finite", change_row(terms_report(), 0, hardRecall=float("nan")), "finite numbers"),
+            ("another protocol", terms_report(protocol="other-protocol")),
+            ("a 500-term dictionary", change_dictionary(terms_report(), size=500)),
+            ("a dictionary whose parts do not add up", change_dictionary(terms_report(), drawn=800)),
+            ("a dictionary without a digest", change_dictionary(terms_report(), digest="short")),
+            ("another dataset revision", change_dictionary(terms_report(), revision="d" * 40)),
+            ("99 clips", change_run(terms_report(), clips=99)),
+            ("the test split", change_run(terms_report(), split="test")),
+            ("no measurement date", change_run(terms_report(), measured="yesterday")),
+            ("no Mac chip", change_run(terms_report(), mac={"model": "Mac00,0", "memoryBytes": 1, "macOS": "26.1",
+                                                            "macOSBuild": "25B78"})),
+            ("no power source", change_run(terms_report(), power="")),
+            ("no recorded load", change_run(terms_report(), loadEnd=None)),
+            ("no boosting model", change_run(terms_report(), models={"speech": {"repo": "r", "revision": "v"}})),
+            ("a model without a revision", change_run(terms_report(), models={
+                "speech": {"repo": "r", "revision": " "}, "boost": {"repo": "r", "revision": "v"}})),
+            ("counts that do not add up", terms_report(hardTerms=70)),
+            ("one row", terms_report(rows=terms_report()["terms"]["rows"][:1])),
+            ("rows in the wrong order", terms_report(rows=list(reversed(terms_report()["terms"]["rows"])))),
+            ("more boosted terms than Halo sends", change_row(terms_report(), 1, boostedTerms=51)),
+            ("more found terms than the clips hold", change_row(terms_report(), 1, hardFound=72), "more terms than the clips hold"),
+            ("a recall that does not match its counts", change_row(terms_report(), 0, hardRecall=90.0)),
+            ("a retention that does not match its counts", change_row(terms_report(), 1, easyRetention=50.0)),
+            ("false alarms that do not match their counts",
+             change_row(terms_report(), 0, falseAlarmsPerThousandWords=9.0)),
+            ("a share outside 0 to 100", change_row(terms_report(), 0, hardRecall=-1), "must be percentages"),
+        ):
+            terms.write_text(json.dumps(document))
+            refusal = attempt(TESTDATA / "run", terms=terms)
+            check(f"publish refuses {name}", refusal is not None and out.read_text() == sentinel
+                  and (not reason or reason[0] in refusal), str(refusal))
+
+        terms.write_text(json.dumps(terms_report()))
+        refusal = attempt(TESTDATA / "run", terms=terms)
+        published = read_json(out) if refusal is None else {}
+        block = published.get("terms", {})
+        check("publish writes the dictionary-recall figures", refusal is None
+              and block.get("dictionary", {}).get("size") == TERMS_SIZE
+              and [row["row"] for row in block.get("rows", [])] == TERMS_ROWS
+              and block["rows"][1]["hardRecall"] == 64.8 and block["rows"][0]["snapP50Milliseconds"] == 2.4
+              and block["mac"]["memoryGB"] == 48 and block["dataset"]["revision"] == TERMS_REVISION
+              and block["measured"] == "2026-12-21", str(refusal))
+
+        # Swift rounds a half up where Python's round goes to even: 41 of 80 is written as 51.3.
+        half = change_row(terms_report(hardTerms=80, spokenNames=178), 0, hardFound=41, hardRecall=51.3)
+        half = change_row(half, 1, hardFound=40, hardRecall=50.0)
+        terms.write_text(json.dumps(half))
+        refusal = attempt(TESTDATA / "run", terms=terms)
+        check("publish accepts a share Swift rounded half up", refusal is None, str(refusal))
+
+        terms.write_text(json.dumps(terms_report()))
+        out.write_text(sentinel)
+        refusal = publish(TESTDATA / "run", out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, terms,
+                          True)
+        block = read_json(out).get("terms", {}) if refusal is None else {}
+        check("publish --wer-only publishes no snap time", refusal is None
+              and [row["snapP50Milliseconds"] for row in block.get("rows", [])] == [None, None], str(refusal))
+
+        # A run made under load keeps its recall figures and publishes no snap time (D9).
+        terms.write_text(json.dumps(change_run(terms_report(), loadStart=[61.0, 40.0, 20.0])))
+        refusal = attempt(TESTDATA / "run", terms=terms)
+        block = read_json(out).get("terms", {}) if refusal is None else {}
+        check("publish defers the snap time of a busy run", refusal is None
+              and block.get("rows", [{}])[0].get("snapP50Milliseconds") is None
+              and block["rows"][0]["hardRecall"] == 28.2, str(refusal))
+
         license_pins = tmp / "pins.json"
         changed = json.loads(json.dumps(pins))
         changed["voxpopuli-cleaned"]["licenseClass"] = "non-commercial"
@@ -1257,7 +1526,7 @@ def selftest_publish(check) -> None:
                   and not re.search(r'"(raw|cleaned|text)"', out.read_text()))
         out.write_text(sentinel)
         busy = tmp / "busy-run"
-        refusal = publish(busy, out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, True)
+        refusal = publish(busy, out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, None, True)
         results = read_json(out) if refusal is None else {}
         check("publish --wer-only", refusal is None and results.get("timingDeferred") is True
               and all(s["rtfx"] is None for s in results["sets"]) and results["cleanup"]["overProductDeadline"] is None,
@@ -1281,6 +1550,7 @@ def main(argv: List[str]) -> int:
     pub = sub.add_parser("publish")
     pub.add_argument("run")
     pub.add_argument("--latency")
+    pub.add_argument("--terms")
     pub.add_argument("--wer-only", action="store_true")
     pub.add_argument("--out", default=str(RESULTS))
     pub.add_argument("--data", default=str(DATA))
