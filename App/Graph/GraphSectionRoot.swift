@@ -55,6 +55,26 @@ final class GraphWindowSettings {
         asOf.map(GraphTimeFilter.asOf) ?? .during(state.effectiveLens.range)
     }
 
+    /// Commits dates for the global Graph. A moment is Graph's own; a range is the library's.
+    func commit(_ time: GraphTimeFilter, in library: LibraryWindowModel) {
+        switch time {
+        case .during(let range):
+            asOf = nil
+            library.state.lens.range = range
+        case .asOf(let instant):
+            asOf = instant
+        }
+    }
+
+    /// Opens the global Graph on the dates a local Graph shows, for the hubs that one leaves out. Hide hubs goes off,
+    /// or the canvas would leave them out as well. A Lens that already gives these dates keeps its preset.
+    func openGraph(at time: GraphTimeFilter, in library: LibraryWindowModel) {
+        guard library.state.ownedSections.contains(.graph) else { return }
+        hideHubs = false
+        if globalTime(in: library.state) != time { commit(time, in: library) }
+        library.state.select(.section(.graph))
+    }
+
     func time(for local: LocalGraphRoute, lensRange: DateInterval?) -> GraphTimeFilter {
         let override = localDates[local.id]
         let time = override ?? local.time
@@ -316,13 +336,7 @@ struct GraphSectionRoot: View {
         guard access?.isCurrent != false, ownsCurrentRoute else { return }
         draft = nil
         if let local { settings.localDates[local.id] = time }
-        switch time {
-        case .during(let range):
-            settings.asOf = nil
-            library.state.lens.range = range
-        case .asOf(let instant):
-            settings.asOf = instant
-        }
+        settings.commit(time, in: library)
         showingDates = false
     }
 
@@ -395,13 +409,14 @@ struct GraphSectionRoot: View {
                     .layoutPriority(1)
                     ScrollView {
                         if let selectedID = selection.wrappedValue, let local {
-                            GraphLocalConnections(result: result, selectedID: selectedID, local: local, depth: depth) {
-                                route in
-                                guard isCurrent(result.presentationID), draft?.presentationID != result.presentationID
-                                else {
-                                    return
-                                }
-                                library.state.open(route)
+                            let mayLeave = {
+                                isCurrent(result.presentationID) && draft?.presentationID != result.presentationID
+                            }
+                            GraphLocalConnections(
+                                result: result, selectedID: selectedID, local: local, depth: depth,
+                                openGraph: { if mayLeave() { settings.openGraph(at: time, in: library) } }
+                            ) { route in
+                                if mayLeave() { library.state.open(route) }
                             }
                             .disabled(draft?.presentationID == result.presentationID)
                             .padding(HaloTokens.Spacing.lg)
@@ -1119,7 +1134,10 @@ struct GraphLocalInspector: View {
                     )
                     .id(result.presentationID)
                     .frame(minHeight: 140)
-                    GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs)
+                    GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs) {
+                        guard isCurrent(result.presentationID) else { return }
+                        settings.openGraph(at: request.time, in: library)
+                    }
                 }
                 .padding(HaloTokens.Spacing.sm)
             } else if available {
@@ -1154,6 +1172,7 @@ struct GraphLocalInspector: View {
 private struct GraphRankLimits: View {
     let rank: GraphLocalRank.Result?
     let leftOutHubs: Int
+    let openGraph: () -> Void
 
     var body: some View {
         if let rank {
@@ -1162,6 +1181,8 @@ private struct GraphRankLimits: View {
                     leftOutHubs == 1
                         ? "One hub is left out. Open Graph to see it."
                         : "\(leftOutHubs) hubs are left out. Open Graph to see them.")
+                Button("Open Graph", action: openGraph)
+                    .accessibilityIdentifier("graph.local.global")
             }
             if rank.resultsTruncated { Text("Showing up to 150 items.") }
             if rank.edgeVisitsTruncated || rank.inspectionsTruncated {
@@ -1176,6 +1197,7 @@ private struct GraphLocalConnections: View {
     let selectedID: String
     let local: LocalGraphRoute
     let depth: GraphLocalRank.Depth
+    let openGraph: () -> Void
     let open: (LibraryRoute) -> Void
 
     var body: some View {
@@ -1186,7 +1208,7 @@ private struct GraphLocalConnections: View {
             Text("Connections")
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .accessibilityAddTraits(.isHeader)
-            GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs)
+            GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs, openGraph: openGraph)
             if proofs.isEmpty { Text("No matching relationships.") }
             ForEach(proofs, id: \.id) { proof in
                 let edge = snapshot.edges[proof.edge]

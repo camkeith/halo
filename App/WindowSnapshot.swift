@@ -463,10 +463,12 @@
             ("graph-as-of", { GraphFixtures.window(.asOf) }),
             ("graph-list", { GraphFixtures.window(.list) }),
             ("graph-new", { GraphFixtures.window(.newGraph) }),
-            // add-graph-view 4.1: a row past its cap, hubs shown and hidden, the inspector, contrast, lock and error.
+            // add-graph-view 4.1: a row past its cap, hubs shown, hidden and left out of a local Graph, the inspector,
+            // contrast, lock and error.
             ("graph-dense", { GraphFixtures.window(.dense) }),
             ("graph-hubs", { GraphFixtures.window(.hubs) }),
             ("graph-hubs-hidden", { GraphFixtures.window(.hiddenHubs) }),
+            ("graph-local-hub", { GraphFixtures.window(.localHub) }),
             ("graph-person-inspector", { GraphFixtures.window(.personInspector) }),
             ("graph-web-increased-contrast", { GraphFixtures.window(.webContrast) }),
             ("graph-strata-increased-contrast", { GraphFixtures.window(.strataContrast) }),

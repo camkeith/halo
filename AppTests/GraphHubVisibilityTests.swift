@@ -1,6 +1,8 @@
-import Foundation
+import AppKit
 import HaloCore
+import HaloModels
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -122,6 +124,144 @@ import Testing
         #expect(hub.snapshot.nodes.contains { $0.id == library.plan })
         let mask = hub.snapshot.presentationMask(hubIDs: hub.hubIDs, hideHubs: false)
         #expect(mask.nodes.allSatisfy { $0 })
+    }
+
+    private final class Resources: LanguageModelInstalls {
+        var readiness: [ModelSpec.ID: ModelReadiness] { [:] }
+        var isGuardHeld: Bool { false }
+        func register(_ specs: [ModelSpec]) {}
+        func guardChanges() -> AsyncStream<Bool> { AsyncStream { _ in } }
+    }
+
+    /// A window that shows `focus` in the inspector of its own page, or in the local Graph opened from there.
+    private func localWindow(
+        _ focus: GraphFocus, time: GraphTimeFilter, fullPage: Bool, library: LibraryWindowModel, store: LocalStore,
+        settings: GraphWindowSettings, admission: GraphCanvasAdmission? = nil
+    ) -> (window: NSWindow, button: (String) -> NSButton?) {
+        library.state.ownedSections.insert(.graph)
+        library.state.select(.section(.notes))
+        library.state.open(focus.origin)
+        let local = LocalGraphRoute(focus: focus, time: time)
+        if fullPage { library.state.open(.localGraph(local)) }
+        let reader = GraphStore(store: store)
+        let content = GraphProtectedPresentation(fence: store.graphPresentationFence) {
+            fullPage
+                ? AnyView(
+                    GraphSectionRoot(
+                        library: library, store: store, reader: reader, settings: settings, admission: admission,
+                        local: local))
+                : AnyView(
+                    GraphLocalInspector(
+                        library: library, store: store, reader: reader, settings: settings, focus: focus, time: time,
+                        admission: admission))
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: content)
+        window.contentView = host
+        window.orderFront(nil)
+        return (
+            window,
+            { title in
+                host.layoutSubtreeIfNeeded()
+                return allViews(in: host).compactMap { $0 as? NSButton }.first { $0.title == title }
+            }
+        )
+    }
+
+    private func openedLibrary(_ store: LocalStore) async -> LibraryWindowModel {
+        let library = LibraryWindowModel(
+            store: store, registry: .init(shipped: LibrarySectionRegistry.shipping.shipped.union([.notes, .graph])),
+            defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        return library
+    }
+
+    /// The page that leaves out a hub says to open Graph, and its own button does that. Graph opens on the page's dates
+    /// and has the hub, which Hide hubs no longer hides.
+    @Test(arguments: [false, true]) func theGraphWithALeftOutHubIsOneClickAway(_ fullPage: Bool) async throws {
+        let made = try await makeLibrary(sources: 25)
+        defer { made.fixture.remove() }
+        let store = made.fixture.store
+        let library = await openedLibrary(store)
+        let settings = GraphWindowSettings()
+        settings.hideHubs = true
+        let time = GraphTimeFilter.asOf(start.addingTimeInterval(60))
+        let note = GraphFocus.note(String(made.others[0].dropFirst("note:".count)))
+        let page = localWindow(
+            note, time: time, fullPage: fullPage, library: library, store: store, settings: settings)
+        defer { page.window.close() }
+        try await waitUntil { page.button("Open Graph") != nil }
+        try #require(page.button("Open Graph")).performClick(nil)
+        try await waitUntil { library.state.destination == .section(.graph) }
+        #expect(library.state.path.isEmpty)
+        #expect(!settings.hideHubs)
+        #expect(settings.globalTime(in: library.state) == time)
+
+        let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+        let request = GraphSectionModel.Request(
+            library.state, time: settings.globalTime(in: library.state), focus: nil)
+        let reading = Task { await model.observe(request) }
+        defer { reading.cancel() }
+        var loaded: GraphSectionModel.Content?
+        try await waitUntil {
+            if case .ready(let content) = model.phase(for: request) { loaded = content }
+            return loaded != nil
+        }
+        let content = try #require(loaded)
+        #expect(content.hubIDs == [made.plan])
+        #expect(content.nodes.contains { $0.id == made.plan })
+        let found = try await GraphFind("Plan", presentationID: UUID()).matches(in: content.nodes, admit: {})
+        #expect(found.map(\.id) == [made.plan])
+    }
+
+    /// Going to the global Graph takes the page's dates along and leaves a Lens that has them alone.
+    @Test func openingGraphFromAPageKeepsItsDates() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let library = await openedLibrary(fixture.store)
+        library.state.ownedSections = [.notes]
+        let settings = GraphWindowSettings()
+        library.state.select(.section(.notes))
+        library.state.lens.rangePreset = .last7Days
+        settings.openGraph(at: settings.globalTime(in: library.state), in: library)
+        #expect(library.state.destination == .section(.notes))
+
+        library.state.ownedSections.insert(.graph)
+        settings.openGraph(at: settings.globalTime(in: library.state), in: library)
+        #expect(library.state.destination == .section(.graph) && library.state.lens.rangePreset == .last7Days)
+
+        settings.openGraph(at: .asOf(start), in: library)
+        #expect(settings.asOf == start && library.state.lens.rangePreset == .last7Days)
+
+        let range = DateInterval(start: start, duration: 60)
+        settings.openGraph(at: .during(range), in: library)
+        #expect(settings.asOf == nil && library.state.lens.range == range)
+        settings.openGraph(at: .during(nil), in: library)
+        #expect(settings.globalTime(in: library.state) == .during(nil))
+    }
+
+    /// Show List in an inspector has a way back. Only the full page has the Canvas and List control.
+    @Test func anInspectorReturnsFromItsListToTheCanvas() async throws {
+        let made = try await makeLibrary(sources: 45)
+        defer { made.fixture.remove() }
+        let store = made.fixture.store
+        let library = await openedLibrary(store)
+        let plan = GraphFocus.note(String(made.plan.dropFirst("note:".count)))
+        let page = localWindow(
+            plan, time: .during(nil), fullPage: false, library: library, store: store, settings: GraphWindowSettings(),
+            admission: GraphCanvasAdmission(gate: NotesWorkGate(), resources: Resources()))
+        defer { page.window.close() }
+        try await waitUntil { page.button("Show List") != nil }
+        #expect(page.button("Show Canvas") == nil)
+        try #require(page.button("Show List")).performClick(nil)
+        try await waitUntil { page.button("Show Canvas") != nil }
+        #expect(page.button("Show List") == nil)
+        try #require(page.button("Show Canvas")).performClick(nil)
+        try await waitUntil { page.button("Show List") != nil }
+        #expect(page.button("Show Canvas") == nil)
     }
 
     /// The rule leaves out a hub only where the depth would have reached it.
@@ -351,6 +491,18 @@ import Testing
             #expect(scene.strata?.more.count == 1)
             #expect((scene.strata?.more.values.first ?? 0) > 5)
             #expect(Set((scene.strata?.bands ?? [:]).values).count == 3)
+        }
+
+        /// The entry of a local Graph shows the button that leads to the hub it leaves out.
+        @Test func theLocalFixtureLeavesOutItsHub() async throws {
+            let window = GraphFixtures.window(.localHub)
+            defer { GraphFixtures.removeStores() }
+            try await GraphFixtures.prepare(window)
+            let content = try #require(window.contentView)
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                return allViews(in: content).contains { ($0 as? NSButton)?.title == "Open Graph" }
+            }
         }
     #endif
 }

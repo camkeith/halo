@@ -14,11 +14,13 @@
             case inbox, emptyInbox, web, strata, asOf, list, newGraph
             /// A month with more items than its row draws, and one note most of the others link to.
             case dense, hubs, hiddenHubs
+            /// The local Graph of a note that links to that hub, which the page leaves out.
+            case localHub
             case personInspector, locked, failed, webContrast, strataContrast
 
             /// One meeting and no notes or people yet.
             var isNewLibrary: Bool { self == .newPeople || self == .newGraph }
-            var isDense: Bool { self == .dense || self == .hubs || self == .hiddenHubs }
+            var isDense: Bool { self == .dense || self == .hubs || self == .hiddenHubs || self == .localHub }
             /// Strata needs more than one month to show its rows.
             var showsRows: Bool { self == .strata || self == .strataContrast || self == .dense }
             var showsWeb: Bool { self == .web || self == .asOf || self == .webContrast || isDense && !showsRows }
@@ -86,6 +88,7 @@
         private let suiteName: String
         private var jon: GraphOwnerIdentity?
         private var northwind: GraphOwnerIdentity?
+        private var kickoff: String?
 
         init(scene: GraphFixtures.Scene) {
             self.scene = scene
@@ -134,6 +137,13 @@
                 if let jon { model.state.open(.graphIdentity(jon.id)) }
             case .company: if let northwind { model.state.open(.graphIdentity(northwind.id)) }
             case .inbox, .emptyInbox: model.state.select(.section(.inbox))
+            case .localHub:
+                if let kickoff {
+                    let focus = GraphFocus.note(kickoff)
+                    model.state.open(focus.origin)
+                    model.state.open(
+                        .localGraph(LocalGraphRoute(focus: focus, time: .during(nil), followsLens: true)))
+                }
             default:
                 GraphWindowSettings.latest?.layoutChosen = scene.showsRows
                 model.state.select(.section(.graph))
@@ -260,7 +270,8 @@
                     if row > 0 { links.append("[[\(account) \(topics[row - 1])]]") }
                     if index == 20 { links.append("Jon Rivera") }
                     let body = links.isEmpty ? "First call." : "See " + links.joined(separator: " and ") + "."
-                    try await note("\(account) \(topic)", body, at: time)
+                    let id = try await note("\(account) \(topic)", body, at: time)
+                    if index == 0 { kickoff = id }
                 }
             }
         }
@@ -273,8 +284,9 @@
             try await store.createGraphIdentity(kind: .company, displayName: name, at: time).identity
         }
 
-        private func note(_ title: String, _ body: String, at time: Date) async throws {
-            _ = try await store.createNote(title: title, body: body, at: time)
+        @discardableResult
+        private func note(_ title: String, _ body: String, at time: Date) async throws -> String {
+            try await store.createNote(title: title, body: body, at: time)
         }
 
         private func meeting(_ title: String, _ lines: [String], at time: Date) async throws {

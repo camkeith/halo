@@ -89,8 +89,8 @@ public enum GraphLayout {
 
     /// Caps each band at `limit` items in `order`, which must be the caller's stable drawing order (Halo keeps
     /// pinned items and the focus first, then ranks a band by all connections, mentions included, and id). The items
-    /// past the cap are counted per band, never dropped from the list or from Find: Graph as list stays complete within the same
-    /// scope (D5).
+    /// past the cap are counted per band, never dropped from the list or from Find: Graph as list stays complete
+    /// within the same scope (D5).
     public static func bandContents(
         order: [String], bands: [String: Band], limit: Int = bandLimit
     ) -> BandContents {
