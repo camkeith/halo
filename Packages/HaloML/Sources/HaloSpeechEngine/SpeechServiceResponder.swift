@@ -155,7 +155,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             Self.send(SessionStartOutcome.failed(.engineFailed(description: "bad request")), to: reply)
             return
         }
-        if request.kind == .meetingLive || request.kind == .meetingRepass {
+        // Always-on opens a meeting session with no runner: speech flags only (add-always-on D7).
+        if request.kind == .meetingLive || request.kind == .meetingRepass || request.kind == .alwaysOn {
             beginMeeting(request, reply: reply)
             return
         }
@@ -197,7 +198,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
-    /// Opens a meeting session in its track's slot; a second session in the same slot replaces the first.
+    /// Opens a meeting or always-on session in its track's slot; a second session in the same slot replaces the first.
+    /// An always-on session has no track, so it has its own slot and a dictation never replaces it.
     private func beginMeeting(_ request: SpeechSessionRequest, reply: @escaping @Sendable (Data) -> Void) {
         let engine = engine
         let slot = Slot(kind: request.kind, track: request.track)
@@ -374,9 +376,9 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
-    /// Routed by the session's kind (add-meeting-capture D7): a meeting session applies the samples and replies with
-    /// its update; a dictation, always-on or history session takes the samples as `appendAudio` would and has no live
-    /// update, so it replies with an empty one.
+    /// Routed by the open session (add-meeting-capture D7, add-always-on D7): a meeting or always-on session applies
+    /// the samples and replies with its update, speech flags included; a dictation or history session takes the
+    /// samples as `appendAudio` would and has no live update, so it replies with an empty one.
     public func appendAudioForUpdate(
         sessionID: String, samples: Data, withReply reply: @escaping @Sendable (Data) -> Void
     ) {

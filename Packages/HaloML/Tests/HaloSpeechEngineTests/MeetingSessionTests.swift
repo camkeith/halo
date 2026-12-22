@@ -235,6 +235,85 @@ import Testing
         #expect(runner.calls.withLock { $0.wordInputs.isEmpty })
     }
 
+    /// Always-on asks for speech flags all day, so it must never hold the P3 class that keeps a post pass waiting
+    /// (add-always-on D7).
+    @Test func anAlwaysOnSessionDoesNotBlockPostJobs() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        let engine = try await Self.engine(store: store, runner: FakeRunner())
+        engine.sessionOpened(.alwaysOn)
+        #expect(engine.blockingSessions == 0)
+        engine.sessionOpened(.meetingLive)
+        #expect(engine.blockingSessions == 1)
+        engine.sessionClosed(.meetingLive)
+        engine.sessionClosed(.alwaysOn)
+        #expect(engine.blockingSessions == 0)
+    }
+
+    /// Without the voice detector an always-on session would answer no flags, so the recorder would keep a quiet room
+    /// (D7). It fails instead.
+    @Test func anAlwaysOnSessionNeedsTheVoiceDetector() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        let engine = try await Self.engine(store: store, runner: FakeRunner())
+        let opened = await engine.beginMeetingSession(
+            SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .alwaysOn))
+        guard case .failure(let error) = opened else {
+            Issue.record("an always-on session opened with no voice detector")
+            return
+        }
+        #expect(error == .engineFailed(description: "no voice detector"))
+    }
+
+    /// A language nothing can serve must not be recorded at all (D7).
+    @Test func anAlwaysOnSessionWithNoEngineFails() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        try store.install(store.voiceSpec)
+        let engine = try await Self.engine(store: store, runner: FakeRunner())
+        let opened = await engine.beginMeetingSession(
+            SpeechSessionRequest(sessionID: UUID(), language: .ja, kind: .alwaysOn))
+        guard case .failure(let error) = opened else {
+            Issue.record("a Japanese always-on session opened with no Apple asset")
+            return
+        }
+        #expect(error == .noEngine(.ja))
+    }
+
+    /// An hour of room sound answers flags, decodes nothing, and leaves the session holding no samples (D7).
+    @Test func anAlwaysOnSessionKeepsNoSamples() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        try store.install(store.voiceSpec)
+        let runner = FakeRunner()
+        let voice = FakeVoice()
+        let engine = try await Self.engine(
+            store: store, runner: runner, voice: MeetingModelLoader<any VoiceActivityDetector>(voice))
+        guard
+            case .success((let id, let handling)) = await engine.beginMeetingSession(
+                SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .alwaysOn))
+        else {
+            Issue.record("the always-on session did not open")
+            return
+        }
+        #expect(id == .ultra)
+        let session = try #require(handling as? MeetingSession)
+        var flags: [Bool] = []
+        for _ in 0..<3_600 { flags += await session.append([Float](repeating: 0.5, count: Self.second)).speech }
+        #expect(flags.count == 3_600 * Self.second / 4_096)
+        #expect(flags.allSatisfy { $0 })
+        #expect(await session.heldSamples == 0)
+        // No window was ever decoded: no runner call and no scheduler job.
+        #expect(runner.calls.withLock { $0.wordInputs.isEmpty })
+        #expect(runner.calls.withLock { $0.slidingSessions.isEmpty })
+        guard case .transcribed(let transcript) = await session.finish() else {
+            Issue.record("the session did not answer a transcript")
+            return
+        }
+        #expect(transcript.segments.isEmpty)
+        #expect(transcript.audioMilliseconds == 3_600_000)
+    }
+
     @Test func aDroppedConnectionReleasesItsBlockingSessions() async throws {
         let store = try FakeStore()
         defer { store.remove() }
@@ -245,6 +324,7 @@ import Testing
             SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .dictation),
             Self.request(.meetingLive, .en, track: .me), Self.request(.meetingLive, .en, track: .others),
             Self.request(.meetingRepass, .en),
+            SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .alwaysOn),
         ] {
             responder?.beginSession(try request.jsonData()) { _ in }
         }

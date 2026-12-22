@@ -24,7 +24,8 @@ extension MeetingSessionHandling {
 /// 11 s center, 2 s right context) is decoded with the resident Parakeet runner inside one `meetingLive` scheduler
 /// slot and one `meetingLiveHop` signpost. Words starting in the center become confirmed segments on the session
 /// timeline; words in the right context are the volatile tail. With no runner (a language without live captions)
-/// the session only returns speech flags. While bleed gating is on, windows the detector did not flag as speech
+/// the session only returns speech flags and keeps no samples, which is also what an always-on session is
+/// (add-always-on D7). While bleed gating is on, windows the detector did not flag as speech
 /// reach the ring as silence, and their segments are marked `gated`; with no detector, gating changes nothing.
 actor MeetingSession: MeetingSessionHandling {
     static let centerSamples = 11 * SpeechAudioFormat.sampleRate
@@ -35,7 +36,10 @@ actor MeetingSession: MeetingSessionHandling {
     private let engine: SpeechEngineID
     private let language: DictationLanguage
     private var voice: VoiceGate?
-    /// Session samples from `ringStart`; only the next window's left context and later are kept.
+    /// Session samples from `ringStart`; only the next window's left context and later are kept. With no runner no
+    /// window is ever decoded, so nothing is kept and `ringStart` counts the samples alone (add-always-on D7): an
+    /// always-on session, or a meeting track in a language without live captions, would otherwise hold about 64 KB a
+    /// second for as long as it is open.
     private var ring: [Float] = []
     private var ringStart = 0
     /// The first sample of the next window's center.
@@ -46,6 +50,9 @@ actor MeetingSession: MeetingSessionHandling {
     private var decodeDuration: Duration = .zero
 
     private var total: Int { ringStart + ring.count }
+
+    /// Test support: how many samples the session holds. Without a runner it is always 0 (add-always-on D7).
+    var heldSamples: Int { ring.count }
 
     init(
         runner: (any ParakeetRunner)?, scheduler: AneScheduler, engine: SpeechEngineID, language: DictationLanguage,
@@ -65,7 +72,7 @@ actor MeetingSession: MeetingSessionHandling {
                 for window in try await voice.append(samples) {
                     let speech = window.speech ?? false
                     flags.append(speech)
-                    ring += gated && !speech ? [Float](repeating: 0, count: window.samples.count) : window.samples
+                    keep(gated && !speech ? [Float](repeating: 0, count: window.samples.count) : window.samples)
                 }
             } catch {
                 // The detector failed: this session continues without flags, and nothing is gated. The gate still
@@ -73,10 +80,10 @@ actor MeetingSession: MeetingSessionHandling {
                 HaloLog.speech.error(
                     "meetingLive vad failed error=\(String(describing: type(of: error)), privacy: .public)")
                 self.voice = nil
-                ring += await voice.drain().samples
+                keep(await voice.drain().samples)
             }
         } else {
-            ring += samples
+            keep(samples)
         }
         while runner != nil, total - center >= Self.centerSamples + Self.contextSamples {
             await decodeWindow(end: center + Self.centerSamples + Self.contextSamples, last: false)
@@ -89,6 +96,15 @@ actor MeetingSession: MeetingSessionHandling {
         gated = on
     }
 
+    /// Counts the samples, and keeps them only while a runner can decode a window from them.
+    private func keep(_ samples: [Float]) {
+        if runner == nil {
+            ringStart += samples.count
+        } else {
+            ring += samples
+        }
+    }
+
     /// Decodes the remaining window (center from `center` to the end, no right context) and returns every confirmed
     /// segment not yet sent.
     func finish() async -> MeetingTranscriptOutcome {
@@ -96,13 +112,13 @@ actor MeetingSession: MeetingSessionHandling {
             do {
                 let gateTail = gated && runner != nil
                 let tail = try await voice.drain { _ in gateTail }
-                ring += tail.speech == false ? [Float](repeating: 0, count: tail.samples.count) : tail.samples
+                keep(tail.speech == false ? [Float](repeating: 0, count: tail.samples.count) : tail.samples)
             } catch {
                 // Keep the tail available for captions if the detector fails, as in append.
                 HaloLog.speech.error(
                     "meetingLive vad failed error=\(String(describing: type(of: error)), privacy: .public)")
                 self.voice = nil
-                ring += await voice.drain().samples
+                keep(await voice.drain().samples)
             }
         }
         if runner != nil, total > center { await decodeWindow(end: total, last: true) }

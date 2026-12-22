@@ -140,8 +140,8 @@ public actor SpeechEngine {
     }
 
     /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
-    /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
-    /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32); history sessions use
+    /// no re-warm, so the final does not queue behind one (D7). Always-on is not a kind here: it opens through
+    /// `beginMeetingSession` (add-always-on D7). History sessions use
     /// `AneScheduler.historyPass` (add-dictation-history D9), and so do self-test sessions, which re-warm at
     /// `.utility` (add-model-self-test D5). A Parakeet session takes its boost session from `boost`
     /// (add-personalization D6); Apple sessions are never boosted.
@@ -153,10 +153,10 @@ public actor SpeechEngine {
         let jobKind: AneJobKind
         switch kind {
         case .dictation: jobKind = .dictationFinal
-        case .alwaysOn: jobKind = .alwaysOnLive
         case .history, .selfTest: jobKind = .historyPass
-        case .meetingLive, .meetingRepass:
-            // Meeting sessions never open as dictation sessions (add-meeting-capture D8, D9).
+        case .meetingLive, .meetingRepass, .alwaysOn:
+            // Meeting sessions never open as dictation sessions (add-meeting-capture D8, D9), and neither does an
+            // always-on session: it is speech flags only, with no decode (add-always-on D7).
             return .failure(.engineFailed(description: "meeting session kind"))
         }
         // A timing pass honours `preferred` like any session: the app sends dictation's route, never the engine that
@@ -204,11 +204,13 @@ public actor SpeechEngine {
         }
     }
 
-    /// Opens a `meetingLive` or `meetingRepass` session on the language's engine (add-meeting-capture D9 to D11). A
-    /// language nothing can serve fails with `noEngine`. A live session decodes captions with the Parakeet runner that
-    /// serves the language, or returns only speech flags when Apple serves it; the voice detector is attached when
-    /// installed. A repass decodes with that runner or with Apple; echo removal and the voice detector are attached
-    /// only when the request needs them and they are installed.
+    /// Opens a `meetingLive`, `meetingRepass` or `alwaysOn` session on the language's engine (add-meeting-capture D9
+    /// to D11; add-always-on D7). A language nothing can serve fails with `noEngine`. A live session decodes captions
+    /// with the Parakeet runner that serves the language, or returns only speech flags when Apple serves it; the voice
+    /// detector is attached when installed. A repass decodes with that runner or with Apple; echo removal and the
+    /// voice detector are attached only when the request needs them and they are installed. An always-on session has
+    /// no runner and needs the voice detector: speech flags only, no decode and no neural engine work, so a quiet room
+    /// costs nothing. Without the detector it fails with `engineFailed`, never with a session that answers no flags.
     func beginMeetingSession(
         _ request: SpeechSessionRequest
     ) async -> Result<(SpeechEngineID, any MeetingSessionHandling), SpeechServiceError> {
@@ -246,7 +248,16 @@ public actor SpeechEngine {
                 gatedRanges: gatedRanges, echoNotRemoved: wantsEcho && canceller == nil,
                 separation: request.separateSpeakers == true ? speakerSeparation() : nil)
             return .success((engine, session))
-        case .dictation, .alwaysOn, .history, .selfTest:
+        case .alwaysOn:
+            // Required, not optional: a session without flags would record a room nobody speaks in (D7).
+            guard let detector = await loadedVoiceDetector() else {
+                return .failure(.engineFailed(description: "no voice detector"))
+            }
+            let session = MeetingSession(
+                runner: nil, scheduler: scheduler, engine: engine, language: language,
+                voice: VoiceGate(stream: await detector.makeStream()))
+            return .success((engine, session))
+        case .dictation, .history, .selfTest:
             return .failure(.engineFailed(description: "not a meeting session kind"))
         }
     }

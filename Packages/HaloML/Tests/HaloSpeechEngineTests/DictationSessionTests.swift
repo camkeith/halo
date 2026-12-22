@@ -41,7 +41,9 @@ import Testing
         #expect(slidingSessions.isEmpty)
     }
 
-    @Test func alwaysOnSlidingAppendRunsAsALiveJob() async throws {
+    /// No session kind opens with `.alwaysOnLive` since always-on became flags only (add-always-on D7); the scheduler
+    /// keeps the kind, so this pins how a live job appends if a later change uses it again.
+    @Test func aLiveJobSlidingAppendRunsAtUtility() async throws {
         let session = DictationSession(
             runner: runner, scheduler: AneScheduler(), engine: .ultra, language: .en, jobKind: .alwaysOnLive,
             rewarm: {})

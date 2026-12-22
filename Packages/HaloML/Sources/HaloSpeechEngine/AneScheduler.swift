@@ -7,7 +7,8 @@ public enum AneJobKind: Sendable {
     case dictationFinal
     /// One live meeting window's decode (P1, never shed): after finals, before always-on live.
     case meetingLive
-    /// Sliding-window hops while an always-on stretch is open (9 s hop keeps Ultra resident).
+    /// Sliding-window hops while an always-on stretch is open (9 s hop keeps Ultra resident). No session kind uses
+    /// it since always-on became speech flags only (add-always-on D7); the kind and its place in the queue stay.
     case alwaysOnLive
     /// A history retry or crash-recovery pass over stored audio (add-dictation-history D9): queued, never dropped,
     /// after finals and always-on live, so a live dictation's final never waits behind more than the job running.
