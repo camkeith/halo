@@ -85,6 +85,7 @@ Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes a
 #### Scenario: Reset the pinned positions
 - **WHEN** the owner confirms Reset Pinned Positions in Settings › Privacy
 - **THEN** every pin of both layouts is removed in one undoable change, and Undo restores each position
+- **AND** an item erased after the reset, or one whose place came from erased evidence, takes only its own old place out of Undo
 - **AND** evidence, items and saved views are unchanged, the confirmation says the old positions are kept for Undo, and a closed library reports instead of resetting part of them
 
 ### Requirement: TimeStrip applies shared Lens with distinct preview and commit
