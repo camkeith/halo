@@ -121,7 +121,7 @@
                 return 2
             }
             // Must stay before any MLX GPU work in this process: MLX reads `MLX_MAX_OPS_PER_BUFFER` on its first GPU
-            // operation and keeps that value, so a buffer length set after it would have no effect (D8, lead 6). It
+            // operation and keeps that value, so a buffer length set after it would have no effect (speed-up-answers 3.2). It
             // emulates the buffer length of the model's tier only, not that Mac's chip default or its memory.
             MemoryPolicy.apply(memoryBytes: (tierMemory[id] ?? 48) * HardwareModelTiers.gibibyte)
             let root =
