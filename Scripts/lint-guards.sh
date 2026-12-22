@@ -218,7 +218,7 @@ report tapConfinement "$(
 #     diarizer's models through their memberwise initializer, never `OfflineDiarizerModels.load` or `prepareModels`).
 report meetingOffline "$(
     find Packages/HaloPlatform/Sources/HaloPlatform/Meeting Packages/HaloPlatform/Sources/HaloPlatform/AlwaysOn \
-        App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+        App/Meetings App/AlwaysOn Packages/HaloML/Sources/HaloSpeechEngine \
         \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
         ! -name EchoRemoval.swift ! -name SpeakerSeparator.swift ! -name SpeakerAlignment.swift \) -prune \
         -o -name '*.swift' -type f -print0 2>/dev/null \
@@ -270,5 +270,17 @@ report keychainNames "$(
         | grep -v 'HaloEdition\.keychainService(' \
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
+
+# 22. Only a person starts Always-on (add-always-on D5; the lead gives the number at the merge). Its turn-on, its
+#     consent record, its recorder and voice detector and the standing microphone role stay in App/AlwaysOn, the app
+#     delegate that wires it and the Settings pane's model. Ask, the agent, Command Mode, App Intents and launch
+#     arguments may name none of them. HaloPlatform defines them and tests drive them. Each file is matched whole, so
+#     a call that swift-format wraps is still found.
+STARTS='\b(?:turnOn|toggle)\(\s*from:|\bAlwaysOn(?:Controller|Wiring|Recorder|SpeechDetector)\s*(?:\.init\s*)?\(|\brole:\s*\.standing\b|\.(?:markRunning|recordConsent)\('
+report alwaysOnStart "$(STARTS="$STARTS" find App Services Packages/*/Sources -name .build -prune -o -name '*.swift' -type f \
+    ! -path 'App/AlwaysOn/*' ! -path App/AppDelegate.swift ! -path App/Settings/AlwaysOnSettingsModel.swift \
+    ! -path 'Packages/HaloPlatform/Sources/*' \
+    -exec perl -0777 -ne 'while (/$ENV{STARTS}/g) { print "$ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//), ":\n" }' {} + \
+    | sort -t: -k1,1 -k2,2n)"
 
 exit $failed

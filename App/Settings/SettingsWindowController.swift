@@ -105,6 +105,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
         /// meetings, and in tests that do not need them.
         var meetings: MeetingsSources? = nil
+        /// Settings › Always-on (add-always-on D11); nil until the library opens, and in a build that does not offer
+        /// it.
+        var alwaysOn: AlwaysOnSources? = nil
         /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
         var showKeyboardShortcuts: @MainActor () -> Void = {}
     }
@@ -122,6 +125,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var download: @MainActor (String) -> Void
         /// Why the main model writes no summaries; nil when it does.
         var summaryNote: @MainActor () -> String?
+    }
+
+    /// What Settings › Always-on shows, with a recorder for each of its two shortcuts.
+    struct AlwaysOnSources {
+        var model: AlwaysOnSettingsModel
+        var recorder: @MainActor (ShortcutAction) -> AnyView
     }
 
     struct Tab {
@@ -369,6 +378,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 Tab(
                     label: "Meetings", symbol: "video",
                     view: AnyView(MeetingsHost(live: live, sources: meetings, openPane: sources.openPane))))
+        }
+        if let alwaysOn = sources.alwaysOn {
+            panes.append(Tab(label: "Always-on", symbol: "ear", view: AnyView(AlwaysOnHost(sources: alwaysOn))))
         }
         panes += [
             Tab(label: "Notes", symbol: "note.text", view: AnyView(NotesHost(sources: sources))),
@@ -748,6 +760,18 @@ private struct MeetingsHost: View {
                 setUp: { sources.setUp() },
                 download: { sources.download($0) }),
             recorder: sources.recorder)
+    }
+}
+
+private struct AlwaysOnHost: View {
+    let sources: SettingsWindowController.AlwaysOnSources
+
+    var body: some View {
+        AlwaysOnSettingsView(
+            state: sources.model.state, actions: sources.model.actions,
+            toggleRecorder: { sources.recorder(.toggleAlwaysOn) }, pauseRecorder: { sources.recorder(.pauseAlwaysOn) }
+        )
+        .task { await sources.model.refreshSpaceUsed() }
     }
 }
 

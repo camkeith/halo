@@ -80,6 +80,7 @@ public enum LibraryShortcuts {
     static let owner = "add-library-views"
     static let calendarOwner = "add-calendar-views"
     static let calendarEditing = "add-calendar-editing"
+    static let alwaysOnOwner = "add-always-on"
 
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
@@ -265,8 +266,8 @@ public enum LibraryShortcuts {
         add(KeyChord("v", .command), "Paste", "macOS", .system)
         add(KeyChord("a", .command), "Select All", "macOS", .system)
 
-        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation and
-        // improve-notch-island).
+        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation,
+        // improve-notch-island and add-always-on).
         add(KeyChord(KeyChord.space, [.control, .shift]), "Pause or Resume Dictation", "add-dictation", .global)
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
@@ -274,6 +275,8 @@ public enum LibraryShortcuts {
         add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
         add(KeyChord("n", [.control, .shift, .command]), "Show Halo Controls", "improve-notch-island", .global)
         add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
+        add(KeyChord("o", [.control, .shift, .command]), "Turn Always-on On or Off", alwaysOnOwner, .global)
+        add(KeyChord("a", [.control, .shift, .command]), "Pause or Resume Always-on", alwaysOnOwner, .global)
 
         // Reserved by planned changes (synthesis 5.5).
         // Calendar binds the period chords (D20). Without it they stay add-time-views'. ⌘+ and ⌘− are the note

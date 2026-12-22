@@ -31,7 +31,8 @@
             scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
             showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
             acknowledgementsRequest: Int = 0, calendar: CalendarSection? = nil,
-            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
+            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true,
+            alwaysOn: AlwaysOnSettingsViewState? = nil
         ) -> NSWindow {
             var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
             dictationState.alsoAddToToday = alsoAddToToday
@@ -86,6 +87,14 @@
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ]
+            // After Meetings, as the live window puts it (add-always-on D11).
+            if let alwaysOn {
+                let pane = AlwaysOnSettingsView(
+                    state: alwaysOn, actions: AlwaysOnSettingsActions(),
+                    toggleRecorder: { AnyView(FixtureRecorder(text: "⌃⇧⌘O")) },
+                    pauseRecorder: { AnyView(FixtureRecorder(text: "⌃⇧⌘A")) })
+                tabs.insert(.init(label: "Always-on", symbol: "ear", view: AnyView(pane)), at: 5)
+            }
             if let ask { tabs.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
             // The Calendar pane sits after Dictation, as the live window puts it (add-calendar-views D21).
             if let calendar {
@@ -159,6 +168,13 @@
             state.summaryNote = summaryNote
             let window = SettingsFixtures.window(dictation, startsAtBottom: !atTop, meetings: state)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
+            return window
+        }
+
+        /// Settings › Always-on in `state` (add-always-on D11).
+        static func alwaysOnWindow(_ state: AlwaysOnSettingsViewState) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, alwaysOn: state)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 5
             return window
         }
 

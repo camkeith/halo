@@ -253,7 +253,8 @@ struct OnboardingDictation {
             environment: { InputEnvironment.current() },
             suspendShortcuts: { shortcuts.suspend($0) },
             shortcutConflicts: { shortcuts.conflicts(sessionHeld: controller.sessionHotkeys) },
-            lookup: { shortcuts.lookup },
+            // Practice covers dictation; Always-on's chords stay in the reference window (add-always-on task 5.6).
+            lookup: { shortcuts.lookup.withholding(ShortcutAction.alwaysOnActions) },
             voiceOver: { NSWorkspace.shared.isVoiceOverEnabled },
             reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
             hasFnKeyboard: { KeyboardInventory.hasFnKeyboard(KeyboardInventory.attached()) },

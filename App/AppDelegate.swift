@@ -145,6 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var meetingSettings = MeetingSettings(defaults: .standard)
     private var meetingRecovery: MeetingRecovery?
     private var callDetector: CallDetector?
+    /// The newest activity the one loop over `callDetector` saw, for Always-on, which starts after it.
+    private var callActivity = CallActivity.idle
+    /// Always-on (add-always-on): created once the library opens, and never in a build that does not offer it.
+    private var alwaysOn: AlwaysOnWiring?
     private var outputRoute: OutputRouteObserver?
     private var meetingTasks: [Task<Void, Never>] = []
     /// The first-use window, or Set Up Meetings… from Settings (D14).
@@ -321,6 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
             // D9, D10); the checks are created just below, over the controller's signals.
             let cleanupGate = OSAllocatedUnfairLock(initialState: true)
+            // Before the wiring registers the recorded chords with macOS (add-always-on D16).
+            if AlwaysOnOffer.isEnabled { DictationShortcuts.live.withheld = [] }
             let wiring = DictationWiring(
                 monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
                 workAdmission: notesGate.workAdmission,
@@ -752,6 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPersonalization(store)
         historySettingsModel.store = store
         await startMeetings(store, root: StoreLocation.defaultRoot())
+        startAlwaysOn(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
         await calendarSection?.model.reloadHaloItems()
         startNotes(store)
@@ -1145,7 +1152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dictationSettings = dictation.settings
         let calendar = meetingCalendar
         let route = OutputRouteObserver { [weak self] route in
-            Task { @MainActor in self?.meetings?.routeChanged(route) }
+            Task { @MainActor in
+                self?.meetings?.routeChanged(route)
+                self?.alwaysOn?.outputRouteChanged()
+            }
         }
         outputRoute = route
         let coordinator = MeetingCoordinator(
@@ -1239,9 +1249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         meetingRecovery = recovery
         meetingTasks = [
-            Task {
+            Task { [weak self] in
                 await detector.start()
-                for await activity in detector.activities { coordinator.callActivityChanged(activity) }
+                // The one loop over this stream: a second would take activities away from the first.
+                for await activity in detector.activities {
+                    coordinator.callActivityChanged(activity)
+                    self?.callActivity = activity
+                    self?.alwaysOn?.controller.callActivityChanged(activity)
+                }
             },
             Task {
                 for await signal in dictationSignals { coordinator.dictationSignal(signal) }
@@ -1255,6 +1270,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeMeetingActivity()
         observeMeetingStatus()
         updateDictationStatus()
+    }
+
+    /// Always-on over the live parts (add-always-on tasks 5.1, 5.12), after meetings: their activity, call detector
+    /// and output route feed it. A second open report only tells it that the library opened again.
+    private func startAlwaysOn(_ store: LocalStore, root: URL) {
+        if let alwaysOn { return alwaysOn.controller.libraryChanged(open: true) }
+        guard AlwaysOnOffer.isEnabled, let dictation, let speechClient, let resourceCoordinator, let outputRoute,
+            let meetings
+        else { return }
+        let settings = dictation.settings
+        let microphone = dictation.hub.client(role: .standing)
+        let detector = ModelRegistry.sileroVad.id
+        // Its own pass, so a conversation never shows as a meeting's pass or starts a summary (D17).
+        let pass = MeetingPostPass(store: store, speech: speechClient)
+        let domain = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+        let wiring = AlwaysOnWiring(
+            AlwaysOnWiring.Parts(
+                settings: AlwaysOnSettings(defaults: .standard, domain: domain), library: store,
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
+                askForTerms: { [weak self] in self?.askForTerms() },
+                microphone: microphone, microphoneEvents: microphone.events, speech: speechClient,
+                language: { settings.language },
+                speechReady: { [weak self] in
+                    self?.speechStatus?.canServe(settings.language) == true
+                        && AlwaysOnVoiceDetector.isReady(resourceCoordinator.readiness[detector])
+                },
+                microphoneSetting: { settings.microphone },
+                environment: .live(
+                    resolvedInput: {
+                        let inputs = InputEnvironment.current()
+                        return settings.microphone.resolve(
+                            defaultInput: inputs.defaultInput, devices: inputs.devices, lidClosed: inputs.lidClosed
+                        ).device
+                    }, freeSpace: { freeSpace(at: root) }),
+                route: outputRoute, dictations: dictation.controller.signals(replayingUnsettled: true),
+                meetingActivity: { meetings.activity }, meetingPassWaits: { !meetings.postPass.isIdle },
+                ownSounds: { [weak self] in
+                    var sounds: Set<AlwaysOnOwnSound> = []
+                    if self?.player?.isPlaying == true { sounds.insert(.dictationPlayer) }
+                    if self?.meetingPlayback?.isPlaying == true { sounds.insert(.meetingPlayer) }
+                    if self?.askSession?.readAloud.readingVersionID != nil { sounds.insert(.readAloud) }
+                    return sounds
+                },
+                transcribe: { await pass.finished($0) }, cancelTranscript: { pass.cancel($0) },
+                chord: { DictationShortcuts.live.lookup.menuKey(.toggleAlwaysOn).map(Self.chordDisplay) },
+                detector: { [modelEgressSettings] in
+                    AlwaysOnVoiceDetector.state(
+                        resourceCoordinator.readiness[detector], offline: modelEgressSettings.isOffline)
+                },
+                downloadDetector: { await AlwaysOnVoiceDetector.download(resourceCoordinator) },
+                openPolicy: { [weak self] in self?.showLegal("privacy") },
+                toast: { [weak self] in self?.notices?.postToast($0) ?? false },
+                retireToast: { [weak self] in self?.notices?.retireToast(key: $0) },
+                announce: { MeetingAnnouncer.live.post($0, .medium) }))
+        alwaysOn = wiring
+        DictationShortcuts.live.handlers.alwaysOn = { [weak wiring] in wiring?.shortcutPressed($0) }
+        wiring.controller.callActivityChanged(callActivity)
+        wiring.start()
     }
 
     /// Summaries of finished meetings over the one language model service (add-meeting-notes).
@@ -1371,6 +1444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
+        alwaysOn?.controller.applicationWillTerminate()
         libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
     }
 
@@ -1546,7 +1620,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 showDictionary: { [weak self] in self?.showSettings(tab: "Dictionary") },
                 completed: { [weak self] in self?.retireCalibrationOffer() },
-                log: { [weak self] in self?.personalizationStore?.logTake($0, words: $1) }))
+                log: { [weak self] in self?.personalizationStore?.logTake($0, words: $1) },
+                listening: { [weak self] in self?.alwaysOn?.calibration(listening: $0) }))
         Task { [weak window] in
             for await signal in controller.signals() {
                 if case .keyDown = signal { window?.dictationStarted() }
@@ -1879,18 +1954,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     /// Waits for Ask's replies (add-ask D57), then for note writes (add-notes-editor D7), before Halo quits. Ask goes
-    /// first, so it still sees the quit's Apple event and never stalls a logout on its alert.
+    /// first, so it still sees the quit's Apple event and never stalls a logout on its alert. Always-on goes last,
+    /// for at most 2 s, because both of the others can cancel the quit and it would already have stopped recording
+    /// (add-always-on D6.8).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let notes = noteTermination
+        let alwaysOn = alwaysOn?.controller
+        let last: @MainActor (Bool) -> Void = { quit in
+            let reply: @MainActor () -> Void = { sender.reply(toApplicationShouldTerminate: quit) }
+            guard quit, let alwaysOn else { return reply() }
+            if alwaysOn.terminate(reply: reply) == .terminateNow { reply() }
+        }
         if let askQuit {
             let reply = askQuit.request { quit in
-                guard quit, let notes else { return sender.reply(toApplicationShouldTerminate: quit) }
-                _ = notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+                guard quit, let notes else { return last(quit) }
+                _ = notes.request(reply: last)
             }
             if reply != .terminateNow { return reply }
         }
-        guard let notes else { return .terminateNow }
-        return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+        if let notes { return notes.request(reply: last) }
+        return alwaysOn?.terminate { sender.reply(toApplicationShouldTerminate: true) } ?? .terminateNow
     }
 
     #if DEBUG && HALO_APP_STORE
@@ -2172,6 +2255,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
                         }
                     }),
+                alwaysOn: alwaysOn.map { alwaysOn in
+                    SettingsWindowController.AlwaysOnSources(
+                        model: alwaysOn.settings,
+                        recorder: { [weak self] action in
+                            AnyView(InAppShortcuts.recorder(action) { self?.shortcutsDidChange() })
+                        })
+                },
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
@@ -2292,6 +2382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         termsSheet = nil
         dictation?.termsAcceptanceChanged()
+        alwaysOn?.controller.restore()
     }
 
     func showLegal(_ id: String) {

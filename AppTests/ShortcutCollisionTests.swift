@@ -205,7 +205,8 @@ import Testing
 
     @Test func globalRowsMatchDictationDefaults() {
         let rows = LibraryShortcuts.table(registry: .shipping).filter {
-            $0.status == .global && ["add-dictation", "add-meeting-capture", "improve-notch-island"].contains($0.owner)
+            $0.status == .global
+                && ["add-dictation", "add-meeting-capture", "improve-notch-island", "add-always-on"].contains($0.owner)
         }
         let hotkeys = rows.compactMap { InAppShortcuts.hotkey($0.chord) }
         // Quick Ask's ⌃⌘K is add-ask's global row, not add-dictation's (add-ask D12).
