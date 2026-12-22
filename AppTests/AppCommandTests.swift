@@ -452,6 +452,21 @@ import Testing
         #expect(rig.copied == [Self.selected] && rig.inserts.count == 1)
     }
 
+    /// A selection in a browser is outside text in full; in any other app it is the person's own, and a draft has none
+    /// (slice 1's build note 63).
+    @Test func onlyABrowsersSelectionIsOutsideText() {
+        func outside(_ bundleID: String, _ text: String) -> [Range<Int>] {
+            let app = FrontmostApp(pid: 9, bundleID: bundleID, name: nil, bundleURL: nil)
+            let target = InsertionTarget(app: app, appClass: .web, focus: FieldAX.focus())
+            return AppCommandTarget(
+                proof: .init(target: target, text: text, range: nil, bounds: nil), anchor: .zero
+            ).outside
+        }
+        #expect(outside("com.apple.Safari", "caf\u{E9} \u{1F600}") == [0..<7])
+        #expect(outside("com.apple.mail", "Hello").isEmpty)
+        #expect(outside("com.apple.Safari", " ").isEmpty)
+    }
+
     // MARK: Accept that cannot replace
 
     @Test func aMovedSelectionChangesNothingAndLeavesCopy() async throws {
@@ -590,7 +605,7 @@ import Testing
         #expect(rig.controller.runner.job?.isDraft == true)
         // Only the words reach the model, and none of the field's text.
         let sent = try #require(rig.service.requests.first)
-        #expect(sent.messages.last?.content == "<instruction>write that Friday works</instruction>")
+        #expect(sent.messages[1].content == "<instruction>write that Friday works</instruction>")
         #expect(!sent.messages.contains { $0.content.contains("plan by friday") })
         #expect(rig.posted.isEmpty && rig.inserts.isEmpty)
 

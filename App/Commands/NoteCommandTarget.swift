@@ -29,8 +29,8 @@ import HaloUI
     let noteID: String
     let kind: CommandJob.Kind
     let source: String
-    /// Every selected word is the person's own: none came from outside Halo or from a model.
-    let isOwnWriting: Bool
+    /// The parts of `source` that came from outside (third-party and mixed runs), as UTF-16 offsets into it.
+    let outside: [Range<Int>]
     /// The selection or the caret on the screen; the panel opens beside it.
     let anchor: CGRect
     private let selection: NSRange
@@ -61,18 +61,19 @@ import HaloUI
         let range = view.selectedRange()
         let selected = (text as NSString).substring(with: range)
         // Nothing but spaces is no text to change.
+        let scope: NSRange
         if selected.allSatisfy(\.isWhitespace) {
             kind = .write
             source = text
             selection = NSRange(location: NSMaxRange(range), length: 0)
+            scope = NSRange(location: 0, length: (text as NSString).length)
         } else {
             kind = .change
             source = selected
             selection = range
+            scope = range
         }
-        isOwnWriting = !view.taintRuns.contains {
-            $0.label != .firstParty && $0.start < NSMaxRange(range) && $0.end > range.location
-        }
+        outside = Self.outside(view.taintRuns, in: scope)
         anchor = Self.anchor(of: range, in: view)
     }
 
@@ -141,6 +142,16 @@ import HaloUI
         guard let view, let window = view.window else { return }
         window.makeFirstResponder(view)
         if NSApp.isActive { window.makeKey() }
+    }
+
+    /// The runs that are not first-party, cut to `scope` and counted from its start.
+    static func outside(_ runs: [EditorTaintRun], in scope: NSRange) -> [Range<Int>] {
+        runs.compactMap { run in
+            guard run.label != .firstParty else { return nil }
+            let start = max(run.start, scope.location)
+            let end = min(run.end, NSMaxRange(scope))
+            return start < end ? (start - scope.location)..<(end - scope.location) : nil
+        }
     }
 
     /// Written by a model, so never first-party; text from outside Halo stays marked as that.

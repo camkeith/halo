@@ -34,7 +34,11 @@ extension LLMServiceClient: ModelRequestService {}
         case service(LLMPhase)
     }
 
-    enum Failure: Error { case noModel, unsuitableModel }
+    enum Failure: Error {
+        case noModel, unsuitableModel
+        /// The ready main model is not one the caller's `approve` accepts.
+        case notApproved
+    }
 
     private static let memoryPoll = Duration.seconds(5)
     /// After a load that ran out of memory: the service may have read gigabytes for it, and Ask gets its turn.
@@ -56,9 +60,11 @@ extension LLMServiceClient: ModelRequestService {}
     }
 
     /// Sends `request` when no meeting records and the main model is selected in the service. `onPhase` and `onEvent`
-    /// run in order, and neither runs after this returns; the result is authoritative.
+    /// run in order, and neither runs after this returns; the result is authoritative. `approve` sees the model the
+    /// request will run on, once it is ready, and a false answer throws `Failure.notApproved` before anything is sent.
     func generate(
-        _ request: LLMRequest, onPhase: @escaping @MainActor (Phase) -> Void,
+        _ request: LLMRequest, approve: (@MainActor (ModelSpec) -> Bool)? = nil,
+        onPhase: @escaping @MainActor (Phase) -> Void,
         onText: (@MainActor (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         var attempt = 0
@@ -71,6 +77,7 @@ extension LLMServiceClient: ModelRequestService {}
         while true {
             try await waitForRecording(onPhase)
             let spec = try await readyModel(onPhase)
+            if let approve, !approve(spec) { throw Failure.notApproved }
             let pause: Duration?
             do { pause = try await select(spec) } catch LLMServiceError.cancelled {
                 // Critical memory pressure ends a load and the service with it.

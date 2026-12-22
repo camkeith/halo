@@ -299,8 +299,8 @@ import SwiftUI
         guard let target else { return }
         reset()
         runner.run(
-            CommandJob(kind: target.kind, source: target.source, instruction: instruction), plainText: target.app != nil
-        )
+            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside),
+            plainText: target.app != nil)
         announceChanges(presentation)
     }
 
@@ -308,9 +308,10 @@ import SwiftUI
     /// Quick Ask holds a draft it takes nothing, and the panel keeps the question (D12).
     private func openQuestion() {
         guard isPresented, let target else { return }
+        let hasSelection = target.kind == .change
         let question = Question(
-            words: instruction, isTyped: isTyped, selection: target.kind == .change ? target.source : nil,
-            isOwnWriting: target.note?.isOwnWriting == true)
+            words: instruction, isTyped: isTyped, selection: hasSelection ? target.source : nil,
+            isOwnWriting: hasSelection && target.note?.outside.isEmpty == true)
         // Quick Ask has the keyboard now, so the note must not take it back.
         if dependencies.openQuestion(question) { close(focusesNote: false) }
     }
@@ -615,7 +616,7 @@ import SwiftUI
 
     private var shownText: String? {
         switch runner.state {
-        case .review(let result), .stopped(let result?): result.text
+        case .review(let result), .stopped(let result?), .withheld(let result): result.text
         case .question: instruction
         default: nil
         }
@@ -754,6 +755,7 @@ import SwiftUI
         case .review(let result):
             content = .result(Self.body(result))
             warnings = result.warnings
+        case .withheld(let result): content = .withheld(Self.body(result))
         case .unchanged: content = .message(.unchanged)
         // Quick Ask has a draft: a question it took closed the panel.
         case .question: content = .message(.quickAskBusy)
@@ -800,6 +802,7 @@ import SwiftUI
         case .unusable: .unusable
         case .modelStopped: .modelStopped
         case .needsSelection: .needsSelection
+        case .writeNeedsLargerModel: .writeNeedsLargerModel
         }
     }
 

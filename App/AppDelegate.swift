@@ -1099,7 +1099,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .init(
                 service: service, model: { languageModels.commandModel },
                 prepareModel: { try await languageModels.prepareCommandModel() },
-                contextTokens: FitEstimator.agentContext, canAsk: { [weak self] in self?.quickAsk != nil }))
+                contextTokens: FitEstimator.agentContext, canAsk: { [weak self] in self?.quickAsk != nil },
+                // With no main model the command's own "needs a model" panel speaks, not the larger-model one.
+                writesAvailable: {
+                    languageModels.commandModelID.map { CommandJob.writesAvailable(modelID: $0) } ?? true
+                },
+                // Asked again of the model the write runs on, once it is ready (round 9 N4).
+                writesOn: { CommandJob.writesAvailable(modelID: $0) }))
         let commands = CommandController(
             runner: runner,
             dependencies: .init(

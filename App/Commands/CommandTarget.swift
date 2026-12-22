@@ -22,6 +22,14 @@ import HaloUI
         }
     }
 
+    /// The parts of the source that came from outside, as UTF-16 offsets into it (D8).
+    var outside: [Range<Int>] {
+        switch self {
+        case .note(let note): note.outside
+        case .app(let app): app.outside
+        }
+    }
+
     /// What the checks call the source.
     var sourceName: CommandPanelState.Source {
         switch self {

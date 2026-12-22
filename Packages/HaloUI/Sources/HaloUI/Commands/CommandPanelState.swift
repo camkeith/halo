@@ -33,14 +33,22 @@ public struct CommandPanelState: Equatable {
         case result(Body)
         /// Stopped by the person; nil when nothing was written yet.
         case stopped(Body?)
+        /// Not used, because it followed an instruction in text pasted into the note; it can be copied, never inserted.
+        case withheld(Body)
         case message(Message)
     }
+
+    /// Why a withheld result is shown but not used.
+    public static let withheldText =
+        "Halo didn't use this: it follows an instruction in text you pasted. Copy it if you want it, or try again."
 
     public enum Message: Equatable, Sendable {
         case unchanged, unusable, modelStopped
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
+        /// A write command on a main model that does not write new text (`CommandJob.writesAvailable(modelID:)`).
+        case writeNeedsLargerModel
         /// The command changes text, and nothing was selected.
         case needsSelection
         /// A question, while Quick Ask holds a draft that must not be lost (slice 3). The panel keeps the question.
@@ -57,6 +65,7 @@ public struct CommandPanelState: Equatable {
             case .modelCheckFailed: "The language model didn't load because its file check failed."
             case .stillChecking: "Halo is still checking the language model. Try again in a moment."
             case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
+            case .writeNeedsLargerModel: "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model."
             case .needsSelection:
                 "Nothing is selected. Select the text you want to change, then give the command again."
             case .quickAskBusy:
@@ -68,11 +77,12 @@ public struct CommandPanelState: Equatable {
         var canRetry: Bool {
             switch self {
             case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory, .quickAskBusy: true
-            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed, .needsSelection: false
+            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed, .writeNeedsLargerModel, .needsSelection:
+                false
             }
         }
 
-        var opensSettings: Bool { self == .noModel || self == .modelCheckFailed }
+        var opensSettings: Bool { self == .noModel || self == .modelCheckFailed || self == .writeNeedsLargerModel }
     }
 
     /// Why an accepted result was not applied. The result stays.
@@ -153,9 +163,14 @@ public struct CommandPanelState: Equatable {
         self.source = source
     }
 
-    /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied.
+    /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied;
+    /// a result that looks like the model declined or followed the note puts Copy first, then Replace or Insert.
     public var buttons: [Button] {
-        refusal?.leavesCopyOnly == true ? shownButtons.filter { $0 != .accept } : shownButtons
+        if refusal?.leavesCopyOnly == true { return shownButtons.filter { $0 != .accept } }
+        if isDoubtful, Array(shownButtons.prefix(2)) == [.accept, .copy] {
+            return [.copy, .accept] + shownButtons.dropFirst(2)
+        }
+        return shownButtons
     }
 
     private var shownButtons: [Button] {
@@ -166,6 +181,7 @@ public struct CommandPanelState: Equatable {
         case .stopped(nil): [.retry, .discard]
         // Half a rewrite is never wanted.
         case .stopped: kind == .write ? [.accept, .copy, .retry, .discard] : [.copy, .retry, .discard]
+        case .withheld: [.copy, .retry, .discard]
         case .message(.quickAskBusy): [.copy, .retry, .discard]
         case .message(let message):
             (message.opensSettings ? [.openSettings] : []) + (message.canRetry ? [.retry] : []) + [.discard]
@@ -184,16 +200,39 @@ public struct CommandPanelState: Equatable {
         }
     }
 
+    /// The tooltip: the title and the key that presses it. Only the button Return presses names Return.
+    public func help(_ button: Button) -> String {
+        let title = title(button)
+        return switch button {
+        case .run: "\(title) (Return)"
+        case .accept: returnCopies ? title : "\(title) (Return)"
+        case .copy: returnCopies ? "\(title) (Return)" : "\(title) (⌘C)"
+        case .discard: "\(title) (Esc)"
+        case .stop: "\(title) (⌘.)"
+        case .retry, .openSettings: title
+        }
+    }
+
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
     /// The typed command has words to run.
     public var canRun: Bool { content == .typing && !instruction.allSatisfy(\.isWhitespace) }
 
-    /// Return copies a result that can no longer be accepted because its text changed, and a question that Quick Ask
-    /// could not take.
+    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined, led by
+    /// the note or unmarked by the model, and a question that Quick Ask could not take.
     public var returnCopies: Bool {
-        (refusal?.leavesCopyOnly == true || content == .message(.quickAskBusy)) && buttons.first == .copy
+        buttons.first == .copy
+            && (refusal?.leavesCopyOnly == true || isDoubtful || isWithheld || content == .message(.quickAskBusy))
+    }
+
+    private var isWithheld: Bool {
+        if case .withheld = content { true } else { false }
+    }
+
+    /// The result may not be what the person asked for at all.
+    private var isDoubtful: Bool {
+        warnings.contains(.declined) || warnings.contains(.followsNote) || warnings.contains(.unmarked)
     }
 
     /// The command's words are a field: a typed command always, a heard one after a click on it.
@@ -210,7 +249,12 @@ public struct CommandPanelState: Equatable {
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
-        button == .run || button == .accept || button == .openSettings || (button == .copy && returnCopies)
+        switch button {
+        case .accept: !returnCopies
+        case .run, .openSettings: true
+        case .copy: returnCopies
+        case .retry, .discard, .stop: false
+        }
     }
 
     /// What VoiceOver says when this replaces `previous`.
@@ -224,10 +268,12 @@ public struct CommandPanelState: Equatable {
             if case .working(phase, _)? = previous?.content { return nil }
             return phase.text
         case .result:
-            return (["Command result ready"] + Self.lines(warnings, source: source)).joined(separator: ". ")
+            return (["Command result ready"] + Self.lines(warnings, kind: kind, source: source))
+                .joined(separator: ". ")
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
+        case .withheld: return Self.withheldText
         case .message(let message): return message.text
         }
     }
@@ -236,13 +282,15 @@ public struct CommandPanelState: Equatable {
 
     static let listed = 5
 
-    /// What to check, one line each. `source` names where the text came from: a note, text selected in another app,
-    /// or, with nothing selected there, the command's own words.
-    public static func lines(_ warnings: [CommandGuard.Warning], source: Source = .note) -> [String] {
-        warnings.map { line($0, source: source.words) }
+    /// What to check, one line each. `kind` names the button that the doubtful lines point at. `source` names where the
+    /// text came from: a note, text selected in another app, or, with nothing selected there, the command's own words.
+    public static func lines(
+        _ warnings: [CommandGuard.Warning], kind: CommandJob.Kind = .write, source: Source = .note
+    ) -> [String] {
+        warnings.map { line($0, kind: kind, source: source.words) }
     }
 
-    private static func line(_ warning: CommandGuard.Warning, source: String) -> String {
+    private static func line(_ warning: CommandGuard.Warning, kind: CommandJob.Kind, source: String) -> String {
         switch warning {
         case .factsChanged(let values): "Check these changed facts: \(list(values))"
         case .notInSource(let values) where values.count == 1:
@@ -250,6 +298,14 @@ public struct CommandPanelState: Equatable {
         case .notInSource(let values):
             "Check \(list(values, and: true)): Halo added them, and they aren't in \(source)."
         case .repeatsSource: "This repeats your note. To change text, select it first."
+        case .declined:
+            "This looks like the model declined. Check it before you \(kind == .change ? "replace" : "insert")."
+        case .followsNote:
+            "This may follow an instruction in text you pasted. "
+                + "Check it before you \(kind == .change ? "replace" : "insert")."
+        case .unmarked:
+            "The model did not mark its text. Check where it starts and ends before you "
+                + "\(kind == .change ? "replace" : "insert") it."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
         case .shorter: "This is much shorter than your text."

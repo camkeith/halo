@@ -92,6 +92,14 @@ import Synchronization
     let kind: CommandJob.Kind
     /// A draft has no source: only the command's words reach the model.
     var source: String { kind == .change ? proof.text : "" }
+    /// A page's text came from outside in full; what is selected in any other app counts as the person's own (slice 1's
+    /// build note 63). A change never withholds, so nothing depends on it until a write in an app has a source.
+    var outside: [Range<Int>] {
+        guard kind == .change, let bundleID = proof.target.app.bundleID,
+            DictationController.browserBundleIDs.contains(bundleID)
+        else { return [] }
+        return [0..<source.utf16.count]
+    }
     /// For the toasts; never logged.
     var appName: String { Self.name(of: proof.target.app) }
 

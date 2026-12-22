@@ -85,7 +85,7 @@ import Testing
         #expect(rig.session.draft == "When is the rent due?")
         let card = try #require(rig.session.draftFiles.first)
         #expect(rig.session.draftFiles.count == 1 && card.file.draft.kind == "pasted")
-        #expect(card.file.draft.data == Data("The rent is due on March 3.".utf8))
+        #expect(card.file.draft.extractedText == "The rent is due on March 3.")
         // Text from another app is not the person's own writing.
         #expect(!card.file.reference.ownWriting)
         let composer = try await rig.composer()
@@ -165,7 +165,12 @@ import Testing
         rig.controller.summon()
         rig.session.updateDraft("First question")
         rig.controller.send()
-        #expect(await eventually { rig.controller.chatID != nil && rig.session.preview?.text == "Working" })
+        #expect(
+            await eventually {
+                rig.controller.panel.contentView?.layoutSubtreeIfNeeded()
+                return rig.controller.chatID != nil && rig.session.preview?.text == "Working"
+                    && rig.session.transcript?.thread.id == rig.controller.chatID
+            })
         let first = try #require(rig.controller.chatID)
         #expect(rig.controller.open(question: Self.question()))
         #expect(rig.controller.chatID == nil && rig.controller.isPresented)

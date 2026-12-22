@@ -31,8 +31,19 @@ import Testing
         #expect(state(.stopped(text), kind: .change).buttons == [.copy, .retry, .discard])
         #expect(state(.stopped(nil)).buttons == [.retry, .discard])
         #expect(state(.message(.unusable)).buttons == [.retry, .discard])
+        // A withheld result can be copied and never inserted or replaced, and Return copies it.
+        let withheld = state(.withheld(text))
+        #expect(withheld.buttons == [.copy, .retry, .discard] && !withheld.canAccept && withheld.returnCopies)
+        #expect(withheld.isPrimary(.copy) && withheld.help(.copy) == "Copy (Return)")
+        #expect(state(.withheld(text), kind: .change).buttons == [.copy, .retry, .discard])
+        #expect(withheld.announcement(after: nil) == CommandPanelState.withheldText)
+        #expect(CommandPanelState.withheldText.contains("instruction in text you pasted"))
         #expect(state(.message(.tooMuchText)).buttons == [.discard])
         #expect(state(.message(.noModel)).buttons == [.openSettings, .discard])
+        #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
+        #expect(
+            CommandPanelState.Message.writeNeedsLargerModel.text
+                == "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model.")
         #expect(state(.result(text)).title(.accept) == "Insert")
         #expect(state(.result(text), kind: .change).title(.accept) == "Replace")
     }
@@ -151,6 +162,60 @@ import Testing
                 == "Halo can't insert the text there now. Copy the result or click in the field again.")
     }
 
+    /// A result that looks like the model declined can still be inserted, but Return copies it (add-voice-commands
+    /// build note 52).
+    @Test func aDeclinedResultPutsCopyFirst() {
+        var declined = state(.result(text))
+        declined.warnings = [.declined, .longer]
+        #expect(declined.buttons == [.copy, .accept, .retry, .discard] && declined.canAccept)
+        #expect(declined.returnCopies && declined.isPrimary(.copy) && !declined.isPrimary(.accept))
+        #expect(
+            CommandPanelState.lines(declined.warnings).first
+                == "This looks like the model declined. Check it before you insert.")
+        #expect(declined.help(.copy) == "Copy (Return)" && declined.help(.accept) == "Insert")
+        var change = state(.result(text), kind: .change, warnings: [.declined])
+        #expect(
+            CommandPanelState.lines(change.warnings, kind: change.kind)
+                == ["This looks like the model declined. Check it before you replace."])
+        #expect(change.help(.accept) == "Replace" && change.help(.copy) == "Copy (Return)")
+        change.warnings = []
+        #expect(change.help(.accept) == "Replace (Return)" && change.help(.copy) == "Copy (⌘C)")
+        var stopped = state(.stopped(text))
+        stopped.warnings = [.declined]
+        #expect(stopped.buttons.prefix(2) == [.copy, .accept] && stopped.returnCopies)
+        declined.refusal = .textChanged
+        #expect(declined.buttons == [.copy, .retry, .discard] && declined.returnCopies)
+        declined.warnings = [.longer]
+        declined.refusal = nil
+        #expect(declined.buttons.first == .accept && !declined.returnCopies && declined.isPrimary(.accept))
+    }
+
+    /// Text that may follow an instruction in the note is copied on Return, like a decline (build note 55).
+    @Test func aResultThatFollowsTheNotePutsCopyFirst() {
+        let led = state(.result(text), warnings: [.followsNote])
+        #expect(led.buttons == [.copy, .accept, .retry, .discard] && led.returnCopies && led.isPrimary(.copy))
+        #expect(led.help(.copy) == "Copy (Return)" && led.help(.accept) == "Insert")
+        #expect(
+            CommandPanelState.lines(led.warnings)
+                == ["This may follow an instruction in text you pasted. Check it before you insert."])
+        #expect(
+            led.announcement(after: nil)
+                == "Command result ready. This may follow an instruction in text you pasted. Check it before you insert."
+        )
+    }
+
+    /// A reply without an envelope was taken whole, so Copy comes first and the line names the button (round 6, G1).
+    @Test func anUnmarkedResultPutsCopyFirst() {
+        let unmarked = state(.result(text), warnings: [.unmarked])
+        #expect(unmarked.buttons == [.copy, .accept, .retry, .discard] && unmarked.returnCopies)
+        #expect(
+            CommandPanelState.lines(unmarked.warnings)
+                == ["The model did not mark its text. Check where it starts and ends before you insert it."])
+        #expect(
+            CommandPanelState.lines([.unmarked], kind: .change)
+                == ["The model did not mark its text. Check where it starts and ends before you replace it."])
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))
@@ -162,6 +227,13 @@ import Testing
         #expect(
             state(.result(text), warnings: [.languageChanged]).announcement(after: writing)
                 == "Command result ready. The language changed.")
+        // A declined change is heard with the button it points at (U3).
+        #expect(
+            state(.result(text), kind: .change, warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you replace.")
+        #expect(
+            state(.result(text), warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you insert.")
         var refused = state(.result(text))
         refused.refusal = .textChanged
         #expect(refused.announcement(after: state(.result(text))) == "The text changed. Copy the result or try again.")

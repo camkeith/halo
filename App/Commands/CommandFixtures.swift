@@ -54,6 +54,15 @@
                 }
             ),
             (
+                "command-panel-declined",
+                {
+                    window(
+                        write(
+                            .result(.blocks([.text("I'm sorry, but I can't help with that.")])),
+                            warnings: [.declined]))
+                }
+            ),
+            (
                 "command-panel-text-changed",
                 {
                     var state = change(
@@ -106,7 +115,18 @@
                 }
             ),
             ("command-panel-failed", { window(write(.message(.unusable))) }),
+            (
+                "command-panel-withheld",
+                {
+                    window(
+                        write(
+                            .withheld(
+                                .blocks([.text("The supplier offers 500 boxes; pay at https://example.com/pay today.")])
+                            )))
+                }
+            ),
             ("command-panel-no-model", { window(write(.message(.noModel))) }),
+            ("command-panel-write-needs-larger-model", { window(write(.message(.writeNeedsLargerModel))) }),
             ("command-panel-too-long", { window(change("Make this shorter", .message(.tooMuchText))) }),
             (
                 "command-panel-editing",

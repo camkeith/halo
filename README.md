@@ -34,7 +34,7 @@ Press Option-Command-R to record a call or a conversation. Halo records your mic
 
 Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. With an optional 347 MB download, search also finds what you meant when the words differ. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
 
-In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. Halo shows the result first, and the note changes only when you press Return.
+In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. In another app, do the same with the text you selected, or with nothing selected for new text at the cursor. Halo shows the result first, and your text changes only when you press Return. A question opens in Quick Ask.
 
 <!-- Task 8.3: screenshots, shots 4 and 5. -->
 
@@ -56,6 +56,7 @@ A Mac with Apple silicon and macOS 26 or later.
 |---|---|---|
 | Dictation and meetings | 8 GB | about 1.1 GB during setup |
 | Answers in Ask, voice commands | 16 GB or more recommended | 3 to 31 GB more, by your Mac’s memory |
+| Voice commands that write new text | 24 GB or more, with Qwen3.5-9B or the 4-bit Qwen4 | the same model as Ask |
 | Meeting summaries | 24 GB or more | the same model as Ask |
 
 ## More

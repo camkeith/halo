@@ -154,6 +154,11 @@ public struct CommandPanelView: View {
         case .result(let body): content(body)
         case .stopped(let body):
             if let body { content(body) } else { message("Stopped before anything was written.") }
+        case .withheld(let body):
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                message(CommandPanelState.withheldText)
+                content(body)
+            }
         case .message(let text): message(text.text)
         }
     }
@@ -245,7 +250,7 @@ public struct CommandPanelView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             let lines =
-                CommandPanelState.lines(state.warnings, source: state.source)
+                CommandPanelState.lines(state.warnings, kind: state.kind, source: state.source)
                 + [state.refusal?.text].compactMap(\.self)
             if !lines.isEmpty {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
@@ -257,7 +262,7 @@ public struct CommandPanelView: View {
                     SwiftUI.Button(state.title(button)) { actions.perform(button) }
                         .buttonStyle(HaloButtonStyle(state.isPrimary(button) ? .primary : .plain))
                         .disabled((button == .accept && !state.canAccept) || (button == .run && !state.canRun))
-                        .help(Self.help(button, in: state))
+                        .help(state.help(button))
                 }
             }
             // A plain button has no edge, so its words line up with the text above.
@@ -281,16 +286,6 @@ public struct CommandPanelView: View {
         .haloTextStyle(HaloTokens.Typography.callout)
     }
 
-    private static func help(_ button: CommandPanelState.Button, in state: CommandPanelState) -> String {
-        let title = state.title(button)
-        return switch button {
-        case .run, .accept: "\(title) (Return)"
-        case .copy: state.returnCopies ? "\(title) (Return)" : "\(title) (⌘C)"
-        case .discard: "\(title) (Esc)"
-        case .stop: "\(title) (⌘.)"
-        case .retry, .openSettings: title
-        }
-    }
 }
 
 private struct InstructionShape: ViewModifier {

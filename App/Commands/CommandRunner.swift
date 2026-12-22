@@ -15,6 +15,11 @@ import Observation
         var contextTokens: Int
         /// Quick Ask can take a question. While it cannot (Ask is not open yet), every command is an edit.
         var canAsk: @MainActor () -> Bool = { false }
+        /// False when the main model does not write new text (`CommandJob.writesAvailable(modelID:)`).
+        var writesAvailable: @MainActor () -> Bool = { true }
+        /// Whether the model a write runs on writes new text, asked again once the model is ready: the main model can
+        /// change while a write waits for it (round 9 N4).
+        var writesOn: @MainActor (ModelSpec.ID) -> Bool = { _ in true }
         var now: @MainActor () -> Date = { Date() }
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     }
@@ -30,6 +35,7 @@ import Observation
 
     enum Failure: String, Equatable {
         case noModel, modelCheckFailed, stillChecking, noMemory, tooMuchText, commandTooLong, unusable, modelStopped
+        case writeNeedsLargerModel
         /// The command changes text, and nothing was selected.
         case needsSelection
     }
@@ -39,6 +45,8 @@ import Observation
         /// Waiting or writing. `blocks` is what can be shown of the reply so far.
         case running(ModelRequest.Phase, blocks: [CommandBlocks.Block])
         case review(Result)
+        /// The result followed an instruction in text pasted into the note: it can be copied, never inserted.
+        case withheld(Result)
         case unchanged
         /// The command is a question: nothing is written, and the words go to Quick Ask (D12).
         case question
@@ -62,7 +70,7 @@ import Observation
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Whose events count. An earlier run's late ones find another number and are dropped.
     @ObservationIgnored private var run = 0
-    @ObservationIgnored private var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes)
+    @ObservationIgnored private var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes, prefilled: true)
     /// The result goes to another app: Markdown marks become plain text before it is shown (`CommandPlainText`).
     @ObservationIgnored private var plainText = false
 
@@ -95,6 +103,11 @@ import Observation
             }
             return
         }
+        // A question needs no model that writes, so while Quick Ask can take one the route comes first.
+        if job.kind == .write, !dependencies.canAsk(), !dependencies.writesAvailable() {
+            fail(.writeNeedsLargerModel)
+            return
+        }
         startedAt = dependencies.now()
         state = .running(.sending, blocks: [])
         let run = run
@@ -119,12 +132,18 @@ import Observation
         isChecking = true
         let run = run
         task = Task { [weak self] in
-            let warnings = await Task.detached(priority: .userInitiated) {
-                CommandGuard.warnings(job, text: shown)
+            let (warnings, withheld) = await Task.detached(priority: .userInitiated) {
+                (CommandGuard.warnings(job, text: shown), CommandGuard.withholds(job, text: shown))
             }.value
             guard let self, self.run == run else { return }
-            result.warnings = warnings
             isChecking = false
+            // A stop is no way around a withheld result: the same rule as the finished reply's.
+            if withheld {
+                result.warnings = []
+                state = .withheld(result)
+                return
+            }
+            result.warnings = warnings
             state = .stopped(result)
         }
     }
@@ -145,7 +164,7 @@ import Observation
         task?.cancel()
         task = nil
         isChecking = false
-        envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+        envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
     }
 
     private func fail(_ failure: Failure) {
@@ -168,8 +187,13 @@ import Observation
                 onQuestion()
                 return
             }
+            guard self.run == run else { return }
+            if job.kind == .write, !dependencies.writesAvailable() { throw ModelRequest.Failure.notApproved }
+            let writesOn = dependencies.writesOn
+            var approve: (@MainActor (ModelSpec) -> Bool)?
+            if job.kind == .write { approve = { writesOn($0.id) } }
             let reply = try await request.generate(
-                CommandPrompt.request(for: job),
+                CommandPrompt.request(for: job), approve: approve,
                 onPhase: { [weak self] in self?.show($0, run: run) },
                 onText: { [weak self] in self?.show($0, run: run) })
             let outcome = await Self.check(job, reply, plainText: plainText)
@@ -205,16 +229,23 @@ import Observation
 
     private enum Checked: Sendable {
         case review(Result)
+        case withheld(Result)
         case unchanged, unusable, needsSelection
     }
 
     /// Checks and compares off the main actor: a long note has many names to look up.
     private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult, plainText: Bool) async -> Checked {
         await Task.detached(priority: .userInitiated) {
-            switch CommandGuard.check(job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes) {
+            switch CommandGuard.check(
+                job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
+            {
             // A draft has only its words, so the empty reply that its rules ask for means that they change text.
             case .rejected(.empty) where job.isDraft: return .needsSelection
             case .rejected: return .unusable
+            case .withheld(let text):
+                return .withheld(
+                    Result(text: text, blocks: CommandBlocks.split(text, finished: true), difference: nil, warnings: [])
+                )
             case .unchanged: return .unchanged
             case .review(var text, let warnings):
                 if plainText { text = CommandPlainText.make(text, source: job.source) }
@@ -232,6 +263,7 @@ import Observation
 
     private func finish(_ outcome: Checked) {
         let elapsed = Int((dependencies.now().timeIntervalSince(startedAt ?? dependencies.now()) * 1_000).rounded())
+        let code: String
         switch outcome {
         case .unusable:
             fail(.unusable)
@@ -239,16 +271,23 @@ import Observation
         case .needsSelection:
             fail(.needsSelection)
             return
-        case .unchanged: state = .unchanged
-        case .review(let result): state = .review(result)
+        case .withheld(let result):
+            state = .withheld(result)
+            code = "withheld"
+        case .unchanged:
+            state = .unchanged
+            code = "unchanged"
+        case .review(let result):
+            state = .review(result)
+            code = "review"
         }
-        HaloLog.app.notice("command done outcome=review ms=\(elapsed, privacy: .public)")
+        HaloLog.app.notice("command done outcome=\(code, privacy: .public) ms=\(elapsed, privacy: .public)")
     }
 
     private func show(_ phase: ModelRequest.Phase, run: Int) {
         guard self.run == run, case .running(_, let blocks) = state else { return }
         if phase == .sending {
-            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
             state = .running(phase, blocks: [])
         } else {
             state = .running(phase, blocks: blocks)
@@ -261,7 +300,7 @@ import Observation
         case .phase: return
         case .text(let text): envelope.append(text)
         case .replaceText(let text):
-            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
             envelope.append(text)
         }
         let blocks = CommandBlocks.split(CommandPrompt.restore(envelope.preview ?? ""), finished: false)
@@ -270,6 +309,7 @@ import Observation
 
     private static func failure(_ error: any Error) -> Failure {
         switch error {
+        case ModelRequest.Failure.notApproved: .writeNeedsLargerModel
         case is ModelRequest.Failure: .noModel
         case is AskRunner.Model.StillChecking: .stillChecking
         case LLMServiceError.integrity, LLMServiceError.quickCheckFailed: .modelCheckFailed
