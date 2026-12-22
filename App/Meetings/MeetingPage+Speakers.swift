@@ -27,7 +27,9 @@ extension MeetingPageModel {
                 repeat {
                     let page = try await store.ownerGraphDirectory(kind: .person, matching: query, after: cursor)
                     found += page.entries.compactMap { entry in
-                        MeetingSpeakerNames.storedName(entry.displayName).map { .init(id: entry.id, name: $0) }
+                        MeetingSpeakerNames.storedName(entry.displayName).map {
+                            MeetingSpeakersSheetState.Person(id: entry.id, name: $0)
+                        }
                     }
                     cursor = page.next
                 } while cursor != nil && found.count < Self.shownPeople

@@ -149,7 +149,7 @@ import Testing
         let said = turns(
             [
                 ("a", "I found more time for the harbor permits."), ("b", "We lost two crates at the harbor gate."),
-                ("a", "I'll call the harbor office."),
+                ("a", "I'll call the harbor office."), ("b", "Jon Park, I'll order the lunch boxes."),
             ], [Self.jon, Self.two])
         func isKept(_ text: String, _ refs: [Int]) throws -> Bool {
             !check(said).lines(try line("topic", text, refs)).kept.isEmpty
@@ -161,6 +161,8 @@ import Testing
         #expect(try !isKept("Speaker 9 lost two crates at the harbor gate.", [2]), "nobody here is Speaker 9")
         #expect(try !isKept("Speaker 2 will call the harbor office.", [3]))
         #expect(try isKept("Jon Park will call the harbor office.", [3]))
+        #expect(try isKept("Speaker 2 will order the lunch boxes.", [4]))
+        #expect(try !isKept("Jon Park will order the lunch boxes.", [4]), "Speaker 2 promised that")
         let commitments = MeetingCommitments(turns: said)
         #expect(commitments.promisesWork("Speaker 2 will call the harbor office."))
         #expect(!commitments.promisesWork("The gate will open late."))

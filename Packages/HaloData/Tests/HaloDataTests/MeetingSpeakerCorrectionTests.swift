@@ -414,7 +414,7 @@ import Testing
             try await store.redactMeetingSegment(meetingID: meeting.id, segmentID: lines[2].id)
             let line = try #require(try await store.meetingSegments(id: meeting.id).first { $0.id == lines[1].id })
             let undone = try await store.undoChangeSet(moved.changeSet)
-            #expect(undone.keptFields == [line.id] || undone.state == .tombstone)
+            #expect(undone.state == .undone && undone.keptFields == [line.id])
             #expect(
                 try await store.meetingSegments(id: meeting.id).first { $0.id == line.id }?.speakerID
                     == meeting.speakers[0])
