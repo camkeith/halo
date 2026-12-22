@@ -312,6 +312,33 @@ struct KeyMapperTests {
                 == .input(.commandJoined(at: 2)))
     }
 
+    /// The command key is known by its own event, so the controller can take it before it asks what is held now.
+    @Test func onlyTheCommandKeyOfAHoldJoinsIt() {
+        let both = Self.controlFlags.union(.maskSecondaryFn)
+        var mapper = commandMapper(.fn)
+        #expect(!mapper.joinsCommand(flags(Self.control, both, 1)))
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 1))
+        #expect(mapper.joinsCommand(flags(Self.control, both, 2)))
+        #expect(mapper.joinsCommand(flags(Self.rightControl, Self.rightControlFlags.union(.maskSecondaryFn), 2)))
+        // Fn is up in the event, or Fn itself went down again after a lost key-up.
+        #expect(!mapper.joinsCommand(flags(Self.control, Self.controlFlags, 2)))
+        #expect(!mapper.joinsCommand(flags(Self.fn, both, 2)))
+        #expect(!mapper.joinsCommand(down(Self.space, 2)))
+        _ = mapper.map(flags(Self.control, both, 2))
+        #expect(!mapper.joinsCommand(flags(Self.control, both, 3)))
+
+        var chord = commandMapper(.controlOption)
+        _ = chord.map(flags(Self.leftOption, Self.chordFlags, 1))
+        let all = Self.chordFlags.union(.maskCommand)
+        #expect(chord.joinsCommand(flags(Self.command, all, 2)))
+        #expect(!chord.joinsCommand(flags(Self.leftOption, all, 2)))
+        #expect(!chord.joinsCommand(flags(Self.control, all, 2)))
+
+        var off = KeyMapper()
+        _ = off.map(flags(Self.fn, .maskSecondaryFn, 1))
+        #expect(!off.joinsCommand(flags(Self.control, both, 2)))
+    }
+
     @Test func withCommandsOffControlDoesNothing() {
         var mapper = KeyMapper()
         _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 1))

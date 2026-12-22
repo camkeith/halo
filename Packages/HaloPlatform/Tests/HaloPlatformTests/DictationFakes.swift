@@ -670,7 +670,11 @@ final class DictationRig {
     /// The machine ticks of the next key event.
     var nextTick: UInt64 { tick + 1_000 }
 
-    func advance(_ duration: Duration) { clock.advance(by: duration) }
+    /// Time passes for the controller's clock and for the key events after it, whose ticks are nanoseconds here.
+    func advance(_ duration: Duration) {
+        tick += UInt64(duration / .nanoseconds(1))
+        clock.advance(by: duration)
+    }
 
     // MARK: Keys
 

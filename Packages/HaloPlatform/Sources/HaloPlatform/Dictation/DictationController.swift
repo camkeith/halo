@@ -460,6 +460,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored public var onDialKey: (@MainActor (DialKey) -> Void)?
     /// The key-down event of the session the next `beginSession` effect creates.
     @ObservationIgnored private var pendingKeyMachTime: UInt64?
+    /// The latest key-down: when it was handled, and its event's own time.
+    @ObservationIgnored private var press: (handled: Duration, ticks: UInt64)?
     /// The app a menu start targets.
     @ObservationIgnored private var pendingFrontmost: FrontmostApp?
     /// Halo's own field read at the key-down's `startCapture`, for the `beginSession` that follows it (add-ask D13).
@@ -818,8 +820,12 @@ public struct InputEnvironment: Sendable, Equatable {
         mapper.voiceOverRunning = voiceOverRunning()
         mapper.commandsEnabled = settings.commands
         let machTime = event.machTime ?? mach_absolute_time()
-        // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4).
-        for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
+        // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4). Not before the
+        // command key: its event says what was held when it went down, and on a stalled main thread the hold may have
+        // ended since. The events after it and the 250 ms check end that hold (add-voice-commands D1).
+        if !mapper.joinsCommand(event) {
+            for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
+        }
         switch mapper.map(event) {
         case .none:
             break
@@ -875,10 +881,26 @@ public struct InputEnvironment: Sendable, Equatable {
             let next = inputQueue.removeFirst()
             machine.configuration.keyBehavior = settings.keyBehavior
             machine.configuration.fnSpace = settings.keySpace
-            for effect in machine.handle(next, at: clock.now) { perform(effect) }
+            for effect in machine.handle(next, at: time(of: next)) { perform(effect) }
         }
         feeding = false
         afterTransition()
+    }
+
+    /// When the machine takes an input to have come: as it is handled, since that is how long the microphone was open.
+    /// Only the command key counts from the key-down by the two events' own times. A stalled main thread handles it
+    /// late, and words meant as a command must never be typed (add-voice-commands D1).
+    private func time(of input: MachineInput) -> Duration {
+        switch input {
+        case .keyDown(let ticks, _):
+            press = (clock.now, ticks)
+        case .commandJoined(let ticks):
+            guard let press else { break }
+            let elapsed = ticks > press.ticks ? ticks - press.ticks : 0
+            return press.handled + .nanoseconds(timebase.nanoseconds(elapsed))
+        default: break
+        }
+        return clock.now
     }
 
     private func perform(_ effect: MachineEffect) {
@@ -940,6 +962,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 while !Task.isCancelled {
                     await clock.sleep(for: Self.reconcileInterval)
                     guard !Task.isCancelled else { return }
+                    // Events that wait on a stalled main thread go first: each of them reconciles too.
+                    guard self?.source.workAdmission?.hasPending != true else { continue }
                     self?.reconcile()
                 }
             }
