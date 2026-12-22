@@ -149,9 +149,10 @@ import Testing
             failedChecks: [ModelRegistry.parakeetUltra.id])
         #expect(items.map(\.cause) == [.microphone, .typing, .hotkey, .modelCheck, .model, .model])
         #expect(Set(items.map(\.id)).count == items.count)
-        #expect(items.map(\.title).prefix(3) == [
-            NoticeCatalog.h1().title, NoticeCatalog.h3().title, NoticeCatalog.h2().title,
-        ])
+        #expect(
+            items.map(\.title).prefix(3) == [
+                NoticeCatalog.h1().title, NoticeCatalog.h3().title, NoticeCatalog.h2().title,
+            ])
         #expect(items[0].fix == .openPane(.microphone))
         #expect(items[1].fix == .openPane(.typing))
         #expect(items[2].fix == .openPane(.inputMonitoring))
