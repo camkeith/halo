@@ -166,7 +166,10 @@ import Observation
             try check()
             try Task.checkCancellation()
             // Before the first byte. The request is made only from what the library kept.
-            guard try await records.begin(record).arguments == arguments.json else { throw Unrecorded() }
+            guard try await records.begin(record).arguments == arguments.json else {
+                await finished { try await $0.end(id: record.id, .failed) }
+                throw Unrecorded()
+            }
         } catch {
             await finished { try await $0.decline(id: record.id) }
             card.state = .declined

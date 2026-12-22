@@ -315,6 +315,16 @@ import Testing
         }
     }
 
+    /// The request is made from the record. If that is not what the card showed, nothing goes.
+    @Test func aRecordThatDiffersFromTheCardIsNotSent() async throws {
+        try await with(.always) { fixture, _ in
+            fixture.records.changeArguments(true)
+            let outcome = try await run(fixture)
+            #expect(outcome.result == .failure(MCPHost.notRecorded))
+            #expect(fixture.server.calls.isEmpty && fixture.records.states == [.failed])
+        }
+    }
+
     /// This build has no table for calls yet, so nothing can leave, whatever the switch and the owner's choice say.
     @Test func withoutRecordsNothingCanBeSent() async throws {
         try await with(.always) { fixture, _ in
