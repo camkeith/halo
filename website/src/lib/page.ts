@@ -89,6 +89,9 @@ function reveal(hash: string): HTMLElement | null {
   if (target instanceof HTMLDetailsElement) {
     if (target.classList.contains('is-closing')) fold(target);
     target.open = true;
+    // The question's own summary is the place: a details with a tabindex of its own takes its summary
+    // out of the tab order, so the summary carries the focus instead.
+    return target.querySelector('summary');
   }
   return target;
 }
