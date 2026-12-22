@@ -676,13 +676,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showAppleNotesHelp() {
         guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Bring in Apple Notes"
-        alert.informativeText = """
-            For one note, open it in Apple Notes and choose File › Export as Markdown. Save the note and any adjacent attachment folder together. Import their parent folder in Halo.
-
-            For a bulk conversion, install the Importer plugin in Obsidian and choose Apple Notes in the plugin. After conversion, choose the resulting Obsidian vault in Halo.
-            """
-        alert.addButton(withTitle: "Done")
+        alert.messageText = VaultAppleNotesHelp.title
+        alert.informativeText = VaultAppleNotesHelp.body
+        alert.addButton(withTitle: VaultAppleNotesHelp.doneButton)
         alert.beginSheetModal(for: window)
     }
 

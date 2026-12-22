@@ -271,6 +271,19 @@ report keychainNames "$(
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
 
+# 22. The vault sends nothing out (add-notes-vault D1, O7): App/Vault makes no request, loads nothing from an address
+#     and opens no address, app, link, share sheet, web view or process. It names NSWorkspace only to show the owner's
+#     own export in Finder and to hear the Mac wake; any other NSWorkspace line fails, so a call wrapped over two lines
+#     is still found. An outbound action consults the shared Offline policy first and gets a named exception here in the
+#     same change.
+report noVaultOutbound "$(
+    grep -rnE --include='*.swift' \
+        'URLSession|URLRequest|import[[:space:]]+(Network|WebKit)([.[:space:]]|$)|NWConnection|NSWorkspace[^/]*\.open|openURL|LSOpen|WKWebView|NSSharingService|(^|[^A-Za-z])(Link|ShareLink|AsyncImage|WebView)\(|(^|[^A-Za-z])Process([^A-Za-z]|$)|(^|[^A-Za-z])[A-Z][A-Za-z]*\(contentsOf:' \
+        App/Vault
+    grep -rn --include='*.swift' 'NSWorkspace' App/Vault \
+        | grep -vE 'NSWorkspace\.shared\.activateFileViewerSelecting\(|NSWorkspace\.didWakeNotification, center: NSWorkspace\.shared\.notificationCenter\)'
+)"
+
 # 24. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
 #     `stepWrite` is named only where it is declared and set (AskStep.swift) and where the write hook reads it
 #     (LocalStore.swift), so no other write can mark itself as Halo's. A write outside `write`'s transaction cannot be
