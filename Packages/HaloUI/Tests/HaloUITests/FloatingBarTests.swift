@@ -639,19 +639,16 @@ import Testing
             (.recovered(count: 2), "Recovered 2 meetings.", [.open]),
             (.diskLow(freeBytes: 1_560_000_000), "Only 1.5 GB free. Halo stops recording at 1 GB.", []),
             (.diskTooLow, "Not enough space to record. Free up space and try again.", []),
-            (.presentingHint(chord: "\u{2325}\u{2318}H"), "Presenting? \u{2325}\u{2318}H hides this bar.", []),
-            (.presentingHint(chord: nil), "Presenting? Hide this bar from the Halo menu.", []),
+            (
+                .presentingHint(chord: "\u{2325}\u{2318}H"),
+                "Presenting? \u{2325}\u{2318}H hides Halo while you share.", []
+            ),
+            (.presentingHint(chord: nil), "Presenting? Choose Hide While Presenting in Halo's menu.", []),
         ]
         for (notice, text, actions) in cases {
             #expect(notice.message == text)
             #expect(notice.actions == actions)
-            let model = FloatingBarModel(kind: .meetingNotice(notice))
-            #expect(model.size == FloatingBarFrame.meetingNoticeSize)
-            #expect(model.accessibilityLabel == notice.accessibilityLabel)
-            #expect(model.notice == nil)
             #expect(!text.contains("\u{2014}"))
-            let isReminder = if case .consentReminder = notice { true } else { false }
-            #expect(notice.showsRecordingDot == isReminder)
         }
         let all: [MeetingNoticeAction] = [.record, .notNow, .resume, .delete, .open, .openSettings, .copyMessage]
         #expect(
@@ -659,21 +656,14 @@ import Testing
         #expect(MeetingNotice.offer(appName: "Zoom").duration == 20)
         #expect(MeetingNotice.consentReminder(tellsSpeakersApart: false).duration == 6)
         #expect(MeetingNotice.stopped(.callEnded, nobodySpoke: false).duration == 120)
-        #expect(MeetingNotice.othersSilent.status == .problem)
     }
 
-    @Test func consentReminderCarriesTheDotAndRecording() {
-        let notice = MeetingNotice.consentReminder(tellsSpeakersApart: false)
-        #expect(notice.showsRecordingDot)
-        #expect(notice.accessibilityLabel == "Recording. Let everyone know you're recording.")
+    @Test func theConsentMessageSaysWhenVoicesAreCompared() {
         #expect(MeetingNotice.consentMessage == "I'm recording this call on my Mac for my notes.")
         #expect(MeetingNotice.consentMessage(tellsSpeakersApart: false) == MeetingNotice.consentMessage)
         #expect(
             MeetingNotice.consentMessage(tellsSpeakersApart: true)
                 == "I'm recording this call on my Mac for my notes. The app tells speakers apart by their voices.")
-        #expect(MeetingNotice.consentReminder(tellsSpeakersApart: true).showsRecordingDot)
-        #expect(!MeetingNotice.offer(appName: "Zoom").showsRecordingDot)
-        #expect(MeetingNotice.offer(appName: "Zoom").accessibilityLabel == "Zoom is using your mic.")
     }
 
     private func step(

@@ -9,7 +9,6 @@
             case listening, writing, ready, paused, notice, savedToDictations, recovered
             /// Meeting mode (add-meeting-capture D15).
             case meeting(MeetingBarState)
-            case meetingNotice(MeetingNotice)
             /// Push-to-talk Writing after 1 s while the speech model recompiles after a macOS update
             /// (add-model-self-test D16).
             case gettingReady
@@ -96,8 +95,6 @@
                 return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
             case .meeting(let state):
                 return FloatingBarReducer.meeting(FloatingBarModel(), state, reduceMotion: false)
-            case .meetingNotice(let notice):
-                return FloatingBarModel(kind: .meetingNotice(notice))
             case .gettingReady:
                 return FloatingBarModel(
                     kind: .writing(labeled: false), fill: 0.72, showStreak: true, startedAt: started,

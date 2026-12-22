@@ -262,9 +262,9 @@ import Testing
         #expect(notice.actions == [.resume])
         let record = try #require(try await rig.meeting(id))
         #expect(record.autoStopReason == "callEnded")
-        // A toast, not the bar (#116): it shows for a stop's 8 s, not Resume's 2 minutes, and the notice center
-        // announces it once, at high priority (a warning role).
-        #expect(rig.barNotices == [.offer(appName: "Zoom")])
+        // A toast (#116): it shows for a stop's 8 s, not Resume's 2 minutes, and the notice center announces it
+        // once, at high priority (a warning role).
+        #expect(rig.toasts.first?.key == MeetingToasts.offerKey)
         let toast = try #require(rig.toasts.last)
         #expect(toast.key == MeetingToasts.stopKey)
         #expect(toast.title == "Recording stopped: the call ended.")
@@ -464,12 +464,19 @@ import Testing
         #expect(notice.message == "Zoom is using your mic.")
         #expect(notice.actions == [.record, .notNow])
         #expect(rig.coordinator.offer?.name == "Zoom")
+        // A toast (add-notch-meetings D10): P1 for 20 s, announced once by the notice center with the offer's own
+        // sentence at medium priority (an info role), and never also by the meeting announcer.
+        let toast = try #require(rig.toasts.last)
+        #expect(toast.key == "meeting.offer")
+        #expect(toast.title == "Zoom is using your mic.")
+        #expect(toast.tier == .p1)
+        #expect(toast.role == .info)
+        #expect(toast.life == 20)
         #expect(
-            rig.announcements.contains {
-                $0.text == "Zoom is using your mic. Record from the Halo menu or press Option-Command-R."
-                    && $0.priority == .medium
-            })
-        await rig.coordinator.perform(.record)
+            toast.announcement == "Zoom is using your mic. Record from the Halo menu or press Option-Command-R.")
+        #expect([toast.primary?.title, toast.secondary?.title] == ["Record", "Not now"])
+        #expect(rig.announcements.isEmpty)
+        #expect(await rig.choose(.record, on: MeetingToasts.offerKey))
         let id = try #require(rig.coordinator.currentMeetingID)
         #expect(try await rig.meeting(id)?.sourceApp == "Zoom")
         #expect(rig.coordinator.offer == nil)
@@ -504,8 +511,9 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        await rig.coordinator.perform(.notNow)
+        #expect(await rig.choose(.notNow, on: MeetingToasts.offerKey))
         #expect(rig.coordinator.offer == nil)
+        #expect(rig.coordinator.currentMeetingID == nil)
         rig.coordinator.callActivityChanged(MeetingRig.zoom())
         #expect(rig.notices.count == 1)
         rig.coordinator.callActivityChanged(.idle)
@@ -534,6 +542,128 @@ import Testing
         rig.coordinator.callActivityChanged(MeetingRig.zoom())
         #expect(rig.notices.isEmpty)
         #expect(rig.coordinator.offer?.name == "Zoom")
+        let menu = StatusItemController.Content.make(
+            StatusItemController.Dictation(),
+            meeting: StatusItemController.Meeting(offerAppName: rig.coordinator.offer?.name))
+        #expect(menu.offerTitle == "Record Zoom call")
+    }
+
+    /// A Teams call at pid 901.
+    private static let teams: CallActivity = {
+        let process = AudioProcess(
+            objectID: 901, pid: 901, bundleID: "com.microsoft.teams2", runsInput: true, runsOutput: true)
+        return CallActivity(
+            input: [process], inputAndOutput: [process], headphones: false,
+            candidates: [
+                CallCandidate(pid: 901, appID: "com.microsoft.teams2", name: "Microsoft Teams", byCalendar: false)
+            ])
+    }()
+
+    enum OfferEnd: CaseIterable { case callEnded, notNow, startedAnotherWay, settingOff }
+
+    /// The offer's toast goes with the offer, whichever way it ends, and a button kept from before does nothing.
+    @Test(arguments: OfferEnd.allCases) func theOfferToastGoesWithTheOffer(end: OfferEnd) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.liveToasts[MeetingToasts.offerKey] == 0)
+        switch end {
+        case .callEnded: rig.coordinator.callActivityChanged(.idle)
+        case .notNow: await rig.coordinator.perform(.notNow)
+        case .startedAnotherWay: await rig.coordinator.start(source: .manual)
+        case .settingOff:
+            rig.settings.askWhenCallStarts = false
+            rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        }
+        #expect(rig.coordinator.offer == nil)
+        #expect(rig.liveToasts[MeetingToasts.offerKey] == nil)
+        #expect(rig.retired.filter { $0 == MeetingToasts.offerKey }.count == 1)
+        let started = rig.coordinator.currentMeetingID
+        #expect((started != nil) == (end == .startedAnotherWay))
+        #expect(await !rig.choose(.record, onToastAt: 0))
+        #expect(await !rig.choose(.notNow, onToastAt: 0))
+        #expect(rig.coordinator.currentMeetingID == started)
+        #expect(rig.mics.count == (started == nil ? 0 : 1))
+        if let started { await stopAndSettle(rig, started) }
+    }
+
+    /// Attack: Zoom's toast is kept while its call ends and a Teams call is offered. Its Record must not record the
+    /// Teams call and its Not now must not silence it.
+    @Test func aStaleOfferButtonNeverTouchesTheNextCall() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        rig.coordinator.callActivityChanged(Self.teams)
+        #expect(rig.toasts.map(\.title) == ["Zoom is using your mic.", "Microsoft Teams is using your mic."])
+        #expect(await !rig.choose(.record, onToastAt: 0))
+        #expect(await !rig.choose(.notNow, onToastAt: 0))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.coordinator.offer?.name == "Microsoft Teams")
+        #expect(await rig.choose(.record, onToastAt: 1))
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(try await rig.meeting(id)?.sourceApp == "Microsoft Teams")
+        await stopAndSettle(rig, id)
+    }
+
+    /// Two clicks on Record before its task runs start one meeting; the call that ends in between starts none.
+    @Test func recordOnTheOfferChecksTheCallAgainWhenItStarts() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        let record = try #require(rig.toasts.last?.primary)
+        #expect(record.perform())
+        rig.coordinator.callActivityChanged(.idle)
+        await rig.coordinator.toastWork?.value
+        #expect(rig.coordinator.currentMeetingID == nil, "the call ended before the start ran")
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        let again = try #require(rig.toasts.last?.primary)
+        #expect(again.perform())
+        let first = rig.coordinator.toastWork
+        _ = again.perform()
+        await first?.value
+        await rig.coordinator.toastWork?.value
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(rig.mics.count == 1)
+        await stopAndSettle(rig, id)
+        #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).count == 1)
+    }
+
+    /// The offer through the real notice center (add-notch-meetings D10): announced once with its own sentence, taken
+    /// away by a dictation and shown again with its full 20 s, and gone for good when the call ends.
+    @Test func aDictationDuringTheOfferShowsItAgainWithItsFullTime() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        var spoken: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { clock.now }, announce: { spoken.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let toast = NoticeCenterTests.FakeToast()
+        center.toast = toast
+        rig.coordinator.onToast = { _, feature in center.postToast(feature) }
+        rig.coordinator.onRetireToast = { center.retireToast(key: $0) }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(toast.shown?.notice.title == "Zoom is using your mic.")
+        #expect(toast.shown?.deadline == 30)
+        #expect(spoken == ["Zoom is using your mic. Record from the Halo menu or press Option-Command-R."])
+
+        clock.now = 25
+        center.hotkeyDown()
+        #expect(toast.shown == nil)
+        clock.now = 40
+        center.apply(NoticeQueue.Conditions())
+        let again = try #require(toast.shown)
+        #expect(again.notice.title == "Zoom is using your mic.")
+        #expect(again.deadline == 60)
+        #expect(spoken.count == 1, "it is announced once")
+
+        // The call ends while a second dictation holds the toast back: it never comes back.
+        center.hotkeyDown()
+        rig.coordinator.callActivityChanged(.idle)
+        center.apply(NoticeQueue.Conditions())
+        #expect(toast.shown == nil)
+        let id = try #require(again.notice.featureID)
+        #expect(!center.queue.containsFeatureNotice(id))
     }
 
     // MARK: Power, sleep and disk
@@ -1132,12 +1262,8 @@ import Testing
         defer { rig.remove() }
         let first = try await startCall(rig)
         #expect(rig.notices.contains(.presentingHint(chord: nil)))
-        #expect(MeetingNotice.presentingHint(chord: nil).message == "Presenting? Hide this bar from the Halo menu.")
-        #expect(MeetingNotice.presentingHint(chord: "⌥⌘H").message == "Presenting? ⌥⌘H hides this bar.")
         // As a toast it names what the chord hides: all of Halo, not "this bar".
         #expect(rig.toasts.contains { $0.title == "Presenting? Choose Hide While Presenting in Halo's menu." })
-        #expect(
-            MeetingToasts.title(.presentingHint(chord: "⌥⌘H")) == "Presenting? ⌥⌘H hides Halo while you share.")
         await stopAndSettle(rig, first)
         rig.coordinator.callActivityChanged(.idle)
         let second = try await startCall(rig)
@@ -1464,8 +1590,7 @@ import Testing
         #expect(rig.coordinator.activity == .idle)
         #expect(rig.notices.last == .microphoneUnavailable)
         #expect(MeetingNotice.microphoneUnavailable.message == "Microphone unavailable.")
-        // A toast the notice center announces at high priority, never also the bar or the meeting announcer.
-        #expect(rig.barNotices.isEmpty)
+        // A toast the notice center announces at high priority, never also the meeting announcer.
         #expect(rig.toasts.last?.title == "Microphone unavailable.")
         #expect(rig.toasts.last?.role == .warning)
         #expect(!rig.announcements.contains { $0.text == "Microphone unavailable." })

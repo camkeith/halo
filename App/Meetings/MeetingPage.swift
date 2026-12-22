@@ -78,6 +78,7 @@ extension LocalStore: MeetingPageStore {}
     @ObservationIgnored private var observation: Task<Void, Never>?
     @ObservationIgnored private var summaryObservation: Task<Void, Never>?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var keyObserver: (any NSObjectProtocol)?
     /// The language picked after the transcript was written, until Redo Final Transcript runs.
     @ObservationIgnored private var redoLanguage: DictationLanguage?
 
@@ -115,6 +116,7 @@ extension LocalStore: MeetingPageStore {}
             playback?.attach(id: id, owner: playbackOwner) { [weak self] in self?.clearSnapshot() }
             if let store = context.store as? LocalStore, playback != nil { observe(store) }
             if let store = context.store as? LocalStore, context.summaries != nil { observeSummary(store) }
+            followKeyWindow()
         }
         startTicks()
     }
@@ -144,6 +146,23 @@ extension LocalStore: MeetingPageStore {}
         loop?.cancel()
         loop = nil
         playback?.detach(owner: playbackOwner)
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
+        context.coordinator?.pageHidden(owner: playbackOwner)
+    }
+
+    /// While this page is on screen in the key window its summary needs no toast, and one that shows goes
+    /// (add-notch-meetings D11).
+    private func followKeyWindow() {
+        guard let coordinator = context.coordinator, let window = context.summaries?.window else { return }
+        let owner = playbackOwner
+        coordinator.pageShown(id, owner: owner) { window()?.isKeyWindow == true }
+        // AppKit posts this on the main thread.
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil
+        ) { [weak coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.pageMayBeKey(owner: owner) }
+        }
     }
 
     private func observeSummary(_ store: LocalStore) {

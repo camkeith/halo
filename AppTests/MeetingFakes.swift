@@ -472,10 +472,8 @@ final class GatedMeetingStore: MeetingStore {
     var micFails = false
     private(set) var systems: [FakeSystemAudio] = []
     private(set) var mics: [NullMic] = []
-    /// Every notice the coordinator showed, on the bar or as a toast.
+    /// Every notice the coordinator showed, each as a toast (#116, add-notch-meetings D10).
     private(set) var notices: [MeetingNotice] = []
-    /// The notices shown on the bar (only the call offer, #116).
-    private(set) var barNotices: [MeetingNotice] = []
     /// Every toast posted, oldest first, and the keys retired.
     private(set) var toasts: [NoticeCenter.FeatureToast] = []
     private(set) var retired: [String] = []
@@ -541,12 +539,8 @@ final class GatedMeetingStore: MeetingStore {
                 clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase,
                 termsAccepted: { [unowned self] in termsAccepted },
                 speakerModelReady: { [unowned self] in speakerModelReady }))
-        coordinator.onNotice = { [unowned self] notice in
-            notices.append(notice)
-            barNotices.append(notice)
-        }
         coordinator.onToast = { [unowned self] notice, toast in
-            notices.append(notice)
+            if let notice { notices.append(notice) }
             toasts.append(toast)
             liveToasts[toast.key] = toasts.count - 1
             return true

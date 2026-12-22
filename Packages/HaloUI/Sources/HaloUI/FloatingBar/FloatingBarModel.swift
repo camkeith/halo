@@ -88,9 +88,6 @@ public enum FloatingBarKind: Equatable, Sendable {
     case notice(HaloNotice)
     /// A meeting records or is paused (add-meeting-capture D15).
     case meeting(MeetingBarState)
-    /// A meeting notice with its own buttons (add-meeting-capture D5, D12, D15). It stays on the bar until the
-    /// meeting notices move to the toast presenter (task 17.5, issue #116).
-    case meetingNotice(MeetingNotice)
 
     /// Only a still mark draws its figure-eight under the pointer; Listening and Writing already move and Ready is
     /// on screen for a moment.
@@ -120,8 +117,6 @@ public struct FloatingBarInput: Equatable, Sendable {
         case inserted
         /// A notice for the bar's card (improve-notch-island D16).
         case notice(HaloNotice)
-        /// A meeting notice (add-meeting-capture D15).
-        case meetingNotice(MeetingNotice)
     }
 
     public var kind: Kind
@@ -239,7 +234,7 @@ public struct FloatingBarModel: Equatable, Sendable {
             return true
         case .listening(let labeled):
             return labeled || elapsed(at: date) >= FloatingBarMotion.pushToTalkTimer
-        case .writing, .ready, .notice, .hidden, .meeting, .meetingNotice:
+        case .writing, .ready, .notice, .hidden, .meeting:
             return false
         }
     }
@@ -252,7 +247,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .listening(let labeled): labeled ? "Listening" : nil
         case .writing(let labeled): writingNote?.text ?? (labeled ? "Writing" : nil)
         case .paused: "Paused"
-        case .ready, .notice, .hidden, .meetingNotice: nil
+        case .ready, .notice, .hidden: nil
         case .meeting(let state): state.label
         }
     }
@@ -269,7 +264,6 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .notice(let notice):
             [notice.accessibilityTitle, notice.accessibilityDetail].compactMap { $0 }.joined(separator: " ")
         case .meeting(let state): state.accessibilityLabel
-        case .meetingNotice(let notice): notice.accessibilityLabel
         case .hidden: ""
         }
     }
@@ -288,7 +282,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         // A command is spoken in one hold and cannot pause.
         case .listening(let labeled): !command && (labeled || hovering)
         case .paused: true
-        case .writing, .ready, .notice, .hidden, .meeting, .meetingNotice: false
+        case .writing, .ready, .notice, .hidden, .meeting: false
         }
     }
 
@@ -298,7 +292,7 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled):
             labeled || hovering
         case .paused: true
-        case .notice, .hidden, .meeting, .meetingNotice: false
+        case .notice, .hidden, .meeting: false
         }
     }
 
@@ -379,8 +373,6 @@ public enum FloatingBarFrame {
     public static let noticeMaxHeight: CGFloat = 96
     /// 320 − 2 × 12 padding − 28 mark − 8 − 28 action − 8 (improve-notch-island D16).
     public static let noticeTextColumn: CGFloat = 224
-    /// Meeting notices are wider, so each one's text fits two lines beside its buttons (`MeetingNoticeFitTests`).
-    public static let meetingNoticeSize = CGSize(width: 360, height: 56)
     /// Meeting recording and paused (DESIGN.md states table).
     public static let meetingSize = CGSize(width: 312, height: 36)
     public static let edgeMargin = HaloTokens.Spacing.md
@@ -402,8 +394,6 @@ public enum FloatingBarFrame {
             return CGSize(width: labeled, height: barHeight)
         case .notice(let notice):
             return CGSize(width: noticeSize.width, height: noticeHeight(for: notice))
-        case .meetingNotice:
-            return meetingNoticeSize
         case .meeting:
             return meetingSize
         }
@@ -566,10 +556,6 @@ public enum FloatingBarReducer {
             next.kind = .notice(notice)
             next.showStreak = false
             next.finalizingSince = nil
-        case .meetingNotice(let notice):
-            next.kind = .meetingNotice(notice)
-            next.showStreak = false
-            next.finalizingSince = nil
         }
         return next
     }
@@ -578,7 +564,7 @@ public enum FloatingBarReducer {
         switch kind {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled), .paused(let labeled):
             labeled
-        case .notice, .hidden, .meeting, .meetingNotice:
+        case .notice, .hidden, .meeting:
             false
         }
     }

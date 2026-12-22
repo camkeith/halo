@@ -151,10 +151,9 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Ticks handled, so tests can wait for one.
     private(set) var ticks = 0
 
-    /// Shows a notice on the bar: only the call offer (#116).
-    @ObservationIgnored var onNotice: (@MainActor (MeetingNotice) -> Void)?
-    /// Posts every other notice as a toast (`NoticeCenter.postToast`); false when no presenter took it.
-    @ObservationIgnored var onToast: (@MainActor (MeetingNotice, NoticeCenter.FeatureToast) -> Bool)?
+    /// Posts a notice, or the summary's toast (no notice), through `NoticeCenter.postToast`; false when no presenter
+    /// took it.
+    @ObservationIgnored var onToast: (@MainActor (MeetingNotice?, NoticeCenter.FeatureToast) -> Bool)?
     /// Withdraws a toast by its key (`NoticeCenter.retireToast`).
     @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
     /// A toast's Delete moved the meeting to Trash: the library registers Undo for the change set (TRASH FIRST).
@@ -184,6 +183,10 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var postedStopMeetingID: String?
     /// The meeting the recovery toast's Open shows, so a delete elsewhere retires it.
     @ObservationIgnored private var recoveredMeetingID: String?
+    /// The meeting the summary toast's Open shows, so opening or deleting another one leaves it.
+    @ObservationIgnored private var summaryMeetingID: String?
+    /// The meeting pages on screen by owner, each with whether its window is key now.
+    @ObservationIgnored private var pages: [UUID: (meetingID: String, isKey: @MainActor () -> Bool)] = [:]
     /// Withdraws the Resume offer at its deadline, even while its toast is hovered or queued.
     @ObservationIgnored private var stopExpiry: Task<Void, Never>?
     /// The work the last toast button started (Resume, Delete, Open), so tests can wait for it.
@@ -449,23 +452,23 @@ enum MeetingStartSource: Sendable, Equatable {
         await resumeStopped(stopped)
     }
 
-    /// A button on the bar's call offer. Every other notice is a toast whose buttons carry their own meeting or stop.
+    /// An answer to the call that is offered now. Every other notice's buttons carry their own meeting or stop.
     func perform(_ action: MeetingNoticeAction) async {
         switch action {
         case .record:
             guard let offer else { return }
             await start(source: .offer(offer))
         case .notNow:
-            if let offer { suppressed.insert(offer.pid) }
-            offer = nil
+            declineOffer()
         case .resume, .delete, .open, .openSettings, .copyMessage:
             break  // Toast actions (#116).
         }
     }
 
-    /// "Record Zoom call" on the dial or in the status menu (add-notch-meetings D9): records only while that app, and
-    /// that process when one is named, is still the call offered, so a click for Zoom never records the Teams call
-    /// that replaced it. The check and `perform(.record)`'s read of `offer` run with no suspension between them.
+    /// "Record Zoom call" on the dial, in the status menu or on the offer's toast (add-notch-meetings D9, D10):
+    /// records only while that app, and that process when one is named, is still the call offered, so a click for Zoom
+    /// never records the Teams call that replaced it. The check and `perform(.record)`'s read of `offer` run with no
+    /// suspension between them.
     func recordOffer(pid: pid_t?, appName: String) async {
         guard let offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true else { return }
         await perform(.record)
@@ -488,9 +491,9 @@ enum MeetingStartSource: Sendable, Equatable {
         let running = Set(activity.input.map(\.pid))
         suppressed.formIntersection(running)
         offered.formIntersection(running)
-        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { self.offer = nil }
+        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { clearOffer() }
         guard live == nil, !starting, dependencies.settings.askWhenCallStarts else {
-            offer = nil
+            clearOffer()
             return
         }
         guard offer == nil,
@@ -564,7 +567,7 @@ enum MeetingStartSource: Sendable, Equatable {
             HaloLog.app.notice("meeting state=notStarted")
             return
         }
-        offer = nil
+        clearOffer()
         pendingOffer = nil
         let granted = dependencies.settings.lastProbe == .granted
         let tap = !inPerson && granted
@@ -853,20 +856,43 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         // While presenting, only the status menu offers it (D12).
         guard dependencies.hideState() != .hiddenWhilePresenting else { return }
-        notify(.offer(appName: candidate.name))
+        // The buttons refuse unless this call is still the one offered, so a click for Zoom never records or silences
+        // the Teams call that replaced it. Record starts in a task, as the stop toast's Resume does, and checks the
+        // call again there (add-notch-meetings D10).
+        notify(.offer(appName: candidate.name)) { [weak self] action in
+            guard let self, let offer, offer.pid == candidate.pid, offer.name == candidate.name else { return false }
+            switch action {
+            case .record:
+                toastWork = Task { await self.recordOffer(pid: candidate.pid, appName: candidate.name) }
+            case .notNow:
+                declineOffer()
+            default:
+                return false
+            }
+            return true
+        }
     }
 
-    /// Shows `notice` on exactly one surface (#116): the call offer on the bar with its announcement, every other
-    /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
-    /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
+    /// Not now: this process is not offered again until it stops using the microphone.
+    private func declineOffer() {
+        if let offer { suppressed.insert(offer.pid) }
+        clearOffer()
+    }
+
+    /// The offer goes, and its toast with it: the call ended, a meeting started, or Not now was chosen (D10).
+    /// `retireToast` is a no-op when the toast already closed or was never posted.
+    private func clearOffer() {
+        guard offer != nil else { return }
+        offer = nil
+        onRetireToast?(MeetingToasts.offerKey)
+    }
+
+    /// Shows `notice` on exactly one surface (#116, add-notch-meetings D10): a toast, which the notice center
+    /// announces once. `perform` runs the toast's buttons; by default the ones that need no meeting (Open Settings,
+    /// Copy Message). Internal so tests can route every notice.
     func notify(_ notice: MeetingNotice, perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil) {
         let perform = perform ?? { [weak self] action in self?.standardAction(action, for: notice) ?? false }
-        guard let toast = MeetingToasts.toast(for: notice, perform: perform) else {
-            onNotice?(notice)
-            dependencies.announcer.announce(notice)
-            return
-        }
-        _ = onToast?(notice, toast)
+        _ = onToast?(notice, MeetingToasts.toast(for: notice, perform: perform))
     }
 
     private func standardAction(_ action: MeetingNoticeAction, for notice: MeetingNotice) -> Bool {
@@ -986,9 +1012,9 @@ enum MeetingStartSource: Sendable, Equatable {
         return true
     }
 
-    /// Meeting `id` went to Trash (Delete Meeting… on its page, or a toast's Delete). Its stop and recovery toasts go,
-    /// with the stop's Resume, so no button acts on a meeting in Trash. Delete Now, Empty Trash and the purge erase
-    /// only meetings already in Trash, so this covers every way a meeting leaves the library.
+    /// Meeting `id` went to Trash (Delete Meeting… on its page, or a toast's Delete). Its stop, recovery and summary
+    /// toasts go, with the stop's Resume, so no button acts on a meeting in Trash. Delete Now, Empty Trash and the
+    /// purge erase only meetings already in Trash, so this covers every way a meeting leaves the library.
     func meetingTrashed(_ id: String) {
         if resumable?.id == id { resumable = nil }
         if postedStopMeetingID == id { retireStop() }
@@ -996,9 +1022,41 @@ enum MeetingStartSource: Sendable, Equatable {
             recoveredMeetingID = nil
             onRetireToast?(MeetingToasts.recoveredKey)
         }
+        meetingSeen(id)
     }
 
-    /// Open on a stop or recovery toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
+    // MARK: Summary ready (add-notch-meetings D11)
+
+    /// A summary Halo started by itself is stored: one toast with Open, unless the person is looking at that meeting.
+    /// A newer one replaces it.
+    func summaryWritten(_ id: String) {
+        guard !pages.values.contains(where: { $0.meetingID == id && $0.isKey() }) else { return }
+        summaryMeetingID = id
+        _ = onToast?(nil, MeetingToasts.summaryReady { [weak self] in self?.open(id) ?? false })
+    }
+
+    /// Meeting `id` was opened, is on screen in the key window, or went to Trash: its summary toast goes.
+    func meetingSeen(_ id: String) {
+        guard summaryMeetingID == id else { return }
+        summaryMeetingID = nil
+        onRetireToast?(MeetingToasts.summaryKey)
+    }
+
+    /// A page of meeting `id` is on screen until `pageHidden(owner:)`; `isKey` says whether its window is key now.
+    func pageShown(_ id: String, owner: UUID, isKey: @escaping @MainActor () -> Bool) {
+        pages[owner] = (id, isKey)
+        pageMayBeKey(owner: owner)
+    }
+
+    /// Some window became key; it may be this page's.
+    func pageMayBeKey(owner: UUID) {
+        guard let page = pages[owner], page.isKey() else { return }
+        meetingSeen(page.meetingID)
+    }
+
+    func pageHidden(owner: UUID) { pages[owner] = nil }
+
+    /// Open on a stop, recovery or summary toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
     /// still opens the page, which shows its own state.
     private func open(_ id: String) -> Bool {
         let store = dependencies.store

@@ -214,12 +214,10 @@ enum FloatingBarStateMap {
             }
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        meetings.setNoticeVisible(
-            state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
         if presentation != .screenUnavailable {
             // A meeting shows on the bar only when the notch does not draw it (add-notch-meetings D6); a user hide does
             // not hide a live meeting (DESIGN.md Hidden), and presenting hides both (the choice reads the hide state).
-            // The call offer shows here on either surface.
+            // The call offer is a toast on either surface (add-notch-meetings D10).
             switch meetings.choice(
                 dictationIdle: state == .idle, hideState: dictation.hideState, onNotch: meetingOnNotch)
             {
@@ -229,16 +227,6 @@ enum FloatingBarStateMap {
                 hourTask = nil
                 model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
                 noteMeetingPauseSwap()
-                present(model)
-                return
-            case .notice(let notice):
-                drawnMeetingPaused = nil
-                cancelWritingChecks()
-                model = FloatingBarReducer.step(
-                    model,
-                    FloatingBarInput(
-                        kind: .meetingNotice(notice), levelDBFS: FloatingBarMotion.stoppedLevelDBFS,
-                        reduceMotion: reduceMotion, at: Date()))
                 present(model)
                 return
             case .hidden:
@@ -368,8 +356,7 @@ enum FloatingBarStateMap {
                 else { return }
                 self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
             }, pauseShortcut: showsMeeting ? nil : pauseShortcut(),
-            stop: { [weak self] in self?.meetings.stop() },
-            meetingAction: { [weak self] action in self?.meetings.perform(action) })
+            stop: { [weak self] in self?.meetings.stop() })
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
@@ -569,14 +556,14 @@ enum RepeatClick {
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
         hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil,
-        stop: @escaping () -> Void = {}, meetingAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
+        stop: @escaping () -> Void = {}
     ) {
         #if DEBUG
             noticeAction = model.notice?.action == nil ? nil : open
         #endif
         hosting.rootView = FloatingBarView(
             model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
-            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut)
+            hostMaterial: true, pauseShortcut: pauseShortcut)
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.

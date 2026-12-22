@@ -112,7 +112,7 @@ struct ReducedMotionMark: View {
         case .writing(let labeled): return "writing-\(labeled)-\(appearance)"
         case .ready(let labeled): return "ready-\(labeled)-\(appearance)"
         case .paused(let labeled): return "paused-\(labeled)-\(appearance)"
-        case .notice, .meetingNotice: return "notice-\(appearance)"
+        case .notice: return "notice-\(appearance)"
         case .hidden, .meeting: return "hidden-\(appearance)"
         }
     }
