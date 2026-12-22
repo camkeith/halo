@@ -35,7 +35,7 @@
 ## 3. Gates
 
 - [x] 3.1 Run `make site-check`, `make infra-check`, `make lint` and `make docs-check`. Verify: all pass, and the features page stays within 110 KB gzip of JavaScript.
-  - All four pass. The features page is 99,352 B gzip of JavaScript of the 112,640 B budget, 70 B more
-    than before the change: the keyframes are built at run time, so only the sampler is in the bundle.
+  - All four pass. The features page is 99,352 B gzip of JavaScript of the 112,640 B budget, 754 B more
+    than before the change (98,598 B at 52ee18610): the keyframes are built at run time, so only the sampler is in the bundle.
 - [x] 3.2 Update CLAUDE.md's website line. Verify: `make docs-check`.
 - [ ] 3.3 Deploy with `make site-deploy` (lead only).

@@ -214,8 +214,9 @@ Numbered 28 so the references to sections 26 and 27 stay valid; it is done befor
   - JavaScript off: every plate shows its end frame, no Replay control is in the DOM and the nav is
     sticky and opaque.
   - Increase Contrast: `--gold-ink` computes to `#5f390d` in light and `#e4c98c` in dark.
-  - Keyboard: 57 tab stops once every demo has hydrated (counted again on 2026-12-21; this line first
-    said 49), in reading order, each with an accessible name, none inside an
+  - Keyboard: 63 tab stops at 1440 px once the scenes have played, 59 at 390 and 768 px (the second
+    audit's count on 2026-12-21, at 300 ms or more per Tab; faster tabbing reaches 57 while the scenes
+    still show their start frames), in reading order, each with an accessible name, none inside an
     `aria-hidden` element, and the focus ring is the 2 px graphite outline. Two findings, both fixed on
     this branch and re-checked: the seven FAQ questions took no tab stop at all, because `tabindex="-1"`
     on a `<details>` takes its `<summary>` out of the tab order in Chromium (the attribute was there so
