@@ -54,6 +54,8 @@
             var loadMs: Int?
             var peakBytes: Int64
             var longestStepMs: Double
+            /// Operations per GPU command buffer in effect for this process, or nil where MLX keeps its own default.
+            var operationsPerBuffer: Int?
             var digest: String
             /// The Ask task's score, on `askTurn`.
             var passed: Bool?
@@ -102,6 +104,9 @@
                 note("refused: this binary was built without optimization")
                 return 2
             }
+            // Must stay before any MLX GPU work in this process: MLX reads `MLX_MAX_OPS_PER_BUFFER` on its first GPU
+            // operation and keeps that value, so a buffer length set after it would have no effect (D8, lead 6). It
+            // emulates the buffer length of the model's tier only, not that Mac's chip default or its memory.
             MemoryPolicy.apply(memoryBytes: (tierMemory[id] ?? 48) * HardwareModelTiers.gibibyte)
             let root =
                 value("-HaloGateModels").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -170,7 +175,7 @@
                     reusedTokens: output.reusedTokens, generatedTokens: output.tokens.count,
                     ttftMs: output.firstTokenAt.map { ($0 - start).seconds * 1_000 }, wallMs: wall.seconds * 1_000,
                     peakBytes: result.stats.peakBytes, longestStepMs: output.longestStepSeconds * 1_000,
-                    digest: digest(output.tokens))
+                    operationsPerBuffer: MemoryPolicy.operationsPerBufferInEffect, digest: digest(output.tokens))
                 if scenario == "load" { line.loadMs = result.stats.loadMilliseconds }
                 if output.tokens.count == 256, let first = output.firstTokenAt {
                     line.decodeTokPerSec = 255 / (end - first).seconds
@@ -202,7 +207,8 @@
                         model: spec.id, repeat: index, scenario: "askTurn", promptTokens: steps.last?.promptTokens ?? 0,
                         generatedTokens: steps.reduce(0) { $0 + $1.generatedTokens }, wallMs: wall.seconds * 1_000,
                         peakBytes: steps.map(\.peakBytes).max() ?? 0,
-                        longestStepMs: steps.map(\.longestStepMs).max() ?? 0, digest: digest(await log.tokens),
+                        longestStepMs: steps.map(\.longestStepMs).max() ?? 0,
+                        operationsPerBuffer: MemoryPolicy.operationsPerBufferInEffect, digest: digest(await log.tokens),
                         passed: outcome.passed))
                 let tools = try fixtures.toolbox.names(for: task).compactMap { fixtures.toolbox.rendered[$0] }
                 for (number, id) in nextTasks.enumerated() {

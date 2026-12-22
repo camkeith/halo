@@ -66,7 +66,9 @@ def digests(lines):
 
 def report(lines):
     builds = sorted({line["build"] for line in lines})
-    print(f"model={lines[0]['model']} builds={','.join(builds)}")
+    # Operations per GPU command buffer in effect, which the bench sets from the model's tier before MLX starts.
+    buffers = sorted({str(line.get("operationsPerBuffer") or "default") for line in lines})
+    print(f"model={lines[0]['model']} builds={','.join(builds)} opsPerBuffer={','.join(buffers)}")
     for scenario, rows in groups(lines).items():
         tokens = sorted({(row["promptTokens"], row["generatedTokens"]) for row in rows})
         passed = {row["passed"] for row in rows if "passed" in row}
