@@ -106,6 +106,7 @@ LATENCY_KEYS = ["fixture", "count", "inserted", "p50", "p95", "max", "outcomes",
 # The dictionary-recall benchmark (add-dictionary-recall-bench D1 to D5): the published figure is the dev split's
 # 100 clips against one dictionary of exactly 1,000 terms, scored for a cold and a warm use history.
 TERMS_PROTOCOL = "dictionary-recall-1000"
+DRAWING = Path(__file__).resolve().parent.parent / "personalization" / "dictionary-dev.json"
 TERMS_SPLIT = "dev"
 TERMS_CLIPS = 100
 TERMS_SIZE = 1000
@@ -782,10 +783,9 @@ def terms_refusal(document: object) -> Optional[str]:
         return "the run records no dictionary"
     if drawing.get("size") != TERMS_SIZE:
         return f"the published protocol needs a dictionary of {TERMS_SIZE} terms, not {drawing.get('size')}"
-    if not whole([drawing.get("names"), drawing.get("drawn")]) or drawing["names"] + drawing["drawn"] != TERMS_SIZE:
-        return "the dictionary's names and drawn terms do not add up to its size"
-    if not (isinstance(drawing.get("digest"), str) and re.fullmatch(r"[0-9a-f]{64}", drawing["digest"])):
-        return "the dictionary has no SHA-256 digest"
+    committed = read_json(DRAWING)
+    if any(drawing.get(key) != committed[key] for key in ("names", "drawn", "seed", "digest")):
+        return "the dictionary is not the committed drawing (its names, drawn terms, seed or digest differ)"
     if drawing.get("dataset") != TERMS_DATASET or drawing.get("revision") != TERMS_REVISION:
         return f"the dictionary was drawn from {drawing.get('dataset')} at {drawing.get('revision')}"
     if not isinstance(run.get("measured"), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", run["measured"]):
@@ -828,7 +828,8 @@ def terms_refusal(document: object) -> Optional[str]:
             return f"{name}: the row's shares must be percentages"
         for key, part, of in (("hardRecall", row["hardFound"], terms["hardTerms"]),
                               ("easyRetention", row["easyKept"], terms["easyTerms"])):
-            if abs(row[key] - (round(part * 1000 / of) / 10 if of else 0)) > 0.05:
+            # Either rounding of an exact half: Swift rounds it up, Python's round() would not.
+            if abs(row[key] - (part * 100 / of if of else 0)) > 0.05 + 1e-9:
                 return f"{name}: {key} does not match its counts"
         alarms = row["falseAlarms"] * 1000 / terms["referenceWords"]
         if abs(row["falseAlarmsPerThousandWords"] - alarms) > 0.05:
@@ -836,11 +837,11 @@ def terms_refusal(document: object) -> Optional[str]:
     return None
 
 
-def terms_block(terms: dict) -> dict:
+def terms_block(terms: dict, wer_only: bool) -> dict:
     """The published `terms` of results.json: counts, shares, revisions, the date, the Mac and its load."""
     run = terms["run"]
     drawing, mac = run["dictionary"], run["mac"]
-    timed = has_timing_load(run["loadStart"], run["loadEnd"])
+    timed = not wer_only and has_timing_load(run["loadStart"], run["loadEnd"])
     rows = []
     for row in terms["rows"]:
         published = {key: row[key] for key in
@@ -910,7 +911,7 @@ def build_results(report: dict, meta: dict, pins: dict, board: Optional[dict], l
     if latency is not None:
         results["latency"] = [{k: entry[k] for k in LATENCY_KEYS if k in entry} for entry in latency["fixtures"]]
     if terms is not None:
-        results["terms"] = terms_block(terms["terms"])
+        results["terms"] = terms_block(terms["terms"], wer_only)
     return results
 
 
@@ -1357,6 +1358,8 @@ def selftest_publish(check) -> None:
 
         terms = tmp / "terms.json"
 
+        committed = read_json(DRAWING)
+
         def terms_report(**changes) -> dict:
             """A report in the shape the harness's stage 2 writes, with 100 clips and 1,000 terms."""
             run = {
@@ -1366,7 +1369,7 @@ def selftest_publish(check) -> None:
                         "macOSBuild": "25B78"},
                 "models": {"speech": {"repo": "FluidInference/parakeet-ultra-coreml", "revision": "a" * 40},
                            "boost": {"repo": "FluidInference/parakeet-ctc-110m-coreml", "revision": "b" * 40}},
-                "dictionary": {"size": 1000, "names": 100, "drawn": 900, "seed": 0, "digest": "c" * 64,
+                "dictionary": {**{key: committed[key] for key in ("size", "names", "drawn", "seed", "digest")},
                                "dataset": TERMS_DATASET, "revision": TERMS_REVISION},
             }
             rows = [{"row": "cold", "boostedTerms": 50, "hardFound": 20, "hardRecall": 28.2, "easyKept": 97,
@@ -1394,8 +1397,17 @@ def selftest_publish(check) -> None:
             document["terms"]["rows"][index].update(changes)
             return document
 
-        for name, document in (
+        for name, document, *reason in (
             ("a report without a terms section", {"clips": 100}),
+            ("a section without a run", terms_report(run=None), "records no run"),
+            ("a run without a dictionary", change_run(terms_report(), dictionary=None), "records no dictionary"),
+            ("a dictionary without a seed", change_dictionary(terms_report(), seed=None), "committed drawing"),
+            ("another drawing's digest", change_dictionary(terms_report(), digest="c" * 64), "committed drawing"),
+            ("a missing count", terms_report(drawnTerms=None), "whole counts for spokenNames"),
+            ("hard and easy that miss the spoken names", terms_report(spokenNames=170), "do not add up to the spoken"),
+            ("no reference words", terms_report(referenceWords=0), "scored no words"),
+            ("a missing row count", change_row(terms_report(), 0, falseAlarms=None), "needs whole counts"),
+            ("a share that is not finite", change_row(terms_report(), 0, hardRecall=float("nan")), "finite numbers"),
             ("another protocol", terms_report(protocol="other-protocol")),
             ("a 500-term dictionary", change_dictionary(terms_report(), size=500)),
             ("a dictionary whose parts do not add up", change_dictionary(terms_report(), drawn=800)),
@@ -1415,16 +1427,17 @@ def selftest_publish(check) -> None:
             ("one row", terms_report(rows=terms_report()["terms"]["rows"][:1])),
             ("rows in the wrong order", terms_report(rows=list(reversed(terms_report()["terms"]["rows"])))),
             ("more boosted terms than Halo sends", change_row(terms_report(), 1, boostedTerms=51)),
-            ("more found terms than the clips hold", change_row(terms_report(), 1, hardFound=72)),
+            ("more found terms than the clips hold", change_row(terms_report(), 1, hardFound=72), "more terms than the clips hold"),
             ("a recall that does not match its counts", change_row(terms_report(), 0, hardRecall=90.0)),
             ("a retention that does not match its counts", change_row(terms_report(), 1, easyRetention=50.0)),
             ("false alarms that do not match their counts",
              change_row(terms_report(), 0, falseAlarmsPerThousandWords=9.0)),
-            ("a share outside 0 to 100", change_row(terms_report(), 0, hardRecall=-1)),
+            ("a share outside 0 to 100", change_row(terms_report(), 0, hardRecall=-1), "must be percentages"),
         ):
             terms.write_text(json.dumps(document))
             refusal = attempt(TESTDATA / "run", terms=terms)
-            check(f"publish refuses {name}", refusal is not None and out.read_text() == sentinel, str(refusal))
+            check(f"publish refuses {name}", refusal is not None and out.read_text() == sentinel
+                  and (not reason or reason[0] in refusal), str(refusal))
 
         terms.write_text(json.dumps(terms_report()))
         refusal = attempt(TESTDATA / "run", terms=terms)
@@ -1436,6 +1449,21 @@ def selftest_publish(check) -> None:
               and block["rows"][1]["hardRecall"] == 64.8 and block["rows"][0]["snapP50Milliseconds"] == 2.4
               and block["mac"]["memoryGB"] == 48 and block["dataset"]["revision"] == TERMS_REVISION
               and block["measured"] == "2026-12-21", str(refusal))
+
+        # Swift rounds a half up where Python's round goes to even: 41 of 80 is written as 51.3.
+        half = change_row(terms_report(hardTerms=80, spokenNames=178), 0, hardFound=41, hardRecall=51.3)
+        half = change_row(half, 1, hardFound=40, hardRecall=50.0)
+        terms.write_text(json.dumps(half))
+        refusal = attempt(TESTDATA / "run", terms=terms)
+        check("publish accepts a share Swift rounded half up", refusal is None, str(refusal))
+
+        terms.write_text(json.dumps(terms_report()))
+        out.write_text(sentinel)
+        refusal = publish(TESTDATA / "run", out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, terms,
+                          True)
+        block = read_json(out).get("terms", {}) if refusal is None else {}
+        check("publish --wer-only publishes no snap time", refusal is None
+              and [row["snapP50Milliseconds"] for row in block.get("rows", [])] == [None, None], str(refusal))
 
         # A run made under load keeps its recall figures and publishes no snap time (D9).
         terms.write_text(json.dumps(change_run(terms_report(), loadStart=[61.0, 40.0, 20.0])))
