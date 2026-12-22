@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+/// One transcript line's words until the meeting's audio is ready, or when it has none.
+struct MeetingRowPlainText: View {
+    let row: MeetingRow
+    let cited: Bool
+
+    var body: some View {
+        Text(row.text)
+            .haloTextStyle(HaloTokens.Typography.readingHuman)
+            .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .modifier(WrapsAsTextKit())
+    }
+}
+
+/// Keeps a `Text` wrapping where `MeetingRowText` does, so no word moves when the text view takes over. On macOS 26 a
+/// `Text` takes more Japanese and Chinese characters down to a short last line than TextKit does, and past 10,240
+/// UTF-16 units it measures without kerning, except while something reads its layout. On macOS 27 both wrap alike.
+private struct WrapsAsTextKit: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 27.0, *) {
+            content
+        } else {
+            content.onPreferenceChange(Text.LayoutKey.self) { _ in }
+        }
+    }
+}
+
 /// One transcript line's words in the text view Dictations reads with (add-meeting-replay D1), so playback can darken
 /// them. It looks and measures as the SwiftUI `Text` it replaces once the meeting's audio is ready.
 struct MeetingRowText: NSViewRepresentable {
