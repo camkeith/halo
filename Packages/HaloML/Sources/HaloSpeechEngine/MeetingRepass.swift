@@ -389,28 +389,46 @@ actor MeetingRepass: MeetingSessionHandling {
 
     /// The timed words with every character of `text` they leave out joined to a word beside it: closing marks to
     /// the word before (`Hi,`, `こんにちは。`), and from the first opening mark on to the word after (`(Jon)`,
-    /// `「こんにちは」`); before the first word everything joins the first, after the last the last. An opening mark is
-    /// opening or initial punctuation (Ps, Pi), or a mark with whitespace before it in Apple's text and none after it
-    /// (the quote in `Hi, "Jon"`); a French `!` with spaces on both sides stays with the word before. Nil when the
+    /// `「こんにちは」`); before the first word everything joins the first, after the last the last. Each run of marks
+    /// between whitespace is decided whole, by its spacing first: with whitespace before it in Apple's text and none
+    /// after it, it opens (the quote in `Hi, "Jon"`, German `„Hallo`); with whitespace after it and none before, it
+    /// closes (German `Hallo“`, whose mark is initial punctuation); otherwise, spaced on both sides (French `Quoi ?!`,
+    /// `« bonjour`) or on neither (Japanese and Chinese), opening or initial punctuation (Ps, Pi) opens. Nil when the
     /// words are not `text` in order, whitespace aside, or what they leave out holds anything but punctuation and
     /// symbols. An empty text with no words is no words.
     static func joiningUntimed(_ words: [TimedWord], _ text: String) -> [TimedWord]? {
         // Apple's text without whitespace, each character marked by whether whitespace comes right before or after.
         let all = Array(text.unicodeScalars)
         var visible: [Unicode.Scalar] = []
-        var opensNext: [Bool] = []
+        var spaceBefore: [Bool] = []
+        var spaceAfter: [Bool] = []
         for (index, scalar) in all.enumerated() where !scalar.properties.isWhitespace {
-            let spaceBefore = index > 0 && all[index - 1].properties.isWhitespace
-            let spaceAfter = index + 1 < all.count && all[index + 1].properties.isWhitespace
-            let category = scalar.properties.generalCategory
             visible.append(scalar)
-            opensNext.append(
-                category == .openPunctuation || category == .initialPunctuation
-                    || (spaceBefore && !spaceAfter && category != .closePunctuation
-                        && category != .finalPunctuation)
-            )
+            spaceBefore.append(index > 0 && all[index - 1].properties.isWhitespace)
+            spaceAfter.append(index + 1 < all.count && all[index + 1].properties.isWhitespace)
         }
         func string(_ range: Range<Int>) -> String { String(String.UnicodeScalarView(visible[range])) }
+        // Where the marks of a gap start joining the word after: the first run that opens, or in a run decided by
+        // category, its first opening or initial punctuation.
+        func firstOpening(_ gap: Range<Int>) -> Int? {
+            var start = gap.lowerBound
+            while start < gap.upperBound {
+                var end = start + 1
+                while end < gap.upperBound, !spaceAfter[end - 1] { end += 1 }
+                switch (spaceBefore[start], spaceAfter[end - 1]) {
+                case (true, false): return start
+                case (false, true): break
+                default:
+                    let opening = (start..<end).first {
+                        let category = visible[$0].properties.generalCategory
+                        return category == .openPunctuation || category == .initialPunctuation
+                    }
+                    if let opening { return opening }
+                }
+                start = end
+            }
+            return nil
+        }
         var result = words
         var cursor = 0
         for index in result.indices {
@@ -421,8 +439,7 @@ actor MeetingRepass: MeetingSessionHandling {
                 cursor += 1
             }
             guard isUntimable(visible[gapStart..<cursor]) else { return nil }
-            let opens =
-                index == result.startIndex ? gapStart : (gapStart..<cursor).first { opensNext[$0] } ?? cursor
+            let opens = index == result.startIndex ? gapStart : firstOpening(gapStart..<cursor) ?? cursor
             if index > result.startIndex { result[index - 1].text += string(gapStart..<opens) }
             result[index].text = string(opens..<cursor) + result[index].text
             cursor += word.count

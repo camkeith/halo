@@ -250,6 +250,11 @@ public struct MeetingRow: Equatable, Sendable, Identifiable {
 
     /// "Others, 12:04, <text>".
     public var accessibilityLabel: String { "\(speakerName), \(time), \(text)" }
+    /// The gutter's label, isolated so a name that mixes directions keeps its own order.
+    public var gutterName: String { MeetingSpeakerNames.isolated(speakerName) }
+    /// The gutter's help tag: the track's hint, or for a separated speaker the whole name, isolated (a long name is
+    /// cut in its gutter).
+    public var gutterHelp: String { speakerHint ?? (speakerID == nil ? "" : MeetingSpeakerNames.isolated(speakerName)) }
 }
 
 /// A gap row ("Paused", "You dictated here", "Halo couldn't hear the call here").
