@@ -48,15 +48,16 @@ print(policy.serviceRequirement(.llm))
             self.assertEqual([argument for argument in command if argument.startswith("GCC_PREPROCESSOR_DEFINITIONS")],
                              ["GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1"])
         scratch = ROOT / "build/release-peer-boundary"
-        subprocess.run([
-            "swift", "build", "--package-path", "Packages/HaloCore", "--scratch-path", str(scratch),
-            "--configuration", "release", "--jobs", "6", "-Xswiftc", "-DHALO_DISTRIBUTION",
-        ], cwd=ROOT, check=True)
+        build = ["swift", "build", "--package-path", "Packages/HaloCore", "--scratch-path", str(scratch),
+                 "--configuration", "release", "--jobs", "6", "-Xswiftc", "-DHALO_DISTRIBUTION"]
+        subprocess.run(build, cwd=ROOT, check=True)
+        # Xcode 27's SwiftPM keeps modules beside its products, older ones in Modules.
+        products = Path(subprocess.check_output([*build, "--show-bin-path"], cwd=ROOT, text=True).strip())
 
         def typecheck(expression):
             return subprocess.run([
                 "swiftc", "-typecheck", "-target", "arm64-apple-macosx26.0",
-                "-I", str(scratch / "arm64-apple-macosx/release/Modules"), "-",
+                "-I", str(products), "-I", str(products / "Modules"), "-",
             ], input=("import Foundation\nimport HaloCore\n"
                       "func probe(_ policy: PeerSigningPolicy, _ endpoint: NSXPCListenerEndpoint, "
                       "_ ping: PingResponder) {\n" + expression + "\n}\n"),
