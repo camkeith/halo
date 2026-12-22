@@ -80,6 +80,11 @@ public struct KeyCap: Hashable, Sendable {
         }
     }
 
+    /// The caps held to give a voice command with `key` (add-voice-commands D13).
+    static func command(key: DictationSettingsViewState.Key) -> [KeyCap] {
+        hold(key: key) + [key == .controlOption ? .command : .control]
+    }
+
     /// The key pressed twice: its caps, then `×2` (never two identical caps, which read as a chord).
     public static func twice(key: DictationSettingsViewState.Key) -> [KeyCap] {
         hold(key: key) + [.twiceMark]

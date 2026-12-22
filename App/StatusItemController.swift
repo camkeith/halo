@@ -34,6 +34,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// The dictation facts the status item shows (D11), as values.
     struct Dictation: Equatable {
         var state: DictationState = .idle
+        /// The capture is a voice command (add-voice-commands D14).
+        var isCommand = false
         var transcript: LastTranscript?
         /// The engine a dictation starting now gets (`SpeechRoute.engine`); nil while none can serve.
         var engine: SpeechEngineID?
@@ -99,7 +101,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch dictation.state {
             case .listening(let mode, _):
                 content.imageName = listeningImage
-                content.accessibilityLabel = "Halo, listening"
+                content.accessibilityLabel = dictation.isCommand ? "Halo, listening for a command" : "Halo, listening"
                 content.sessionActive = true
                 content.cancellable = true
                 if mode != .pushToTalk { content.pauseTitle = DialCatalog.menuTitle(.pause) }

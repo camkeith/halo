@@ -1,0 +1,245 @@
+import AppKit
+import HaloCore
+import SwiftUI
+import Testing
+
+@testable import HaloUI
+
+@MainActor @Suite struct CommandPanelStateTests {
+    private func state(
+        _ content: CommandPanelState.Content, kind: CommandJob.Kind = .write,
+        warnings: [CommandGuard.Warning] = [], isBusy: Bool = false
+    ) -> CommandPanelState {
+        CommandPanelState(instruction: "Make a table", kind: kind, content: content, warnings: warnings, isBusy: isBusy)
+    }
+    private let text = CommandPanelState.Body.blocks([.text("Done")])
+
+    @Test func onlyAFinishedResultCanBeAccepted() {
+        #expect(!state(.working(.loading, text)).canAccept)
+        #expect(!state(.working(.writing, text)).canAccept)
+        #expect(state(.result(text)).canAccept && state(.result(text), kind: .change).canAccept)
+        #expect(!state(.result(text), isBusy: true).canAccept)
+        #expect(state(.stopped(text)).canAccept)
+        #expect(!state(.stopped(text), kind: .change).canAccept)
+        #expect(!state(.stopped(nil)).canAccept)
+        #expect(!state(.message(.unusable)).canAccept)
+    }
+
+    @Test func eachStateHasItsButtons() {
+        #expect(state(.working(.writing, text)).buttons == [.stop])
+        #expect(state(.result(text)).buttons == [.accept, .copy, .retry, .discard])
+        #expect(state(.stopped(text), kind: .change).buttons == [.copy, .retry, .discard])
+        #expect(state(.stopped(nil)).buttons == [.retry, .discard])
+        #expect(state(.message(.unusable)).buttons == [.retry, .discard])
+        // A withheld result can be copied and never inserted or replaced, and Return copies it.
+        let withheld = state(.withheld(text))
+        #expect(withheld.buttons == [.copy, .retry, .discard] && !withheld.canAccept && withheld.returnCopies)
+        #expect(withheld.isPrimary(.copy) && withheld.help(.copy) == "Copy (Return)")
+        #expect(state(.withheld(text), kind: .change).buttons == [.copy, .retry, .discard])
+        #expect(withheld.announcement(after: nil) == CommandPanelState.withheldText)
+        #expect(CommandPanelState.withheldText.contains("instruction in text you pasted"))
+        #expect(state(.message(.tooMuchText)).buttons == [.discard])
+        #expect(state(.message(.noModel)).buttons == [.openSettings, .discard])
+        #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
+        #expect(
+            CommandPanelState.Message.writeNeedsLargerModel.text
+                == "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model.")
+        #expect(state(.result(text)).title(.accept) == "Insert")
+        #expect(state(.result(text), kind: .change).title(.accept) == "Replace")
+    }
+
+    @Test func warningsListFiveValuesAndCountTheRest() {
+        let lines = CommandPanelState.lines([
+            .notInSource(["1", "2", "3", "4", "5", "6", "7"]), .factsChanged(["Friday"]), .repeatsSource,
+        ])
+        #expect(
+            lines == [
+                "Check 1, 2, 3, 4, 5 and 2 more: Halo added them, and they aren't in your note.",
+                "Check these changed facts: Friday", "This repeats your note. To change text, select it first.",
+            ])
+        #expect(
+            CommandPanelState.lines([.notInSource(["$2,400", "March 3"]), .notInSource(["$1,540"])]) == [
+                "Check $2,400 and March 3: Halo added them, and they aren't in your note.",
+                "Check $1,540: Halo added it, and it isn't in your note.",
+            ])
+    }
+
+    @Test func afterTheTextChangedReturnCopies() {
+        var refused = state(.result(text))
+        #expect(!refused.returnCopies && refused.isPrimary(.accept) && !refused.isPrimary(.copy))
+        refused.refusal = .textChanged
+        #expect(refused.buttons == [.copy, .retry, .discard] && !refused.canAccept)
+        #expect(refused.returnCopies && refused.isPrimary(.copy))
+        refused.refusal = .noteUnavailable
+        #expect(refused.buttons.first == .accept && !refused.returnCopies)
+        var stopped = state(.stopped(text))
+        stopped.refusal = .textChanged
+        #expect(stopped.buttons == [.copy, .retry, .discard] && stopped.returnCopies)
+    }
+
+    /// A result that looks like the model declined can still be inserted, but Return copies it (add-voice-commands
+    /// build note 52).
+    @Test func aDeclinedResultPutsCopyFirst() {
+        var declined = state(.result(text))
+        declined.warnings = [.declined, .longer]
+        #expect(declined.buttons == [.copy, .accept, .retry, .discard] && declined.canAccept)
+        #expect(declined.returnCopies && declined.isPrimary(.copy) && !declined.isPrimary(.accept))
+        #expect(
+            CommandPanelState.lines(declined.warnings).first
+                == "This looks like the model declined. Check it before you insert.")
+        #expect(declined.help(.copy) == "Copy (Return)" && declined.help(.accept) == "Insert")
+        var change = state(.result(text), kind: .change, warnings: [.declined])
+        #expect(
+            CommandPanelState.lines(change.warnings, kind: change.kind)
+                == ["This looks like the model declined. Check it before you replace."])
+        #expect(change.help(.accept) == "Replace" && change.help(.copy) == "Copy (Return)")
+        change.warnings = []
+        #expect(change.help(.accept) == "Replace (Return)" && change.help(.copy) == "Copy (⌘C)")
+        var stopped = state(.stopped(text))
+        stopped.warnings = [.declined]
+        #expect(stopped.buttons.prefix(2) == [.copy, .accept] && stopped.returnCopies)
+        declined.refusal = .textChanged
+        #expect(declined.buttons == [.copy, .retry, .discard] && declined.returnCopies)
+        declined.warnings = [.longer]
+        declined.refusal = nil
+        #expect(declined.buttons.first == .accept && !declined.returnCopies && declined.isPrimary(.accept))
+    }
+
+    /// Text that may follow an instruction in the note is copied on Return, like a decline (build note 55).
+    @Test func aResultThatFollowsTheNotePutsCopyFirst() {
+        let led = state(.result(text), warnings: [.followsNote])
+        #expect(led.buttons == [.copy, .accept, .retry, .discard] && led.returnCopies && led.isPrimary(.copy))
+        #expect(led.help(.copy) == "Copy (Return)" && led.help(.accept) == "Insert")
+        #expect(
+            CommandPanelState.lines(led.warnings)
+                == ["This may follow an instruction in text you pasted. Check it before you insert."])
+        #expect(
+            led.announcement(after: nil)
+                == "Command result ready. This may follow an instruction in text you pasted. Check it before you insert."
+        )
+    }
+
+    /// A reply without an envelope was taken whole, so Copy comes first and the line names the button (round 6, G1).
+    @Test func anUnmarkedResultPutsCopyFirst() {
+        let unmarked = state(.result(text), warnings: [.unmarked])
+        #expect(unmarked.buttons == [.copy, .accept, .retry, .discard] && unmarked.returnCopies)
+        #expect(
+            CommandPanelState.lines(unmarked.warnings)
+                == ["The model did not mark its text. Check where it starts and ends before you insert it."])
+        #expect(
+            CommandPanelState.lines([.unmarked], kind: .change)
+                == ["The model did not mark its text. Check where it starts and ends before you replace it."])
+    }
+
+    @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
+        let empty = CommandPanelState.Body.blocks([])
+        let loading = state(.working(.loading, empty))
+        #expect(loading.announcement(after: nil) == "Loading the model")
+        #expect(loading.announcement(after: loading) == nil)
+        let writing = state(.working(.writing, empty))
+        #expect(writing.announcement(after: loading) == "Writing")
+        #expect(state(.working(.writing, text)).announcement(after: writing) == nil)
+        #expect(
+            state(.result(text), warnings: [.languageChanged]).announcement(after: writing)
+                == "Command result ready. The language changed.")
+        // A declined change is heard with the button it points at (U3).
+        #expect(
+            state(.result(text), kind: .change, warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you replace.")
+        #expect(
+            state(.result(text), warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you insert.")
+        var refused = state(.result(text))
+        refused.refusal = .textChanged
+        #expect(refused.announcement(after: state(.result(text))) == "The text changed. Copy the result or try again.")
+    }
+
+    @Test func differencesAreSpoken() {
+        let runs: [CommandDiff.Run] = [
+            .init(kind: .unchanged, text: "We meet "), .init(kind: .removed, text: "on Friday"),
+            .init(kind: .inserted, text: "today"),
+        ]
+        #expect(CommandPanelView.spoken(runs) == "We meet Removed: on Friday. Inserted: today.")
+    }
+
+    @Test func theClockCountsMinutesAndSeconds() {
+        let start = Date(timeIntervalSince1970: 0)
+        #expect(CommandPanelView.elapsed(from: start, to: start.addingTimeInterval(75.9)) == "1:15")
+        #expect(CommandPanelView.elapsed(from: start, to: start.addingTimeInterval(-3)) == "0:00")
+    }
+}
+
+@Suite struct CommandPanelFrameTests {
+    private static let main = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private static let second = CGRect(x: -1920, y: 300, width: 1920, height: 1080)
+
+    @Test func itSitsUnderTheTextAndGrowsDown() {
+        let anchor = CGRect(x: 400, y: 600, width: 200, height: 20)
+        let small = CommandPanelFrame.frame(anchor: anchor, height: 120, visibleFrame: Self.main)
+        let grown = CommandPanelFrame.frame(anchor: anchor, height: 400, visibleFrame: Self.main)
+        #expect(small == CGRect(x: 400, y: 472, width: 480, height: 120))
+        #expect(grown.maxY == small.maxY && grown.height == 400)
+        let long = CommandPanelFrame.frame(anchor: anchor, height: 4_000, visibleFrame: Self.main)
+        #expect(long.height == 540 && long.maxY == small.maxY)
+    }
+
+    @Test func withoutRoomBelowItSitsAboveAndStaysThere() {
+        let anchor = CGRect(x: 400, y: 200, width: 200, height: 20)
+        for height: CGFloat in [100, 300, 2_000] {
+            let frame = CommandPanelFrame.frame(anchor: anchor, height: height, visibleFrame: Self.main)
+            #expect(frame.minY == 228)
+        }
+    }
+
+    @Test(arguments: [main, second], [60.0, 300, 5_000]) func itIsAlwaysInsideTheScreen(
+        screen: CGRect, height: CGFloat
+    ) {
+        for x in [screen.minX - 50, screen.minX, screen.midX, screen.maxX, screen.maxX + 50] {
+            for y in [screen.minY - 50, screen.minY, screen.midY, screen.maxY, screen.maxY + 50] {
+                for size in [CGSize(width: 0, height: 20), CGSize(width: 900, height: 3_000)] {
+                    let frame = CommandPanelFrame.frame(
+                        anchor: CGRect(origin: CGPoint(x: x, y: y), size: size), height: height, visibleFrame: screen)
+                    #expect(screen.contains(frame), "\(x) \(y) \(size)")
+                    #expect(frame.height <= (screen.height * 0.6).rounded() && frame.height > 0)
+                }
+            }
+        }
+    }
+
+    @Test func aMovedPanelKeepsItsCorner() {
+        let moved = CGRect(x: 40, y: 500, width: 480, height: 200)
+        let grown = CommandPanelFrame.resized(moved, height: 300, visibleFrame: Self.main)
+        #expect(grown.minX == 40 && grown.maxY == 700 && grown.height == 300)
+        let low = CommandPanelFrame.resized(
+            CGRect(x: 40, y: 20, width: 480, height: 100), height: 400, visibleFrame: Self.main)
+        #expect(Self.main.contains(low))
+    }
+}
+
+@MainActor @Suite struct CommandPanelViewTests {
+    /// The height the view asks for, as the panel hears it.
+    private func height(of state: CommandPanelState) async -> CGFloat {
+        var heights: [CGFloat] = []
+        let view = NSHostingView(
+            rootView: CommandPanelView(
+                state: state, instruction: .constant(state.instruction),
+                actions: .init(resize: { heights.append($0) })))
+        view.sizingOptions = []
+        view.frame = CGRect(x: 0, y: 0, width: CommandPanelFrame.width, height: 400)
+        for _ in 0..<5 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        return heights.last ?? 0
+    }
+
+    @Test func itAsksForTheHeightOfItsText() async {
+        let line = CommandPanelState(
+            instruction: "Shorter", kind: .write, content: .result(.blocks([.text("One line.")])))
+        var long = line
+        long.content = .result(.blocks([.text(Array(repeating: "One line.", count: 60).joined(separator: "\n"))]))
+        let short = await height(of: line)
+        #expect(short > 80 && short < 180)
+        #expect(await height(of: long) > short + 1_000)
+    }
+}

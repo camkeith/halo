@@ -381,9 +381,10 @@ import Testing
     }
 
     static func reader(
-        _ segments: [MeetingSegmentInput], mouseIsDown: @escaping () -> Bool = { false }
+        _ segments: [MeetingSegmentInput], mouseIsDown: @escaping () -> Bool = { false },
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) -> MeetingReplayReader {
-        let reader = MeetingReplayReader(now: { ProcessInfo.processInfo.systemUptime }, mouseIsDown: mouseIsDown)
+        let reader = MeetingReplayReader(now: now, mouseIsDown: mouseIsDown)
         reader.setLines(
             segments.map { line($0.id, $0.startMilliseconds, $0.endMilliseconds) })
         reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)

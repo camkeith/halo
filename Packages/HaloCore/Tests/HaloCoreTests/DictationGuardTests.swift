@@ -66,4 +66,36 @@ import Testing
         dictation.keyDown(session: UUID())
         #expect(dictation.isHeld(at: at(600)))
     }
+
+    @Test func aCommandReleasesAtOnce() {
+        var dictation = DictationGuard()
+        let command = UUID()
+        dictation.keyDown(session: command)
+        #expect(dictation.isHeld(at: at(2)))
+        dictation.settled(session: command, at: at(2), holdOver: .zero)
+        #expect(!dictation.isHeld(at: at(2)))
+    }
+
+    @Test func aCommandNeverShortensTheProtectionOfADictation() {
+        var dictation = DictationGuard()
+        let command = UUID()
+        let words = UUID()
+        dictation.keyDown(session: command)
+        dictation.keyDown(session: words)
+        dictation.settled(session: command, at: at(1), holdOver: .zero)
+        #expect(dictation.isHeld(at: at(5)))
+        dictation.settled(session: words, at: at(5))
+        #expect(dictation.isHeld(at: at(5.9)))
+        #expect(!dictation.isHeld(at: at(6)))
+
+        // The dictation settles first, and the command within its hold-over.
+        let earlier = UUID()
+        let later = UUID()
+        dictation.keyDown(session: earlier)
+        dictation.keyDown(session: later)
+        dictation.settled(session: earlier, at: at(10))
+        dictation.settled(session: later, at: at(10.2), holdOver: .zero)
+        #expect(dictation.isHeld(at: at(10.9)))
+        #expect(!dictation.isHeld(at: at(11)))
+    }
 }
