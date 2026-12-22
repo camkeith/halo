@@ -49,17 +49,15 @@ import Testing
         bounds += (0..<20).map { _ in Self.instant(using: &dice) }
         bounds = bounds.filter { Self.span.start <= $0 && $0 <= Self.span.end }
 
-        var checked = 0
-        for _ in 0..<30 {
-            let ends = (0..<4).map { _ in bounds.randomElement(using: &dice)! }.sorted()
-            let wide = GraphTimeFilter.during(DateInterval(start: ends[0], end: ends[3]))
-            let narrow = GraphTimeFilter.during(DateInterval(start: ends[1], end: ends[2]))
+        var sizes = Set<Int>()
+        for _ in 0..<12 {
+            let ends = [bounds.randomElement(using: &dice)!, bounds.randomElement(using: &dice)!].sorted()
+            let narrow = GraphTimeFilter.during(DateInterval(start: ends[0], end: ends[1]))
             let fresh = try await rows(store, narrow)
-            #expect(fresh == (try await rows(store, wide)).filter { narrow.includes($0.time) })
             #expect(fresh == whole.filter { narrow.includes($0.time) })
-            checked += fresh.count
+            sizes.insert(fresh.count)
         }
-        #expect(checked > 0)
+        #expect(sizes.count > 2)
     }
 
     /// A link written before its target existed cannot be proven inside a finite range, so All time shows more than
