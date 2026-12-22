@@ -370,6 +370,20 @@ import Testing
                 [(.dictation, earlier { $0.hasTranscript = true }), (.meeting, earlier { $0.titles = ["t"] })], [])
                 == "What 1 dictation said before you transcribed again and old titles of 1 call, with everything else in them."
         )
+        #expect(
+            MemoryWords.ownEarlier([(.meeting, earlier { $0.speakerNames = ["n"] })], [])
+                == "Old speaker names in 1 call, with everything else in them.")
+        #expect(
+            MemoryWords.ownEarlier([(.meeting, earlier { $0.hiddenCallLabel = true })], [])
+                == "The hidden call audio name of 1 call, with everything else in them.")
+        #expect(
+            MemoryWords.ownEarlier(
+                [
+                    (.meeting, earlier { $0.hiddenCallLabel = true }),
+                    (.meeting, earlier { ($0.hiddenCallLabel, $0.speakerNames) = (true, ["n"]) }),
+                ], [])
+                == "Old speaker names in 1 call and the hidden call audio names of 2 calls, with everything else in them."
+        )
         #expect(MemoryWords.named([], of: 1) == nil)
         #expect(MemoryWords.named(["A", "B"], of: 3) == "You named 2 of them: “A” and “B”.")
     }

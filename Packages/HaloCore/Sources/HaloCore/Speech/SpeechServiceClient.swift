@@ -187,7 +187,8 @@ public actor SpeechServiceClient {
         case .transcribed(let transcript):
             let ms = (clock.now - start) / .milliseconds(1)
             if kind == .history {
-                HaloLog.speech.notice(
+                // Not kept: a meeting that plays makes one pass a line. A retry keeps its own `history retry` line.
+                HaloLog.speech.info(
                     "historyPass ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public)"
                 )
                 return transcript

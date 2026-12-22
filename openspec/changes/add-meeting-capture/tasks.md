@@ -147,7 +147,7 @@ Conventions for every task:
 
 ## 13. Deferred follow-ups
 
-- [ ] 13.1 Offline community-1 diarization of the Others track, word-to-speaker alignment, live labels replaced afterwards and naming from the calendar roster (synthesis D6, 5.1 item 14), applied to new and stored meetings.
+- [x] 13.1 Offline community-1 diarization of the Others track, word-to-speaker alignment, live labels replaced afterwards and naming from the calendar roster (synthesis D6, 5.1 item 14), applied to new and stored meetings. Done by `add-meeting-speakers` slice 1 (the final pass tells speakers apart, the Speakers sheet names them, Tell Speakers Apart runs it on a stored meeting). Naming from the calendar roster is not part of it.
   Deferred (2026-12-07): needs the FluidAudio Diarizer trait, compiled out on Xcode 26.0.1; gate row 3 (upgrade-toolchain-xcode-27) is an owner action.
 - [ ] 13.2 `time_index` and `activity_hour` rows for meetings.
   Deferred (2026-12-07): the tables arrive with row 16a (add-time-views), which backfills meetings from this change's columns (design.md D6).

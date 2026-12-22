@@ -26,7 +26,7 @@ Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves
 
 ## Meetings, without a bot in the call
 
-Press Option-Command-R to record a call or a conversation. Halo records your microphone and the call’s sound as two separate tracks, shows captions while people talk, and writes a more accurate transcript when you stop. On a Mac with 24 GB of memory or more, it can then write a short summary with suggested action items. Every line links to the words it came from. Halo misses many decisions and can miss or misread a task, so you add the tasks you want. You can play a meeting back while its audio is kept: 30 days for your side and 7 for the call, unless you change it.
+Press Option-Command-R to record a call or a conversation. Halo records your microphone and the call’s sound as two separate tracks, shows captions while people talk, and writes a more accurate transcript when you stop. With an optional 22 MB download, it also tells the people on a call apart by their voices, on your Mac, and you can name them. On a Mac with 24 GB of memory or more, it can then write a short summary with suggested action items. Every line links to the words it came from. Halo misses many decisions and can miss or misread a task, so you add the tasks you want. You can play a meeting back while its audio is kept: 30 days for your side and 7 for the call, unless you change it.
 
 <!-- Task 8.3: screenshot, shot 3. -->
 

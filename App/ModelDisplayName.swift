@@ -9,6 +9,7 @@ extension ModelSpec {
         case ModelRegistry.parakeetV2.id: "Parakeet TDT v2"
         case ModelRegistry.sileroVad.id: "Silero VAD"
         case ModelRegistry.localVqe.id: "LocalVQE"
+        case ModelRegistry.speakerSeparation.id: "Speaker separation"
         case ModelRegistry.parakeetCtc110m.id: "Parakeet CTC 110M"
         case ModelRegistry.qwen3Embedding.id: "Qwen3-Embedding 0.6B"
         case ModelRegistry.qwen4_35BA3B3bit.id: "Qwen4-35B-A3B (3-bit)"

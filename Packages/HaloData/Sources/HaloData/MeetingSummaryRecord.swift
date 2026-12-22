@@ -29,6 +29,9 @@ public struct TranscriptCitation: Equatable, Sendable {
     public let segmentIDs: [String]
     /// The cited words as the transcript holds them now.
     public let quote: String?
+    /// The speaker of every cited segment, so the quote is labelled as the transcript labels it; nil when the segments
+    /// have none or not the same one.
+    public let speakerID: String?
 
     public var isAvailable: Bool { !segmentIDs.isEmpty }
 }
@@ -73,6 +76,9 @@ public struct ActionItemRecord: Equatable, Sendable, Identifiable {
     public let meetingDate: Date
     /// The renamed call audio label.
     public let othersLabel: String?
+    public let inPerson: Bool
+    /// The meeting's speakers, so a quote reads the name the transcript shows.
+    public let speakers: [MeetingSpeakerRecord]
     public let line: MeetingSummaryLine
 }
 

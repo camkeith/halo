@@ -647,7 +647,7 @@
                     learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
                 dictionaryRow("5", "Calendly", source: .imported, uses: 5),
                 dictionaryRow(
-                    "6", "Mairéad", aliases: ["Marid"], source: .learned,
+                    "6", "Cameron", aliases: ["Camron"], source: .learned,
                     learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
                 dictionaryRow("7", "Okonkwo", uses: 2),
                 dictionaryRow(
@@ -678,7 +678,7 @@
             var state = dictionaryState
             state.filter = .learned
             state.suggestions = [
-                .init(id: "s1", wrong: "Neal", right: "Neil", searchKeys: [TermFold.key("Neil")]),
+                .init(id: "s1", wrong: "Kameron", right: "Cameron", searchKeys: [TermFold.key("Cameron")]),
                 .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
             ]
             return state
@@ -687,7 +687,7 @@
         /// No entry yet, one suggestion from a first sighting: All points to Learned.
         static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
             DictionarySettingsViewState(
-                suggestions: [.init(id: "s1", wrong: "Neal", right: "Neil")], boosting: .ready, now: personalNow)
+                suggestions: [.init(id: "s1", wrong: "Kameron", right: "Cameron")], boosting: .ready, now: personalNow)
         }
 
         /// The search "jon": Jon Miller by name.
@@ -767,7 +767,7 @@
             return SnippetsSettingsViewState(rows: [
                 row("1", "calendar link", "https://calendly.com/halo-demo/30-minutes", uses: 42),
                 row("2", "my address", "1 Harbour Street\nApartment 4\nDublin D02 X285", uses: 17),
-                row("3", "sign off", "Thanks,\nAlex", uses: 9),
+                row("3", "sign off", "Thanks,\nJon", uses: 9),
                 row("4", "booked", "Booked for {date} at {time}.", uses: 3),
                 // Wider than the column: it ends at a word, with the whole text on hover.
                 row(

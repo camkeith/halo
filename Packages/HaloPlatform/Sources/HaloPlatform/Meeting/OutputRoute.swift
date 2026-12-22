@@ -110,7 +110,9 @@ public enum OutputRoute: String, Sendable, Codable, Equatable {
 }
 
 /// Calls `onChange` with the new route when the default output changes or the current output switches its data
-/// source (built-in speakers to headphones). Listeners only, no polling; released with the observer.
+/// source (built-in speakers to headphones), and keeps the output's latency read then, so Always-on's own-sound stop
+/// reads no Core Audio property on its actor (add-always-on D6.9). Listeners only, no polling; released with the
+/// observer.
 public final class OutputRouteObserver: Sendable {
     /// A listener block that may be stored and removed later: the same block object is passed to add and remove.
     private typealias Listener =
@@ -120,17 +122,24 @@ public final class OutputRouteObserver: Sendable {
     private struct Listening {
         var device: AudioObjectID?
         var route: OutputRoute
+        var latency: Double
     }
 
     private let queue = DispatchQueue(label: "halo.output-route")
     private let onChange: @Sendable (OutputRoute) -> Void
+    private let readLatency: @Sendable () -> Double
     private let state: Mutex<Listening>
     private let systemBlock: Mutex<Listener?> = Mutex(nil)
     private let deviceBlock: Mutex<Listener?> = Mutex(nil)
 
-    public init(onChange: @escaping @Sendable (OutputRoute) -> Void) {
+    /// `latency` reads the output's latency at init and at each route change; tests pass their own.
+    public init(
+        onChange: @escaping @Sendable (OutputRoute) -> Void,
+        latency: @escaping @Sendable () -> Double = OutputRoute.outputLatencySeconds
+    ) {
         self.onChange = onChange
-        state = Mutex(Listening(device: nil, route: OutputRoute.current()))
+        readLatency = latency
+        state = Mutex(Listening(device: nil, route: OutputRoute.current(), latency: latency()))
         let system: Listener = { [weak self] _, _ in self?.refresh() }
         var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
         if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, system)
@@ -152,12 +161,20 @@ public final class OutputRouteObserver: Sendable {
     /// The route last seen.
     public var route: OutputRoute { state.withLock { $0.route } }
 
-    private func refresh() {
+    /// The `latency` reader's answer at the last route change, in seconds.
+    public var outputLatency: Double { state.withLock { $0.latency } }
+
+    /// Reads the route and the latency again; the listeners call it, and tests call it as a route change.
+    func refresh() {
         let device = OutputRoute.defaultOutputID()
         if device != state.withLock({ $0.device }) { listen(to: device) }
         let route = OutputRoute.current()
+        let latency = readLatency()
         let changed = state.withLock { state -> Bool in
-            defer { state.route = route }
+            defer {
+                state.route = route
+                state.latency = latency
+            }
             return state.route != route
         }
         if changed { onChange(route) }

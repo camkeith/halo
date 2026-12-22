@@ -38,7 +38,7 @@ enum MeetingToasts {
     ) -> NoticeCenter.FeatureToast? {
         guard let key = key(for: notice) else { return nil }
         let actions = notice.actions.map { action in
-            NoticeCenter.FeatureToast.Action(action.rawValue, hint: hint(action)) { perform(action) }
+            NoticeCenter.FeatureToast.Action(action.rawValue, hint: hint(action, for: notice)) { perform(action) }
         }
         // VoiceOver hears stops, silent call audio and a lost microphone at high priority (D15): the center
         // announces a P1 toast at high priority unless its role is info.
@@ -62,13 +62,18 @@ enum MeetingToasts {
     }
 
     /// What VoiceOver says a button does.
-    static func hint(_ action: MeetingNoticeAction) -> String? {
+    static func hint(_ action: MeetingNoticeAction, for notice: MeetingNotice) -> String? {
         switch action {
         case .resume: "Continues recording this meeting."
         case .delete: "Moves this meeting to Trash."
         case .open: "Opens the meeting."
         case .openSettings: "Opens Meetings settings."
-        case .copyMessage: "Copies a message that says you're recording."
+        case .copyMessage:
+            if case .consentReminder(tellsSpeakersApart: true) = notice {
+                "Copies a message that says you're recording and that Halo tells speakers apart by their voices."
+            } else {
+                "Copies a message that says you're recording."
+            }
         case .record, .notNow: nil
         }
     }

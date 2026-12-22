@@ -95,7 +95,7 @@ public enum CleanupGuard {
         return spans
     }
 
-    /// Words before a cue that the speaker says again after it ("send it to mark I mean send it to priya" restates
+    /// Words before a cue that the speaker says again after it ("send it to mark I mean send it to cameron" restates
     /// "send it to"): a correct correction drops one copy, so the length ratio does not count them. Spelled numbers
     /// and single letters are left out, because `count` already merges their runs.
     static func restated(_ words: [String]) -> Int {

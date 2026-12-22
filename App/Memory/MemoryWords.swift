@@ -102,12 +102,16 @@ nonisolated struct MemoryWords {
         }
         let versions = places.reduce(0) { $0 + $1.text.versions.count }
         let lines = places.reduce(0) { $0 + $1.text.lineCount }
+        let hidden = places.count { $0.text.hiddenCallLabel }
         let parts = [
             items { !$0.versions.isEmpty }.map {
                 "\(versions == 1 ? "1 earlier version" : "\(versions.formatted()) earlier versions") of \($0)"
             },
             items(\.hasTranscript).map { "what \($0) said before you transcribed again" },
             items { !$0.titles.isEmpty }.map { "old titles of \($0)" },
+            items { !$0.speakerNames.isEmpty }.map { "old speaker names in \($0)" },
+            // The hidden call audio name is the meeting's current name, which nobody sees, not an old one.
+            items(\.hiddenCallLabel).map { "the hidden call audio name\(hidden == 1 ? "" : "s") of \($0)" },
             items { $0.lineCount > 0 }.map {
                 "the old wording of \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") you changed in the summary of \($0)"
             },

@@ -177,7 +177,8 @@ enum LibraryOwnerViews {
     static func fixed(
         _ state: DictationsViewState, actions: DictationsActions = DictationsActions(),
         meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil, summary: MeetingSummaryViewState? = nil,
-        tab: MeetingTab? = nil, cited: String? = nil, actionItems: ActionItemsViewState? = nil
+        tab: MeetingTab? = nil, cited: String? = nil, actionItems: ActionItemsViewState? = nil,
+        playback: MeetingPlaybackController? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
@@ -189,9 +190,9 @@ enum LibraryOwnerViews {
             case .item(.meeting, _):
                 meeting.map {
                     AnyView(
-                        MeetingView(
-                            state: $0, actions: MeetingViewActions(), dialog: dialog, citedSegmentID: cited,
-                            summary: summary, tab: tab))
+                        MeetingItemColumn(
+                            state: $0, actions: MeetingViewActions(), playback: playback, dialog: dialog,
+                            citedSegmentID: cited, summary: summary, tab: tab))
                 }
             case .section(.actionItems):
                 actionItems.map {
@@ -466,7 +467,10 @@ private struct ActionItemsRoot: View {
         let day = record.meetingDate.formatted(.dateTime.month(.abbreviated).day())
         return .init(
             action: MeetingSummaryMapping.action(
-                record.line, othersName: record.othersLabel ?? MeetingViewState.othersLabelDefault),
+                record.line,
+                speakers: .init(
+                    speakers: record.speakers.map(MeetingPageModel.speaker), callLabel: record.othersLabel,
+                    inPerson: record.inPerson)),
             meetingID: record.meetingID,
             meeting: "\(record.meetingTitle ?? MeetingViewState.defaultTitle) \u{00B7} \(day)")
     }
@@ -477,15 +481,20 @@ struct MeetingItemColumn: View {
     let state: MeetingViewState
     let actions: MeetingViewActions
     var playback: MeetingPlaybackController? = nil
+    var dialog: MeetingViewDialog? = nil
     var citedSegmentID: String? = nil
     var summary: MeetingSummaryViewState? = nil
+    var tab: MeetingTab? = nil
 
     var body: some View {
-        MeetingView(state: state, actions: actions, citedSegmentID: citedSegmentID, summary: summary)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let playback, playback.meetingID != nil {
-                    MeetingReplayBar(playback: playback)
-                }
+        MeetingView(
+            state: state, actions: actions, dialog: dialog, citedSegmentID: citedSegmentID, summary: summary, tab: tab,
+            replay: playback?.meetingID == state.id ? playback?.reader : nil
+        )
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let playback, playback.meetingID != nil {
+                MeetingReplayBar(playback: playback)
             }
+        }
     }
 }
