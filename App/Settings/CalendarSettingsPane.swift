@@ -1,5 +1,4 @@
 import AppKit
-import HaloCore
 import HaloUI
 import SwiftUI
 
@@ -32,7 +31,7 @@ struct CalendarSettingsPane: View {
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if CalendarEditing.isAvailable {
+            if section.isEditingAvailable() {
                 Section {
                     CalendarSettingsCheckbox(title: "Add and change events", isOn: binding(\.editing))
                         .fixedSize()

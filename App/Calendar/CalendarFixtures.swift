@@ -626,6 +626,8 @@
             var confirmsCopy = false
             /// What Halo kept from an event, by the event's id (add-small-requests D1).
             var eventLinks: [String: CalendarEventLinks] = [:]
+            /// Draws a build that may change calendars (add-calendar-editing 1.18), with changes allowed or not yet.
+            var editing: Bool? = nil
         }
 
         private static var retained: [ObjectIdentifier: (MainWindowController, CalendarSection)] = [:]
@@ -638,6 +640,7 @@
             defaults.removePersistentDomain(forName: suite)
             var settings = CalendarSettings()
             options.settings(&settings)
+            settings.editing = options.editing ?? false
             let store = CalendarSettingsStore(defaults: defaults)
             store.save(settings)
             let backend = CalendarFixtureBackend(
@@ -671,6 +674,12 @@
                 router: options.confirmsCopy ? CalendarSnapshotCopyRouter(base: router) : router,
                 datePicker: SharedCalendarDatePickerProvider(calendar: calendar, now: clock.now), calendar: base,
                 dictationState: { listening ? .listening(.pushToTalk, sessionID: UUID()) : .idle })
+            if options.editing != nil {
+                section.isEditingAvailable = { true }
+                router.deleteEvent = { [weak section] in section?.deleteEvent($0) }
+                router.editEvent = { [weak section] in section?.editEvent($0) }
+                router.duplicateEvent = { [weak section] in section?.duplicateEvent($0) }
+            }
             library.host.calendarCommand = { [weak section] command in section?.perform(command) }
             section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
             section.onSearchSubtitle = { [weak library] subtitle in
@@ -689,8 +698,8 @@
         static func section(of window: NSWindow) -> CalendarSection? { retained[ObjectIdentifier(window)]?.1 }
 
         /// Settings on its Calendar pane over a fixture section, with `authorization` for the access row.
-        static func settingsWindow(authorization: CalendarAccessState = .fullAccess) -> NSWindow {
-            let main = window(Options(authorization: authorization))
+        static func settingsWindow(authorization: CalendarAccessState = .fullAccess, editing: Bool? = nil) -> NSWindow {
+            let main = window(Options(authorization: authorization, editing: editing))
             guard let section = section(of: main) else { return main }
             let settings = SettingsFixtures.calendarAndAskWindow(calendar: section)
             retained[ObjectIdentifier(settings)] = retained[ObjectIdentifier(main)]
@@ -720,6 +729,33 @@
                 try await openDetails(of: .event(key), in: section)
                 return { section.popovers.dismissEventImmediately() }
             }
+        }
+
+        /// Opens the event editor or a question before a change (add-calendar-editing 1.18), then sets what the entry
+        /// shows; the cleanup answers Cancel and closes the editor. Nothing is written: the fixture cannot save.
+        static func editing(
+            _ open: @escaping @MainActor (CalendarSection) -> Void,
+            then change: @escaping @MainActor (CalendarEventEditorModel) -> Void = { _ in }
+        ) -> @MainActor (NSWindow) async throws -> (@MainActor () -> Void) {
+            { window in
+                let section = try await loaded(window)
+                open(section)
+                for _ in 0..<50 where !section.showsSheet || section.editor?.isLoadingDetail == true {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                guard section.showsSheet else { throw CalendarSnapshotError.popoverNotOpened }
+                if let editor = section.editor { change(editor) }
+                return {
+                    section.writer.answer(.cancel)
+                    section.closeEditor()
+                }
+            }
+        }
+
+        /// The last drawn occurrence of `itemID`, so a repeating event asks about "All Future Events".
+        static func key(_ itemID: String, in section: CalendarSection) -> OccurrenceKey {
+            section.model.occurrences.values.filter { $0.key.itemID == itemID }.max { $0.start < $1.start }?.key
+                ?? OccurrenceKey(itemID: itemID, instance: .single)
         }
 
         /// Asks for the selection's details as ⌘I does until its popover is open, for up to 5 s, and throws when it

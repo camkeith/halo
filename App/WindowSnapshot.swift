@@ -82,6 +82,14 @@
                 change(&options)
                 return options
             }
+            func editing(
+                _ name: String, allowed: Bool = true, _ open: @escaping @MainActor (CalendarSection) -> Void,
+                then change: @escaping @MainActor (CalendarEventEditorModel) -> Void = { _ in }
+            ) -> Entry {
+                Entry(
+                    name: name, make: { C.window(with { $0.editing = allowed }) },
+                    afterShow: C.editing(open, then: change), opensChild: false, settle: .seconds(1))
+            }
             typealias D = CalendarSnapshotData
             func at(_ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date { D.at(day, hour, minute) }
             let everything = D.events + D.statusEvents + D.moreEvents
@@ -203,6 +211,41 @@
                 section("calendar-home-mode-notice", with { $0.notice = .calendarMoved }),
                 Entry(name: "settings-calendar", make: { C.settingsWindow() }),
                 Entry(name: "settings-calendar-denied", make: { C.settingsWindow(authorization: .denied) }),
+                // Calendar changes, off in this build until a person has run the write probe (add-calendar-editing).
+                Entry(name: "settings-calendar-editing-on", make: { C.settingsWindow(editing: true) }),
+                editing("calendar-editing-consent", allowed: false) { $0.newEvent(at: at(8, 12)) },
+                editing("calendar-editor-new") { $0.newEvent(at: at(8, 12)) },
+                editing("calendar-editor-new-filled") {
+                    $0.newEvent(at: at(8, 12))
+                } then: { editor in
+                    editor.draft.title = "Lunch with Jon"
+                    editor.draft.location = "Nopa, 560 Divisadero St"
+                    editor.draft.notes = "Ask about the launch plan."
+                    editor.addAlert()
+                },
+                editing("calendar-editor-all-day") {
+                    $0.newEvent(at: at(8), allDay: true)
+                } then: { editor in
+                    editor.draft.title = "Team offsite"
+                    editor.addAlert()
+                },
+                editing("calendar-editor-problem") {
+                    $0.newEvent(at: at(8, 12))
+                } then: { editor in
+                    editor.setEnd(at(8, 11))
+                },
+                editing("calendar-editor-edit") { $0.editEvent(C.key("design-review", in: $0)) },
+                editing("calendar-editor-conflict") {
+                    $0.editEvent(C.key("design-review", in: $0))
+                } then: { editor in
+                    var newer = editor.base
+                    newer.title = "Design review with Jon"
+                    editor.draft.title = "Design review, part two"
+                    editor.conflicted(with: newer)
+                },
+                editing("calendar-delete-repeating") { $0.deleteEvent(C.key("standup", in: $0)) },
+                editing("calendar-delete-guests") { $0.deleteEvent(C.key("design-review", in: $0)) },
+                popover("calendar-popover-event-delete", with { $0.editing = true }, open: C.openEvent("dinner")),
                 popover("calendar-popover-own", open: C.openEvent("dinner")),
                 // Design review (Work) and the customer call (Team) overlap, so a week column at this width lists
                 // both as rows of one block (issue #201); each popover points at its own row.
@@ -770,6 +813,10 @@
             (
                 "floating-bar-meeting-panel-offer",
                 { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
+            ),
+            (
+                "notification-toast-calendar-deleted",
+                { featureToastWindow(CalendarToast(title: CalendarToastCopy.deleted, undo: {}).notice) }
             ),
             // Every meeting notice but the offer is a toast (#116).
             (
