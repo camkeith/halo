@@ -43,12 +43,12 @@ enum NoticeMapping {
         }
     }
 
-    /// The row for how a dictation ended; nil for an insert, a cancel or a discard. The store edition cannot see
+    /// The row for how a dictation ended; nil for an insert, a cancel, a discard or a command. The store edition cannot see
     /// whether a paste landed, so there the first few say where the words are (add-macos-testflight D3).
     static func notice(for outcome: DictationOutcome, context: Context = Context()) -> HaloNotice? {
         switch outcome {
         case .inserted(.unverified) where context.pasteNoticeDue: NoticeCatalog.pasteSent(saved: context.saved)
-        case .inserted, .cancelled, .discarded: nil
+        case .inserted, .cancelled, .discarded, .command: nil
         case .failed(let failure): notice(for: failure, context: context)
         }
     }

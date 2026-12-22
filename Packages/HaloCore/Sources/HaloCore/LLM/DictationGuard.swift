@@ -10,6 +10,8 @@ public struct DictationGuard: Sendable {
     public static let holdOver: Duration = .seconds(1)
 
     private var open: Set<UUID> = []
+    /// The latest end of a settled session's hold-over, also while another session is open.
+    private var ends: ContinuousClock.Instant?
     /// The instant the hold-over ends, once no session is open.
     public private(set) var releaseTime: ContinuousClock.Instant?
 
@@ -20,11 +22,14 @@ public struct DictationGuard: Sendable {
         releaseTime = nil
     }
 
-    public mutating func settled(session: UUID, at instant: ContinuousClock.Instant) {
+    /// A voice command settles with no hold-over, because its own rewrite starts then (add-voice-commands D3). It
+    /// never shortens the hold-over of a dictation that settled just before it.
+    public mutating func settled(
+        session: UUID, at instant: ContinuousClock.Instant, holdOver: Duration = Self.holdOver
+    ) {
         guard open.remove(session) != nil else { return }
-        if open.isEmpty {
-            releaseTime = instant + Self.holdOver
-        }
+        ends = max(ends ?? instant, instant + holdOver)
+        if open.isEmpty { releaseTime = ends }
     }
 
     public func isHeld(at instant: ContinuousClock.Instant) -> Bool {

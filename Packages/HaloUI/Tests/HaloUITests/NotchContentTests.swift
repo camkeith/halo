@@ -189,4 +189,20 @@ import Testing
         #expect(!layer.shadow.isHidden)
         #expect((layer.shadow.shadowPath?.boundingBoxOfPath.minY ?? 0) >= metrics.t - 0.001)
     }
+
+    /// The word takes the place of the destination in wings that are wide enough for it (add-voice-commands D14).
+    @Test func theCommandWordFitsItsWing() throws {
+        try HaloFonts.registerBundledFonts()
+        let word = NotchContentState(
+            metrics: metrics, shape: .compactCapture(hovered: false, command: true),
+            trailing: .text(FloatingBarModel.commandLabel))
+        let wing = NotchLayout.target(word.shape, metrics: metrics).w - metrics.n / 2
+        #expect(word.readyWingClearance + HaloTokens.Spacing.sm <= wing)
+        // A dictation's wings would leave the word no air.
+        let narrow = NotchLayout.target(.compactCapture(hovered: false), metrics: metrics).w - metrics.n / 2
+        #expect(word.readyWingClearance + HaloTokens.Spacing.sm > narrow)
+        // The dial has room for it as it is.
+        let dial = NotchLayout.target(.capturingDial, metrics: metrics).w - metrics.n / 2
+        #expect(word.readyWingClearance + HaloTokens.Spacing.sm <= dial)
+    }
 }

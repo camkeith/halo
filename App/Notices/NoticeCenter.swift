@@ -267,6 +267,12 @@ import QuartzCore
         post(notice)
     }
 
+    /// A voice command failed before it had words: the dictation row for that failure, with the last dictation's own
+    /// notice actions left as they are (add-voice-commands D2).
+    func commandFailed(_ failure: DictationFailure, context: NoticeMapping.Context) {
+        post(NoticeMapping.notice(for: failure, context: context))
+    }
+
     /// Paste Last's write was rejected. No session settled, so the session state stays; the same row posts again for
     /// each attempt, which renews the toast and repeats its announcement.
     func pasteLastRejected(_ failure: DictationFailure, sessionID: UUID?) {
