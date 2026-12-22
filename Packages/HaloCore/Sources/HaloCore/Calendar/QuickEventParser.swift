@@ -100,7 +100,9 @@ public enum QuickEventParser {
                 let start = resolver.resolve(left, now: now, preference: .upcoming), start.hasTime
             else { continue }
             let day = resolver.calendar.startOfDay(for: start.date)
-            guard let time = resolver.resolveTime(right), var end = resolver.calendar.date(time, on: day) else { continue }
+            guard let time = resolver.resolveTime(right), var end = resolver.calendar.date(time, on: day) else {
+                continue
+            }
             if end <= start.date { end = end.addingTimeInterval(12 * 3600) }
             if end <= start.date { end = end.addingTimeInterval(12 * 3600) }
             guard end > start.date else { continue }

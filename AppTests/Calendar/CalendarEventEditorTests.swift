@@ -77,10 +77,12 @@ import Testing
 
     @Test func theFooterNamesWhereTheEventGoes() {
         #expect(editor().footer == "Saves to iCloud · Work")
-        #expect(editor(calendars: [Self.info("Work", account: "Google", type: .calDAV)]).footer
-            == "Saves to Google · Work")
-        #expect(editor(calendars: [Self.info("Work", account: "Local", type: .local)]).footer
-            == "Saves on this Mac · Work")
+        #expect(
+            editor(calendars: [Self.info("Work", account: "Google", type: .calDAV)]).footer
+                == "Saves to Google · Work")
+        #expect(
+            editor(calendars: [Self.info("Work", account: "Local", type: .local)]).footer
+                == "Saves on this Mac · Work")
     }
 
     @Test func aBadLinkKeepsTheTextAndStopsSave() {

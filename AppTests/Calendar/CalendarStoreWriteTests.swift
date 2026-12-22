@@ -14,7 +14,8 @@ import Testing
         let store: CalendarStore
     }
 
-    private func fixture(_ events: [FakeCalendarDatabase.Event], calendars: [EventKitCalendarFields]? = nil) -> Fixture {
+    private func fixture(_ events: [FakeCalendarDatabase.Event], calendars: [EventKitCalendarFields]? = nil) -> Fixture
+    {
         let database = FakeCalendarDatabase(calendars: calendars ?? [FakeCalendar.work])
         database.add(events)
         let backend = FakeCalendarBackend(database: database)

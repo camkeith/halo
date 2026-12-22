@@ -230,7 +230,8 @@ struct CalendarWriterEnvironment {
         }
         // Splitting a series from a later occurrence cannot be put back (D10).
         let undoable = span == .this || first
-        let inverseSpan: CalendarSpan = change.changedFields.contains(.recurrence) && to.recurrence != nil
+        let inverseSpan: CalendarSpan =
+            change.changedFields.contains(.recurrence) && to.recurrence != nil
             ? .future : span
         let name = moved ? "Move Event" : "Change Event"
         let record = remember(occurrence)
@@ -276,10 +277,14 @@ struct CalendarWriterEnvironment {
         let record = remember(occurrence)
         let entry = schedule(record, span: span)
         let token = registerDelete(entry)
-        post(CalendarToastCopy.deleted, detail: nil, action: token.map { token in { [weak self] in
-            self?.removeUndo(token)
-            self?.cancel(entry)
-        } })
+        post(
+            CalendarToastCopy.deleted, detail: nil,
+            action: token.map { token in
+                { [weak self] in
+                    self?.removeUndo(token)
+                    self?.cancel(entry)
+                }
+            })
         return .saved
     }
 
@@ -572,11 +577,15 @@ struct CalendarWriterEnvironment {
         _ title: String, detail: String?, token: UndoToken?, step: @escaping @MainActor () -> Step,
         record: @escaping @MainActor () -> Record
     ) {
-        post(title, detail: detail, action: token.map { token in { [weak self] in
-            guard let self else { return }
-            removeUndo(token)
-            perform(step(), record())
-        } })
+        post(
+            title, detail: detail,
+            action: token.map { token in
+                { [weak self] in
+                    guard let self else { return }
+                    removeUndo(token)
+                    perform(step(), record())
+                }
+            })
     }
 
     private func fail(_ error: CalendarWriteError, action: CalendarLogLine.Action) -> CalendarSaveOutcome {
