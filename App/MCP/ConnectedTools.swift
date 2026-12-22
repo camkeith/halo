@@ -468,7 +468,7 @@ import Observation
 
     /// Quit. No program is left after it.
     func quit() {
-        for session in sessions.values { (session.transport as? MCPProgram)?.closeNow() }
+        for session in sessions.values { session.transport.closeNow() }
         sessions = [:]
     }
 

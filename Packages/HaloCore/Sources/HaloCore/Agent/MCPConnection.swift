@@ -39,10 +39,13 @@ public protocol MCPTransport: Sendable {
     func close(headers: [String: String]) async
     /// Nothing can be sent any more, such as after a program ended by itself.
     var isOver: Bool { get }
+    /// Quit: leaves nothing running and does not wait for the far side.
+    func closeNow()
 }
 
 extension MCPTransport {
     public var isOver: Bool { false }
+    public func closeNow() {}
 }
 
 /// One live session with one server: connect, list, call, close (add-agent-tools D12). It owns no network code and no

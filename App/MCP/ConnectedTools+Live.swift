@@ -15,28 +15,45 @@ extension ConnectedTools {
                 program: { program($0, variables: $1, egress: egress, library: library) }))
     }
 
-    private static func program(
-        _ server: MCPServerRecord, variables: [MCPSecret.Variable], egress: ModelEgressPolicy, library: URL
-    ) -> MCPProgram {
-        let environment = MCPProgramPlan.environment(
-            owner: Dictionary(variables.map { ($0.name, $0.value) }) { _, last in last },
-            inherited: ProcessInfo.processInfo.environment,
-            folder: (server.address as NSString).deletingLastPathComponent)
-        // Halo's whole folder, with its models and recovery file, and not only the library in it.
-        let store = library.lastPathComponent == "HaloData.noindex" ? library.deletingLastPathComponent() : library
-        let closed = MCPProgramPlan.closedFolders(
-            store: store.path(percentEncoded: false), home: NSHomeDirectory()
-        ).map(resolved)
-        return MCPProgram(egress: egress) { events in
-            guard
-                ConnectedToolsOffer.programs(
-                    macOS: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
-            else { throw MCPFailure.notStarted }
-            return try MCPChild(
-                program: server.address, arguments: server.arguments, environment: environment,
-                profile: MCPProgramPlan.sandboxProfile(closed: closed), events: events)
+    #if HALO_APP_STORE
+        /// The store's sandbox starts no programs, and the function that takes Halo's permissions from one is private to
+        /// macOS, so none of that code is in the store edition. Settings does not offer programs there either.
+        private static func program(
+            _ server: MCPServerRecord, variables: [MCPSecret.Variable], egress: ModelEgressPolicy, library: URL
+        ) -> any MCPTransport { NoPrograms() }
+
+        private nonisolated struct NoPrograms: MCPTransport {
+            func exchange<Value: Sendable>(
+                _ message: MCPOutgoing, headers: [String: String],
+                read: @escaping @Sendable (MCPAnswer) async throws -> Value
+            ) async throws -> Value { throw MCPFailure.notStarted }
+            func respond(_ body: Data, headers: [String: String]) async {}
+            func close(headers: [String: String]) async {}
         }
-    }
+    #else
+        private static func program(
+            _ server: MCPServerRecord, variables: [MCPSecret.Variable], egress: ModelEgressPolicy, library: URL
+        ) -> any MCPTransport {
+            let environment = MCPProgramPlan.environment(
+                owner: Dictionary(variables.map { ($0.name, $0.value) }) { _, last in last },
+                inherited: ProcessInfo.processInfo.environment,
+                folder: (server.address as NSString).deletingLastPathComponent)
+            // Halo's whole folder, with its models and recovery file, and not only the library in it.
+            let store = library.lastPathComponent == "HaloData.noindex" ? library.deletingLastPathComponent() : library
+            let closed = MCPProgramPlan.closedFolders(
+                store: store.path(percentEncoded: false), home: NSHomeDirectory()
+            ).map(resolved)
+            return MCPProgram(egress: egress) { events in
+                guard
+                    ConnectedToolsOffer.programs(
+                        macOS: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+                else { throw MCPFailure.notStarted }
+                return try MCPChild(
+                    program: server.address, arguments: server.arguments, environment: environment,
+                    profile: MCPProgramPlan.sandboxProfile(closed: closed), events: events)
+            }
+        }
+    #endif
 
     /// The path as the kernel sees it: a rule over a link would close nothing. A folder that is not there yet keeps
     /// its name below the part that is.
