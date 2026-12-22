@@ -25,6 +25,7 @@ extension SettingsWindowTests {
         #expect(state.askWhenCallStarts)
         #expect(state.autoStopSilence)
         #expect(state.consentReminder)
+        #expect(state.separateSpeakers)
         #expect(state.meetingAudio == .init(words: "Not set up", status: .info, action: .turnOn))
         #expect(state.calendar == .init(words: "Not set up", status: .info, action: .allow))
         #expect(
@@ -57,13 +58,21 @@ extension SettingsWindowTests {
     /// Spec "Models missing".
     @Test func meetingModelsMissing() {
         let state = SettingsFixtures.meetingsState(installed: false)
-        #expect(state.models.map(\.name) == ["Silero VAD", "LocalVQE"])
-        #expect(state.models.map(\.role) == ["Finds speech for auto-stop", "Removes echo on speakers"])
-        #expect(state.models.map(\.size) == ["1 MB", "20 MB"])
+        #expect(state.models.map(\.name) == ["Silero VAD", "LocalVQE", "Speaker separation"])
+        #expect(
+            state.models.map(\.role) == [
+                "Finds speech for auto-stop", "Removes echo on speakers", "Tells speakers apart",
+            ])
+        #expect(
+            state.models.map(\.waitsFor) == [
+                "Stop after silence waits for it.", "Echo removal waits for it.", "Speaker names wait for it.",
+            ])
+        #expect(state.models.map(\.size) == ["1 MB", "20 MB", "22 MB"])
         #expect(state.models.allSatisfy { $0.phase == .missing })
         #expect(MeetingModelRow.download == "Download")
         #expect(MeetingModelRow.source == "Downloads from huggingface.co")
         #expect(state.silenceFootnoteLine == "Needs the voice detector (1 MB). Download")
+        #expect(state.speakersFootnoteLine == "Needs the speaker model (22 MB). Download")
     }
 
     /// Spec "Models installed".
@@ -74,6 +83,7 @@ extension SettingsWindowTests {
             #expect(row.phase == .ready(hallmark: LedgerRow.hallmark(for: spec)))
         }
         #expect(state.silenceFootnote == nil)
+        #expect(state.speakersFootnote == nil)
     }
 
     /// Spec "Shorten retention": the question names how many meetings lose audio; Delete Now runs the sweep.

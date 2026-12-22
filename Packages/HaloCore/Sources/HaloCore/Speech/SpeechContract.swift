@@ -212,11 +212,16 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
     /// Asks a `history` session for word times (add-transcript-player D4). The service ignores it on `dictation` and
     /// `alwaysOn` sessions, so their path and reply never change. An older payload without it decodes as false.
     public var wordTimes: Bool
+    /// Asks a `meetingRepass` session to tell the track's speakers apart (add-meeting-speakers D4, D11). The app sets
+    /// it only for a meeting whose `compares_voices` is set; the service ignores it on other kinds and returns no
+    /// speakers when the model is not installed. Nil from an older client.
+    public var separateSpeakers: Bool?
 
     public init(
         sessionID: UUID, language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         preferredEngine: SpeechEngineID? = nil, wordTimes: Bool = false, track: MeetingTrack? = nil,
-        echoReference: Bool? = nil, speakerRanges: [MeetingTimeRange]? = nil, gatedRanges: [MeetingTimeRange]? = nil
+        echoReference: Bool? = nil, speakerRanges: [MeetingTimeRange]? = nil, gatedRanges: [MeetingTimeRange]? = nil,
+        separateSpeakers: Bool? = nil
     ) {
         self.sessionID = sessionID
         self.language = language
@@ -227,6 +232,7 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
         self.speakerRanges = speakerRanges
         self.gatedRanges = gatedRanges
         self.wordTimes = wordTimes
+        self.separateSpeakers = separateSpeakers
     }
 
     public init(from decoder: Decoder) throws {
@@ -240,6 +246,7 @@ public struct SpeechSessionRequest: Codable, Sendable, Equatable {
         speakerRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .speakerRanges)
         gatedRanges = try container.decodeIfPresent([MeetingTimeRange].self, forKey: .gatedRanges)
         wordTimes = try container.decodeIfPresent(Bool.self, forKey: .wordTimes) ?? false
+        separateSpeakers = try container.decodeIfPresent(Bool.self, forKey: .separateSpeakers)
     }
 }
 
@@ -339,12 +346,26 @@ public struct LiveTranscriptSegment: Codable, Sendable, Equatable {
     public var endMilliseconds: Int
     public var text: String
     public var gated: Bool
+    /// The segment's speaker, an index into `MeetingTranscript.speakers` (add-meeting-speakers D4); nil when no speaker
+    /// was placed, on live updates, and from an older service.
+    public var speaker: Int?
 
-    public init(startMilliseconds: Int, endMilliseconds: Int, text: String, gated: Bool = false) {
+    public init(startMilliseconds: Int, endMilliseconds: Int, text: String, gated: Bool = false, speaker: Int? = nil) {
         self.startMilliseconds = startMilliseconds
         self.endMilliseconds = endMilliseconds
         self.text = text
         self.gated = gated
+        self.speaker = speaker
+    }
+}
+
+/// One speaker a meeting pass told apart (add-meeting-speakers D4, D12): only how long they spoke. No voice summary
+/// ever crosses XPC.
+public struct SeparatedSpeaker: Codable, Sendable, Equatable {
+    public var speechMilliseconds: Int
+
+    public init(speechMilliseconds: Int) {
+        self.speechMilliseconds = speechMilliseconds
     }
 }
 
@@ -377,16 +398,21 @@ public struct MeetingTranscript: Codable, Sendable, Equatable {
     public var audioMilliseconds: Int
     public var decodeMilliseconds: Int
     public var echoNotRemoved: Bool
+    /// The speakers told apart, in order of first speech (add-meeting-speakers D4); nil when separation did not run
+    /// (not asked, no model, a failure, a track over 4 hours) or an older service replied. Each segment's `speaker`
+    /// indexes it.
+    public var speakers: [SeparatedSpeaker]?
 
     public init(
         segments: [LiveTranscriptSegment], engine: SpeechEngineID, audioMilliseconds: Int, decodeMilliseconds: Int,
-        echoNotRemoved: Bool = false
+        echoNotRemoved: Bool = false, speakers: [SeparatedSpeaker]? = nil
     ) {
         self.segments = segments
         self.engine = engine
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
         self.echoNotRemoved = echoNotRemoved
+        self.speakers = speakers
     }
 }
 

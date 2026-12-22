@@ -82,7 +82,8 @@ import Testing
         #expect(
             step.state.paragraph
                 == "Halo records your microphone and the call's audio on this Mac. Some places require everyone's "
-                + "consent before you record a call, including several US states. Let people know.")
+                + "consent before you record a call, including several US states. Let people know. If you download "
+                + "the speaker model, Halo also tells people apart by their voices. Tell them that too.")
         #expect(step.state.primaryTitle == "Continue")
         #expect(!step.state.showsRows)
 

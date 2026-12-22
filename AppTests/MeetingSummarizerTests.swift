@@ -131,7 +131,7 @@ import Testing
                 record: record, activity: nil, failure: nil, tooShort: false,
                 machine: .init(
                     model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B],
-                    memoryBytes: 32 << 30, freeBytes: 0), othersName: "Others", defaultTemplate: .general)
+                    memoryBytes: 32 << 30, freeBytes: 0), speakers: .init(), defaultTemplate: .general)
         }
         let written = page(try #require(try await rig.temporary.store.meetingSummary(meetingID: id)))
         #expect(written.content?.isEmpty == false && !written.canSummarize)
@@ -141,6 +141,55 @@ import Testing
         #expect(stale.content != nil && stale.notice?.button == .openModels)
         #expect(stale.notice?.text == "The transcript or a name changed after this summary was written.")
         #expect(stale.notice?.detail?.hasPrefix("Qwen3.5-4B isn't accurate enough") == true)
+    }
+
+    /// Once the call audio has speakers, its renamed label could stand for just one of them: the transcript reads
+    /// "Others" for an unnamed call line, so the summary is written with "Others" and not the old label, and each
+    /// citation reads the label its line shows now.
+    @Test func aSeparatedCallUsesTheLabelsTheTranscriptShows() async throws {
+        let rig = try await Rig([.reply(Self.reply)])
+        let store = rig.temporary.store
+        let id = try await rig.meeting()
+        _ = try await store.renameOthersSpeaker(id: id, label: "Jon", at: Self.date)
+        let others = try #require(try await store.meetingSummaryInput(id: id)).segments.filter { $0.track == .others }
+        try await store.replaceSegments(
+            meetingID: id, track: .others,
+            with: others.map { MeetingSegmentDraft(startMs: $0.startMs, endMs: $0.endMs, text: $0.text, speaker: 0) },
+            engine: "parakeetUltra", ms: 1)
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        let prompt = try #require(rig.service.requests.first).messages.map(\.content).joined(separator: "\n")
+        #expect(prompt.contains("Others: We agreed") && !prompt.contains("Jon:"))
+        let record = try #require(try await store.meetingSummary(meetingID: id))
+        func quotes() async throws -> [String] {
+            let speakers = MeetingSummaryMapping.Speakers(
+                speakers: try await store.meetingSpeakers(id: id).map(MeetingPageModel.speaker), callLabel: "Jon")
+            return MeetingSummaryMapping.content(
+                record, speakers: speakers, timeZone: .gmt, locale: Locale(identifier: "en_US")
+            ).overview.flatMap(\.anchors).compactMap(\.quote)
+        }
+        #expect(try await quotes().first?.hasPrefix("\u{2068}Others\u{2069}: We agreed") == true)
+        let speaker = try #require(try await store.meetingSpeakers(id: id).first?.id)
+        try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Cameron"], at: Self.date)
+        #expect(try await quotes().first?.hasPrefix("\u{2068}Cameron\u{2069}: We agreed") == true)
+        // A call that was never separated keeps its renamed label.
+        let plain = try await unseparatedQuotes(of: rig.meeting(), renamed: "Jon", rig)
+        #expect(plain.first?.hasPrefix("\u{2068}Jon\u{2069}: We agreed") == true)
+    }
+
+    private func unseparatedQuotes(of id: String, renamed label: String, _ rig: Rig) async throws -> [String] {
+        let store = rig.temporary.store
+        _ = try await store.renameOthersSpeaker(id: id, label: label, at: Self.date)
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: [.init(kind: .overview, text: "The launch moves.", segmentIDs: [input.segments[0].id])]),
+            for: input, at: Self.date)
+        let record = try #require(try await store.meetingSummary(meetingID: id))
+        return MeetingSummaryMapping.content(
+            record, speakers: .init(callLabel: label), timeZone: .gmt, locale: Locale(identifier: "en_US")
+        ).overview.flatMap(\.anchors).compactMap(\.quote)
     }
 
     @Observable @MainActor final class Switch {
@@ -478,7 +527,7 @@ import Testing
         let editor = MeetingSummaryEditor(store: store, undoManager: { manager })
         func content() async throws -> MeetingSummaryViewState.Content {
             MeetingSummaryMapping.content(
-                try #require(try await store.meetingSummary(meetingID: id)), othersName: "Others", timeZone: .gmt,
+                try #require(try await store.meetingSummary(meetingID: id)), speakers: .init(), timeZone: .gmt,
                 locale: Locale(identifier: "en_US"))
         }
         func wait(added: Int, suggested: Int) async throws {
@@ -515,7 +564,7 @@ import Testing
             MeetingSummaryMapping.state(
                 record: record, activity: activity, failure: failure, tooShort: short,
                 machine: .init(model: model, choices: choices, memoryBytes: gigabytes << 30, freeBytes: free),
-                othersName: "Others", defaultTemplate: .general)
+                speakers: .init(), defaultTemplate: .general)
         }
         #expect(state().notice?.button == .summarize && state().canSummarize)
         #expect(state(short: true).notice?.text == "Too little was said to summarize.")
@@ -577,7 +626,7 @@ import Testing
         func written() async throws -> MeetingSummaryViewState.Content {
             let record = try #require(try await rig.temporary.store.meetingSummary(meetingID: id))
             return MeetingSummaryMapping.content(
-                record, othersName: "Others", timeZone: .gmt, locale: Locale(identifier: "en_US"))
+                record, speakers: .init(), timeZone: .gmt, locale: Locale(identifier: "en_US"))
         }
         // A suggestion nobody added is in neither file.
         let suggested = try await written()
@@ -594,7 +643,7 @@ import Testing
         let content = try await written()
         let text = MeetingExport.markdown(state, summary: content)
         #expect(text.hasPrefix("# Planning\n"))
-        #expect(text.contains("- [ ] Send the budget to the team (Me) [0:06](#^t-"))
+        #expect(text.contains("- [ ] Send the budget to the team (\u{2068}Me\u{2069}) [0:06](#^t-"))
         #expect(text.contains(##"\[link\](http://x) and \<b>bold\</b> \# heading"##))
         // Every link has its block.
         let links = text.matches(of: /\(#(\^t-[a-z0-9-]+)\)/).map { String($0.1) }

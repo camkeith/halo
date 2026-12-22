@@ -392,12 +392,15 @@ struct FakeStore {
         specs = [.ultra: spec("ultra"), .parakeetV2: spec("v2")]
         voiceSpec = spec("silero")
         echoSpec = spec("localvqe")
+        separationSpec = spec("speakers")
         cleanupSpec = spec("s1", Self.cleanupContents)
     }
 
     /// Stand-ins for the Silero VAD and LocalVQE pins.
     let voiceSpec: ModelSpec
     let echoSpec: ModelSpec
+    /// Stand-in for the speaker separation pin (add-meeting-speakers).
+    let separationSpec: ModelSpec
 
     /// Writes a meeting model's files into its install directory.
     func install(_ spec: ModelSpec) throws {
@@ -694,5 +697,35 @@ final class FakeCleanupModel: CleanupModel {
     func generate(_ request: CleanupModelRequest) async -> CleanupModelReply {
         requests.withLock { $0.append(request) }
         return reply
+    }
+}
+
+/// A speaker separation that returns fixed turns, or, with `waitsForCancel`, runs until its gate is cancelled
+/// (add-meeting-speakers D3, D4). Records the sample count of each run.
+final class FakeSeparation: SpeakerSeparation {
+    struct Calls {
+        var sampleCounts: [Int] = []
+        var sawCancel = false
+        var ended = false
+    }
+
+    let calls = Mutex(Calls())
+    let waitsForCancel: Bool
+    let result: @Sendable ([Int16]) throws -> [SpeakerTurn]
+
+    init(waitsForCancel: Bool = false, result: @escaping @Sendable ([Int16]) throws -> [SpeakerTurn] = { _ in [] }) {
+        self.waitsForCancel = waitsForCancel
+        self.result = result
+    }
+
+    func turns(in samples: [Int16], gate: SeparationGate) async throws -> [SpeakerTurn] {
+        calls.withLock { $0.sampleCounts.append(samples.count) }
+        defer { calls.withLock { $0.ended = true } }
+        if waitsForCancel {
+            while !gate.isCancelled { try await Task.sleep(for: .milliseconds(5)) }
+            calls.withLock { $0.sawCancel = true }
+            throw CancellationError()
+        }
+        return try result(samples)
     }
 }

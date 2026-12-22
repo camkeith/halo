@@ -670,7 +670,7 @@ public struct NotchContentView: View {
 }
 
 /// The notch's icon button (D10, D12): 28 × 28 (40 × 28 for the primary), radius 8. Glyph ink-2 on `sunken`,
-/// hovered ink on `sidebar-selection`; the primary on graphite with an `on-graphite` glyph; pressed (or
+/// hovered ink on `dial-hover`; the primary on graphite with an `on-graphite` glyph; pressed (or
 /// latched, Recent while the hub is open) `control-pressed`; disabled ink-3. No scale, glow or gold.
 struct NotchIconButtonStyle: ButtonStyle {
     var primary: Bool
@@ -704,7 +704,7 @@ struct NotchIconButtonStyle: ButtonStyle {
     private func well(pressed: Bool) -> ColorToken {
         if pressed, enabled { return HaloTokens.Color.controlPressed }
         if primary, enabled { return hovered ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite }
-        return hovered && enabled ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken
+        return hovered && enabled ? HaloTokens.Color.dialHover : HaloTokens.Color.sunken
     }
 }
 

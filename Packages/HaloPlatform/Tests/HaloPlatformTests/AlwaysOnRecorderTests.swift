@@ -867,16 +867,21 @@ import Testing
         rig.tape.quiet(35)
         try await rig.recorder.start()
         let continuation = rig.source.state.withLock { $0.continuation }
+        let sink = rig.sink
+        let recorder = rig.recorder
+        // A second at a time with a settle between: all 46 at once could run 30 s of input ahead of the detector's
+        // replies under load, which the recorder takes for a lost service.
         for second in 0..<46 {
             continuation?.yield(
                 TimedChunk(
                     samples: rig.tape.samples((second * Self.rate)..<((second + 1) * Self.rate)),
                     hostTime: Self.host(Double(second))))
+            await recorder.settled()
         }
-        let sink = rig.sink
-        let recorder = rig.recorder
+        // The source's chunks reach the recorder on its own task, so this polls, for as long as the load needs.
+        let deadline = ContinuousClock.now + waitLimit(.seconds(20))
         var done = false
-        for _ in 0..<500 where !done {
+        while !done, ContinuousClock.now < deadline {
             await recorder.settled()
             done = await sink.shape.contains(.endPiece)
             if !done { try await Task.sleep(for: .milliseconds(10)) }

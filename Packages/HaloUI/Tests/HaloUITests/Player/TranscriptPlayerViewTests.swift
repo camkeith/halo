@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -29,6 +30,26 @@ import Testing
         view.update(state: TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, speedNotch: 4))
         #expect(view.playButton.accessibilityLabel() == "Pause dictation")
         #expect(view.speedChip.accessibilityValue() as? String == "1.5x")
+    }
+
+    /// The SwiftUI row reports each position, so a meeting's transcript can follow (add-meeting-replay).
+    @Test func theSwiftUIRowReportsItsPosition() throws {
+        let source = FakePlaybackSource()
+        source.playbackPosition = 3
+        var frames: [Double] = []
+        let host = NSHostingView(
+            rootView: TranscriptPlayerRow(
+                state: TranscriptPlayerState(id: "a", duration: 12), actions: TranscriptPlayerActions(), source: source,
+                onFrame: { frames.append($0) }))
+        host.frame = NSRect(x: 0, y: 0, width: 500, height: 80)
+        host.layoutSubtreeIfNeeded()
+        #expect(frames.last == 3)
+        func player(in view: NSView) -> TranscriptPlayerView? {
+            (view as? TranscriptPlayerView) ?? view.subviews.lazy.compactMap(player).first
+        }
+        source.playbackPosition = 4
+        try #require(player(in: host)).refreshPosition()
+        #expect(frames.last == 4)
     }
 
     @Test func theClockRunsOnlyWhilePlaying() {

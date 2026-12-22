@@ -129,8 +129,19 @@ public protocol EchoStream: Sendable {
     func flush() async throws -> [Float]
 }
 
+/// A loaded speaker separation model (add-meeting-speakers D1 to D3). Each call is one run over one track.
+public protocol SpeakerSeparation: Sendable {
+    /// The speaker turns of `samples` (16 kHz mono), in time order, with speakers numbered from 0 in order of first
+    /// speech. Every read of the audio waits while `gate` holds, and throws `CancellationError` once it is cancelled.
+    /// No voice summary leaves the call (D12).
+    func turns(in samples: [Int16], gate: SeparationGate) async throws -> [SpeakerTurn]
+}
+
 /// Loads a Parakeet model from a verified install directory.
 public typealias ParakeetLoader = @Sendable (URL, SpeechEngineID) async throws -> any ParakeetRunner
+
+/// Loads the speaker separation model from a verified install directory (add-meeting-speakers D2).
+public typealias SpeakerSeparationLoader = @Sendable (URL) async throws -> any SpeakerSeparation
 
 /// Loads the voice detector or the echo canceller from a verified install directory.
 public typealias VoiceActivityLoader = @Sendable (URL) async throws -> any VoiceActivityDetector
