@@ -131,6 +131,33 @@ import Testing
         #expect(try await rig.body(session.noteID) == "draft")
     }
 
+    /// The calendar's waiting delete is written first, and the notes question still follows it (add-calendar-editing D9).
+    @Test func theNotesQuestionFollowsAWaitingCalendarDelete() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        _ = try await makeQuitSaveFail(in: rig)
+        let calendar = CalendarWriterFixture([
+            FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 9)))
+        ])
+        await calendar.writer.delete(try await calendar.first())
+        var titlesWhenAsked: [String]?
+        let notes = NoteTermination(
+            coordinator: rig.coordinator, showProgress: { _ in },
+            chooseAfterFailure: {
+                titlesWhenAsked = calendar.titles
+                return .cancel
+            })
+        var replies: [Bool] = []
+        let answer = QuitAnswer(queue: nil) { replies.append($0) }
+        let reply = QuitAfterInsertions.questions(
+            ask: nil, calendar: CalendarTermination(writer: calendar.writer), notes: notes, answer: answer)
+        #expect(reply == .terminateLater)
+        try await waitForCondition { !replies.isEmpty }
+        #expect(replies == [false])
+        #expect(titlesWhenAsked == [])
+        calendar.gate.fire()
+    }
+
     /// The notes failure's Cancel answers through the quit's answer (`QuitAfterInsertions.questions`), so an insertion
     /// refused during the quit's wait settles; Quit Without Saving quits and leaves it waiting (notes audit 1).
     @Test(arguments: [false, true]) func theFailedQuitSaveAnswersThroughTheQuitAnswer(discard: Bool) async throws {

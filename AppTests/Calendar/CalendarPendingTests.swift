@@ -87,6 +87,18 @@ import Testing
         #expect(await service.searchEvents(in: week)?.occurrences.map(\.key.itemID) == left)
     }
 
+    @Test @MainActor func losingAccessEmptiesTheOverlay() async {
+        let database = FakeCalendarDatabase()
+        let service = CalendarService(store: CalendarStore(backend: FakeCalendarBackend(database: database)))
+        await service.checkAccess()
+        let event = occurrence("a", day: 8)
+        service.updatePending { $0.set(.init(original: event, after: 1), for: event.key) }
+        #expect(!service.pending.isEmpty)
+        database.setAuthorization(.denied)
+        await service.checkAccess()
+        #expect(service.pending.isEmpty)
+    }
+
     @Test @MainActor func theDraftIsDrawnOnTheGridOnly() async {
         let service = CalendarService(store: CalendarStore(backend: FakeCalendarBackend()))
         var draft = occurrence("a", day: 8)

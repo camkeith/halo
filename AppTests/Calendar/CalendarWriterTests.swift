@@ -380,6 +380,53 @@ final class CalendarWaitGate: Sendable {
         #expect(!fixture.undo.canUndo)
     }
 
+    @Test func allEventsFromTheFirstOccurrenceCanBeUndoneTogether() async throws {
+        let fixture = CalendarWriterFixture(
+            FakeCalendar.weekly("s", starts: [FakeCalendar.date(7, 9), FakeCalendar.date(9, 9)]))
+        let first = try await fixture.first()
+        let from = CalendarEventDraft(occurrence: first)
+        var to = from
+        to.title = "Retro"
+        let saving = Task { await fixture.writer.save(first, from: from, to: to) }
+        try #require(
+            await eventually {
+                fixture.writer.prompt == .changeRepeating(first: true, guests: false, seriesOnly: false)
+            })
+        fixture.writer.answer(.futureEvents)
+        #expect(await saving.value == .saved)
+        #expect(fixture.titles == ["Retro", "Retro"])
+        #expect(fixture.undo.undoActionName == "Change Event")
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.titles == ["Standup", "Standup"])
+    }
+
+    /// One question, also for a repeating event with guests, and Cancel writes nothing.
+    @Test(arguments: [false, true]) func anEventWithGuestsAsksOnceBeforeAChange(repeats: Bool) async throws {
+        var events = FakeCalendar.weekly("s", starts: [FakeCalendar.date(7, 9), FakeCalendar.date(9, 9)])
+        for index in events.indices { events[index].fields.hasAttendees = true }
+        let fixture = CalendarWriterFixture(repeats ? events : [single(guests: true)])
+        let event = try await fixture.first()
+        let from = CalendarEventDraft(occurrence: event)
+        var to = from
+        to.title = "Retro"
+        let question: CalendarEditPrompt =
+            repeats ? .changeRepeating(first: true, guests: true, seriesOnly: false) : .guests(deleting: false)
+        let cancelled = Task { await fixture.writer.save(event, from: from, to: to) }
+        try #require(await eventually { fixture.writer.prompt == question })
+        fixture.writer.answer(.cancel)
+        #expect(await cancelled.value == .cancelled)
+        #expect(fixture.backend.writes.isEmpty)
+
+        let saved = Task { await fixture.writer.save(event, from: from, to: to) }
+        try #require(await eventually { fixture.writer.prompt == question })
+        fixture.writer.answer(repeats ? .thisEvent : .confirm)
+        #expect(await saved.value == .saved)
+        #expect(fixture.writer.prompt == nil)
+        #expect(fixture.titles.first == "Retro")
+        #expect(fixture.backend.writes.count == 1)
+    }
+
     @Test func turningEditingOffAndLosingAccessClearUndo() async throws {
         let fixture = CalendarWriterFixture([single("b", hour: 11)])
         await fixture.writer.create(fixture.draft())
