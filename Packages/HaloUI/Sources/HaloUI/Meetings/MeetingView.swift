@@ -165,9 +165,6 @@ public struct MeetingView: View {
     @State private var width: CGFloat = 0
     @State private var height: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
-    /// Where the last jump put its line, on macOS 26 only: there SwiftUI takes the place from the page's own
-    /// `scrollPosition` and not from the jump, and without one scrolls just until the line shows.
-    @State private var jumpAnchor: UnitPoint?
     /// The transcript takes keyboard focus when the page opens, so the inline title is never put into editing with
     /// its text selected; the arrow and page keys scroll the transcript.
     @FocusState private var transcriptFocused: Bool
@@ -215,12 +212,6 @@ public struct MeetingView: View {
         actions.summary(.play(anchor))
     }
 
-    /// Goes to a row at once, also to one that is not built.
-    private func jump(to rowID: String, anchor: UnitPoint) {
-        if #unavailable(macOS 27.0) { jumpAnchor = anchor }
-        position.scrollTo(id: rowID, anchor: anchor)
-    }
-
     public var body: some View {
         page
             .task(id: citedRowID) {
@@ -229,12 +220,12 @@ public struct MeetingView: View {
                 guard !Task.isCancelled else { return }
                 shownCitation = citedRowID
                 replay?.holdTarget()
-                jump(to: citedRowID, anchor: .center)
+                position.scrollTo(id: citedRowID, anchor: .center)
             }
             .background {
                 if let replay {
                     FollowPlayback(
-                        replay: replay, showsTranscript: !showsSummary, jump: jump,
+                        replay: replay, showsTranscript: !showsSummary, position: $position,
                         takeFocus: { transcriptFocused = true })
                 }
             }
@@ -296,7 +287,7 @@ public struct MeetingView: View {
             }
         }
         .onChange(of: offersRoom) { _, offers in if offers { chapterRoom = true } }
-        .scrollPosition($position, anchor: jumpAnchor)
+        .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
         .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
@@ -904,7 +895,7 @@ private struct TimeButtonBody: View {
 private struct FollowPlayback: View {
     let replay: MeetingReplayReader
     let showsTranscript: Bool
-    let jump: (_ rowID: String, _ anchor: UnitPoint) -> Void
+    @Binding var position: ScrollPosition
     let takeFocus: () -> Void
 
     var body: some View {
@@ -914,7 +905,8 @@ private struct FollowPlayback: View {
             .onChange(of: replay.target) { _, target in
                 guard let target, showsTranscript, replay.isFollowing, !replay.scroll(to: target) else { return }
                 // Not animated: SwiftUI goes back to where its animation went when anything else moves the page.
-                jump("row:" + target.lineID, target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
+                position.scrollTo(
+                    id: "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
             }
             .onChange(of: replay.focusRequests) { takeFocus() }
     }

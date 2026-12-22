@@ -505,8 +505,9 @@ import Testing
 
     private static let long = segments((0..<300).map { "Segment \($0) with a few more words" })
 
-    /// A cited line opens in the middle of the page, also when SwiftUI has not built it yet.
-    @Test func aCitedLineOpensInTheMiddle() async throws {
+    /// A cited line opens on the page, also when SwiftUI has not built it yet: in the middle on macOS 27, and at the
+    /// page's edge on macOS 26, where SwiftUI's jump ignores its anchor (add-meeting-replay task 1.23).
+    @Test func aCitedLineOpensOnThePage() async throws {
         let (window, host) = Self.host(
             MeetingView(
                 state: Self.state(Self.long), actions: MeetingViewActions(), citedSegmentID: "s150",
@@ -516,12 +517,15 @@ import Testing
         defer { window.close() }
         let scroll = try #require(Self.all(NSScrollView.self, in: host).first)
         #expect(try await Self.settle(host) { Self.shows(150, in: scroll) })
-        let place = try #require(Self.place(150, in: scroll))
-        #expect(abs(place - 0.5) < 0.05, "\(place)")
+        if #available(macOS 27.0, *) {
+            let place = try #require(Self.place(150, in: scroll))
+            #expect(abs(place - 0.5) < 0.05, "\(place)")
+        }
     }
 
-    /// The page scrolls itself to the line being spoken, about a third down the page above the player, and goes on
-    /// following; a wheel stops it.
+    /// The page scrolls itself to the line being spoken, above the player, and goes on following; a wheel stops it. A
+    /// jump puts the line about a third down on macOS 27, and at the page's edge on macOS 26 (add-meeting-replay
+    /// task 1.23).
     @Test(arguments: [true, false])
     func thePageFollowsUntilThePersonScrolls(_ reduceMotion: Bool) async throws {
         PlayerMotion.override = reduceMotion
@@ -539,9 +543,10 @@ import Testing
                 reader.advance(to: 600.5)
                 return Self.shows(150, in: scroll)
             })
-        // Where the jump put it: the reader leaves a line alone that shows.
-        let place = try #require(Self.place(150, in: scroll))
-        #expect(abs(place - 0.33) < 0.05, "\(place)")
+        if #available(macOS 27.0, *) {
+            let place = try #require(Self.place(150, in: scroll))
+            #expect(abs(place - 0.33) < 0.05, "\(place)")
+        }
         #expect(reader.isFollowing)
         let wheel = try #require(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))

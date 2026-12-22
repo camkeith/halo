@@ -575,7 +575,7 @@ import Observation
 
     static let layoutPasses = 20
 
-    /// For tests: the grace of a size change, a jump or a step still runs.
+    /// For tests: a size change or a step's grace still runs.
     var isHoldingForLayout: Bool { layout != nil }
 
     /// Returns after the main run loop's next layout and display, which run as it is about to wait.
@@ -606,10 +606,7 @@ import Observation
         // A jump ends when its line is in view, however late a busy Mac makes it. After a step toward the line and
         // its grace, though, a move away from where the step went is the person's (VoiceOver, a dragged selection).
         if isJumping {
-            // SwiftUI's own jump can move the page once more in the next layout, as the rows it built are measured,
-            // and the line can be in view before that.
-            guard let walkedTo else { return holdForLayout() }
-            guard !(walkedTo.lowerBound - 1...walkedTo.upperBound + 1).contains(y) else { return }
+            guard let walkedTo, !(walkedTo.lowerBound - 1...walkedTo.upperBound + 1).contains(y) else { return }
             return userScrolled()
         }
         if let goal, (min(last, goal) - 1...max(last, goal) + 1).contains(y) { return }
