@@ -180,16 +180,25 @@ import Testing
         #expect(privacy.contains("which parts of it you typed, which you dictated, with the dictation they came from"))
         #expect(privacy.contains("the names you type for them, with the earlier names"))
         // A dictation's words are timed once its detail is open, without Play (add-transcript-player D6); a meeting's
-        // when it plays or the pointer enters its player. The times are never stored.
+        // when it plays, when the pointer enters its player, or on a click on a word, also while nothing plays. The
+        // times are never stored.
         #expect(
             privacy.contains(
                 "**When each word of a dictation or a meeting was said:** worked out when you open the dictation, or when"
-                    + " you play the meeting or point at its player, kept in memory only, and never saved."))
+                    + " you play the meeting, point at its player or click a word in its transcript, kept in memory"
+                    + " only, and never saved."))
         #expect(
             privacy.contains("working out when each word of a dictation was said, once you open it in Dictations."))
         #expect(
-            privacy.contains("working out when each word was said when you play a meeting back or point at its player,")
-        )
+            privacy.contains(
+                "working out when each word was said when you play a meeting back, point at its player or click a word in"
+                    + " its transcript,"))
+        // Two retention promises: the marks go with their message, and a voice command lives as long as its panel.
+        #expect(privacy.contains("those marks are kept with that message and deleted with it."))
+        #expect(
+            privacy.contains(
+                "- **A voice command, the text it read and its result:** in memory until you close its panel."))
+        #expect(privacy.contains("does not save the command, its audio or a result you discard."))
         // Memory is off in this build, so the Planned section names it.
         #expect(
             privacy.contains(
