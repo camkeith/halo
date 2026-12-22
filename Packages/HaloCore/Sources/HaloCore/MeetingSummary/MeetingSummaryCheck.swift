@@ -20,7 +20,6 @@ struct MeetingSummaryCheck {
     static let maximumActions = 10
 
     let turns: [MeetingSummaryTurn]
-    let othersName: String?
     let startedAt: Date
     let isEnglish: Bool
     let calendar: Calendar
@@ -35,18 +34,17 @@ struct MeetingSummaryCheck {
     private let reversals: [(index: Int, words: Set<String>)]
 
     init(
-        turns: [MeetingSummaryTurn], othersName: String?, startedAt: Date, isEnglish: Bool, calendar: Calendar,
+        turns: [MeetingSummaryTurn], startedAt: Date, isEnglish: Bool, calendar: Calendar,
         later: [MeetingSummaryTurn] = []
     ) {
         self.turns = turns
         self.later = later
-        self.othersName = othersName
         self.startedAt = startedAt
         self.isEnglish = isEnglish
         self.calendar = calendar
         content = turns.map { MeetingSummaryWords.content($0.text) }
         spoken = turns.map { Set(MeetingSummaryWords.tokens($0.text)) }
-        let commitments = isEnglish ? MeetingCommitments(turns: turns + later, othersName: othersName) : nil
+        let commitments = isEnglish ? MeetingCommitments(turns: turns + later) : nil
         self.commitments = commitments
         reversals = (turns + later).enumerated().compactMap { index, turn in
             guard let commitments,
@@ -94,7 +92,8 @@ struct MeetingSummaryCheck {
                 owner =
                     switch shown.contains(where: { $0 >= turns.count }) ? nil : found?.party {
                     case .me: "Me"
-                    case .others: othersName
+                    // "Speaker 2" is nobody until the owner names them.
+                    case .others(_, let name): name
                     case .person(let name): name
                     case nil: nil
                     }
@@ -126,7 +125,8 @@ struct MeetingSummaryCheck {
     private func isHeadingSaid(_ line: MeetingSummaryReply.Line) -> Bool {
         guard let heading = line.heading else { return true }
         guard heading.count <= 48, heading.split(separator: " ").count <= 6 else { return false }
-        let said = content.reduce(into: Set<String>()) { $0.formUnion($1) }
+        var said = content.reduce(into: Set<String>()) { $0.formUnion($1) }
+        for turn in turns where turn.speakerID != nil { said.formUnion(Self.nameWords(turn)) }
         let words = MeetingSummaryWords.content(heading)
         guard MeetingSummaryWords.digits(heading).isSubset(of: said) else { return false }
         let first = MeetingSummaryWords.tokens(heading).first.map { [$0] } ?? []
@@ -199,7 +199,16 @@ struct MeetingSummaryCheck {
 
     /// The transcript lines that support `line`, the one that says most of it first, or nil when none do.
     func citations(for line: MeetingSummaryReply.Line) -> [Int]? {
-        let words = MeetingSummaryWords.content(line.text)
+        // Nobody says "Speaker 2" aloud: that person has to be the one who speaks in a cited line.
+        var text = line.text
+        var numbered: Set<String> = []
+        for label in Set(turns.filter { $0.speakerID != nil && $0.speaker == nil && !$0.isMe }.map(\.speakerLabel)) {
+            let bare = text.replacingOccurrences(of: "\\b\(label)\\b", with: "", options: .regularExpression)
+            guard bare != text else { continue }
+            text = bare
+            numbered.insert(label)
+        }
+        let words = MeetingSummaryWords.content(text)
         let refs = Set(line.refs.map { $0 - 1 }.filter(turns.indices.contains)).sorted()
         // A model may forget the numbers of a task. Somebody has to have taken it on anyway, so any line can show it.
         guard !words.isEmpty, !refs.isEmpty || (line.kind == .action && isEnglish) else { return nil }
@@ -207,7 +216,8 @@ struct MeetingSummaryCheck {
             refs.isEmpty
             ? Array(turns.indices)
             : Set(refs.flatMap { max(0, $0 - Self.reach)...min(turns.count - 1, $0 + Self.reach) }).sorted()
-        let named = Set(MeetingSummaryWords.names(line.text).compactMap(MeetingSummaryWords.stem))
+        let names = MeetingSummaryWords.names(text)
+        let named = Set(names.compactMap(MeetingSummaryWords.stem))
         var missing = words
         var chosen: [Int] = []
         while chosen.count < Self.maximumCitations, !missing.isEmpty {
@@ -229,21 +239,34 @@ struct MeetingSummaryCheck {
             missing.subtract(content[best])
         }
         guard !chosen.isEmpty else { return nil }
+        for label in numbered where !chosen.contains(where: { turns[$0].speakerLabel == label }) {
+            guard chosen.count < Self.maximumCitations,
+                let line = refs.first(where: { turns[$0].speakerLabel == label })
+            else { return nil }
+            chosen.append(line)
+        }
+        // "Jon wants it by Friday" cites Jon's own line, which does not say his name.
+        for index in chosen where turns[index].speakerID != nil { missing.subtract(Self.nameWords(turns[index])) }
         let support = Double(words.count - missing.count) / Double(words.count)
         guard support >= Self.minimumSupport,
-            MeetingSummaryWords.digits(line.text).isDisjoint(with: missing),
+            MeetingSummaryWords.digits(text).isDisjoint(with: missing),
             // One sentence has fewer words to go by. "Every other month" is as exact as a number.
             line.part == nil || Self.timeUnits.isDisjoint(with: missing),
-            MeetingSummaryWords.names(line.text).allSatisfy({ name in
+            names.allSatisfy({ name in
                 chosen.contains { spoken[$0].contains(name) } || isSpeakerName(name, cited: chosen)
             })
         else { return nil }
         return chosen
     }
 
+    /// The cited line is that person's own.
     private func isSpeakerName(_ name: String, cited: [Int]) -> Bool {
-        guard let othersName else { return false }
-        return MeetingSummaryWords.tokens(othersName).contains(name) && cited.contains { turns[$0].track == .others }
+        cited.contains { MeetingSummaryWords.tokens(turns[$0].speaker ?? "").contains(name) }
+    }
+
+    /// The words of a speaker's name, without its numbers: "Room 5 wants 5 chairs" still needs the chairs said.
+    private static func nameWords(_ turn: MeetingSummaryTurn) -> Set<String> {
+        MeetingSummaryWords.content(turn.speaker ?? "").filter { !$0.allSatisfy(\.isNumber) }
     }
 
     // MARK: Work
@@ -252,11 +275,15 @@ struct MeetingSummaryCheck {
     private func withoutLeadingName(_ line: MeetingSummaryReply.Line) -> MeetingSummaryReply.Line {
         let words = line.text.split(separator: " ")
         let people = (commitments?.names ?? []).union(["me"])
-        guard words.count > 2, let first = MeetingSummaryWords.tokens(String(words[0])).first, people.contains(first)
-        else { return line }
-        // "Jon Park updates", and "Jon to update" or "Jon will update".
-        let name = words.prefix { people.contains(MeetingSummaryWords.tokens(String($0)).first ?? "") }
-        var rest = words.dropFirst(name.count)
+        // "Speaker 2 sends", and "Jon Park updates".
+        let label =
+            turns.lazy.filter { $0.speakerID != nil }.map { $0.speakerLabel.split(separator: " ") }
+            .first(where: words.starts)?.count ?? 0
+        let name = max(
+            label, words.prefix { people.contains(MeetingSummaryWords.tokens(String($0)).first ?? "") }.count)
+        guard words.count > 2, name > 0 else { return line }
+        // "Jon to update" and "Jon will update".
+        var rest = words.dropFirst(name)
         guard let next = rest.first?.lowercased() else { return line }
         if ["to", "will", "should", "must"].contains(next) {
             rest = rest.dropFirst()

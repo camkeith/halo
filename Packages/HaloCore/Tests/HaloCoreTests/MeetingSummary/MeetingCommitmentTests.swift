@@ -38,7 +38,8 @@ import Testing
         let filler: Talk = Array(repeating: (.others, "The weather was lovely over the long weekend"), count: 6)
         let turns = (talk + filler).enumerated().map {
             MeetingSummaryTurn(
-                id: "s\($0 + 1)", track: $1.0, startMs: $0 * 5_000, endMs: $0 * 5_000 + 4_000, text: $1.1)
+                id: "s\($0 + 1)", track: $1.0, startMs: $0 * 5_000, endMs: $0 * 5_000 + 4_000, text: $1.1,
+                speaker: others)
         }
         do {
             return try await MeetingSummaryWriter { messages, _ in
@@ -50,7 +51,7 @@ import Testing
                 return LLMResult(text: text, finish: .stop, stats: LLMStats(modelID: "m"))
             }.write(
                 .init(
-                    turns: turns, title: nil, othersName: others, startedAt: start, language: language,
+                    turns: turns, title: nil, startedAt: start, language: language,
                     calendar: calendar), template: .general
             ).lines
         } catch MeetingSummaryFailure.nothingSupported { return [] }
@@ -499,7 +500,7 @@ import Testing
             MeetingSummaryTurn(id: "s\($0)", track: $1.0, startMs: $0 * 5_000, endMs: $0 * 5_000 + 4_000, text: $1.1)
         }
         let check = MeetingSummaryCheck(
-            turns: turns, othersName: nil, startedAt: start, isEnglish: true, calendar: calendar)
+            turns: turns, startedAt: start, isEnglish: true, calendar: calendar)
         let reply = try #require(MeetingSummaryReply(line(kind, text, Array(1...talk.count))))
         #expect(check.lines(reply).kept.isEmpty == !stays, "\(talk): \(text)")
     }
@@ -597,7 +598,9 @@ import Testing
             kind: .action, text: "Send the shortlist", owner: "Dana", duePhrase: "by Thursday morning", segmentIDs: [])
         #expect(task.isRestated(by: "The shortlist will be sent by Thursday morning."))
         #expect(!task.isRestated(by: "The shortlist has five strong people for two support roles."))
-        let commitments = MeetingCommitments(turns: [], othersName: "Priya")
+        let commitments = MeetingCommitments(turns: [
+            MeetingSummaryTurn(id: "s", track: .others, startMs: 0, endMs: 0, text: "Hello.", speaker: "Priya")
+        ])
         #expect(!commitments.promisesWork("Priya will be away on Friday."))
         #expect(commitments.promisesWork("The assistant Priya will drop off the samples."))
     }

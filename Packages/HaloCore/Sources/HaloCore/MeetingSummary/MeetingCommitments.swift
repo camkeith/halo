@@ -5,8 +5,14 @@ import Foundation
 struct MeetingCommitments: Sendable {
     enum Party: Equatable, Sendable {
         case me
-        case others
+        /// Somebody else who speaks: the separated speaker, or nil for a track whose people were not told apart, and
+        /// their name once it is known. Two speakers without a name are two people.
+        case others(id: String?, name: String?)
+        /// Somebody a line names.
         case person(String)
+
+        /// Somebody speaks, and nothing says who: words like "Jon, could you?" may.
+        var isUnknown: Bool { if case .others(let id, let name) = self { id == nil || name == nil } else { false } }
     }
 
     struct Work: Equatable, Sendable {
@@ -50,10 +56,13 @@ struct MeetingCommitments: Sendable {
     }
 
     let turns: [MeetingSummaryTurn]
-    let othersName: String?
+    /// What the transcript calls each separated speaker, by id.
+    private let labels: [String: String]
+    /// The separated speakers whose name is known, by id.
+    private let speakers: [String: String]
     let content: [Set<String>]
     private let talk: [[MeetingTalk]]
-    /// Words that name somebody or something here: capitalized inside a sentence, or the other side's name.
+    /// Words that name somebody or something here: capitalized inside a sentence, or a speaker's name.
     let names: Set<String>
     /// Words somebody used in lowercase, which are no names.
     private let ordinary: Set<String>
@@ -94,11 +103,15 @@ struct MeetingCommitments: Sendable {
         "without", "between", "before", "per", "option", "options", "staff", "management", "project", "projects",
     ]
 
-    init(turns: [MeetingSummaryTurn], othersName: String?) {
+    init(turns: [MeetingSummaryTurn]) {
         self.turns = turns
-        self.othersName = othersName
+        labels = Dictionary(
+            turns.compactMap { turn in turn.speakerID.map { ($0, turn.speakerLabel) } }, uniquingKeysWith: { $1 })
+        speakers = Dictionary(
+            turns.compactMap { turn in turn.speakerID.flatMap { id in turn.speaker.map { (id, $0) } } },
+            uniquingKeysWith: { $1 })
         content = turns.map { MeetingSummaryWords.content($0.text) }
-        var names = Set(MeetingSummaryWords.tokens(othersName ?? ""))
+        var names = Set(Set(turns.compactMap(\.speaker)).flatMap(MeetingSummaryWords.tokens))
         var ordinary: Set<String> = []
         var spoken: Set<String> = []
         var openings: Set<String> = []
@@ -188,10 +201,11 @@ struct MeetingCommitments: Sendable {
                         (found, isRefused) = (nil, true)
                         continue
                     }
-                    if next.party == .others, let name = asked(work, said: match.said, before: index) {
+                    if next.party?.isUnknown == true, let name = asked(work, said: match.said, before: index) {
                         next.party = .person(name)
                         next.turns.append(index - 1)
                     }
+                    next.party = speaker(called: next.party, saidBy: index)
                     // "It has to go out this week" and "I could add a chart" do not undo "I'll send it".
                     if act.kind == .need || act.kind == .plan || act.kind == .offer, next.party == nil,
                         found?.party != nil
@@ -210,6 +224,19 @@ struct MeetingCommitments: Sendable {
             }
         }
         return found?.isOpen == true ? (nil, true) : (found, isRefused)
+    }
+
+    /// "Jon, could you send it?" and "Jon will send it" name the speaker Jon Park when no other speaker is called Jon.
+    /// Whoever says it speaks of somebody else.
+    private func speaker(called party: Party?, saidBy index: Int) -> Party? {
+        guard case .person(let name) = party else { return party }
+        let wanted = Set(MeetingSummaryWords.tokens(name))
+        var found: Party?
+        for (id, known) in speakers where wanted.isSubset(of: MeetingSummaryWords.tokens(known)) {
+            guard found == nil else { return party }
+            found = .others(id: id, name: known)
+        }
+        return found == turns[index].party ? party : found ?? party
     }
 
     /// "Sofia, could you take the packet?" before "Yes, I'll draft it": the one who promises is Sofia.
@@ -238,7 +265,7 @@ struct MeetingCommitments: Sendable {
             party: nil, alias: nil, turns: [index], answer: nil, share: match.share, leans: match.leans,
             namesVerb: match.namesVerb, said: match.said)
         result.isDoubtful = sentence.isConditional
-        let speaker: Party = turns[index].track == .me ? .me : .others
+        let speaker = turns[index].party
         // "I'll send it. Actually, scratch that."
         let rest = talk[index][(place + 1)...].map { MeetingTalk.marked([($0.words, $0.isQuestion)]) }
         if rest.contains(where: MeetingAnswer.withdraws) { return nil }
@@ -251,7 +278,7 @@ struct MeetingCommitments: Sendable {
             }
         case .offer:
             // "I could add a form." "Yes, please do that."
-            let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].track != turns[index].track }
+            let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].party != speaker }
             if answers.contains(where: { MeetingAnswer.withdraws(start($0)) })
                 || (sentence.isQuestion && answers.contains { MeetingAnswer(turns[$0].text) == .refuses })
             {
@@ -275,7 +302,7 @@ struct MeetingCommitments: Sendable {
                 ),
                     !sentence.isConditional, !sentence.isQuestion
                 {
-                    result.party = turns[next].track == .me ? .me : .others
+                    result.party = turns[next].party
                     result.turns.append(next)
                     result.answer = next
                 }
@@ -286,7 +313,7 @@ struct MeetingCommitments: Sendable {
             if let next {
                 let answer = MeetingAnswer(turns[next].text)
                 if answer == .refuses { return nil }
-                if answer == .unsure, mentions(name, next) || turns[next].track != turns[index].track { return result }
+                if answer == .unsure, mentions(name, next) || turns[next].party != speaker { return result }
             }
             if match.namesVerb, !sentence.isConditional, !sentence.isQuestion { result.party = .person(name) }
         case .request(let name):
@@ -294,10 +321,10 @@ struct MeetingCommitments: Sendable {
                 if match.namesVerb, !sentence.isConditional { result.party = name.map { .person($0) } }
                 return result
             }
-            // Between two people of the other side the answer is on the same track.
+            // Two people nobody told apart answer each other on one track.
             let answered =
                 name == nil
-                ? (next..<min(next + 3, turns.count)).first { turns[$0].track != turns[index].track } : next
+                ? (next..<min(next + 3, turns.count)).first { turns[$0].party != speaker } : next
             guard let answered else { return result }
             let answer = MeetingAnswer(turns[answered].text)
             switch answer {
@@ -306,10 +333,10 @@ struct MeetingCommitments: Sendable {
                 result.answer = answered
                 guard match.namesVerb, !sentence.isConditional else { return result }
                 result.turns.append(answered)
-                let answerer: Party = turns[answered].track == .me ? .me : .others
-                if let name, answerer == .others {
+                let answerer = turns[answered].party
+                if let name, answerer.isUnknown {
                     result.party = .person(name)
-                } else if let name, turns[index].track == .me || !takesItOn(answered) || asksSeveral(index) {
+                } else if let name, answerer == speaker || !takesItOn(answered) || asksSeveral(index) {
                     // "Okay, next topic" from somebody else is no yes, and one "Sure" does not answer for two people.
                     result.party = .person(name)
                 } else {
@@ -448,7 +475,7 @@ struct MeetingCommitments: Sendable {
             // What "it" stands for: earlier in the sentence or the turn, or the turn before.
             var context = talk[index][..<place].map(\.text) + [text(0..<act.body.lowerBound)]
             if index > 0 { context.append(turns[index - 1].text) }
-            if index > 1, turns[index - 1].track == turns[index].track { context.append(turns[index - 2].text) }
+            if index > 1, turns[index - 1].party == turns[index].party { context.append(turns[index - 2].text) }
             let before = context.joined(separator: " ")
             leans = !MeetingSummaryWords.content(before).isDisjoint(with: work.things.subtracting(said))
             said.formUnion(MeetingSummaryWords.content(before))
@@ -555,7 +582,8 @@ extension MeetingCommitments {
             for piece in pieces(sentence.words) {
                 if let agent = agent(piece) {
                     let will = !Set(piece.map(\.plain)).isDisjoint(with: ["will", "must", "should", "to"])
-                    guard stands(agent.name, will: will, piece.filter { $0 != agent.word }, cited: &cited) else {
+                    guard stands(agent.name, will: will, piece.filter { !agent.words.contains($0) }, cited: &cited)
+                    else {
                         return false
                     }
                     subject = nil
@@ -603,9 +631,11 @@ extension MeetingCommitments {
                     let said = MeetingSummaryWords.tokens(turns[line].text)
                     guard said.contains(where: { MeetingSummaryWords.root($0) == thing }) else { return false }
                     if said.contains(name) { return true }
-                    return turns[line].track == .others && said.contains("my")
-                        && (MeetingSummaryWords.tokens(othersName ?? "").contains(name)
-                            || (line > 0 && MeetingSummaryWords.tokens(turns[line - 1].text).contains(name)))
+                    let speaker = turns[line].party
+                    return speaker != .me && said.contains("my")
+                        && (MeetingSummaryWords.tokens(turns[line].speaker ?? "").contains(name)
+                            || (speaker.isUnknown && line > 0
+                                && MeetingSummaryWords.tokens(turns[line - 1].text).contains(name)))
                 }
                 guard isSaid else { return false }
             }
@@ -704,6 +734,10 @@ extension MeetingCommitments {
         let words = Array(piece.dropFirst(lead.count))
         guard words.count > 1, let first = words.first else { return nil }
         if ["Me", "Others", "I"].contains(first.text) { return (first.text, Array(words.dropFirst())) }
+        // "Speaker 2 wants more time", "Jon Park agreed".
+        if let label = shownLabel(words), label.count < words.count {
+            return (label.map(\.text).joined(separator: " "), Array(words.dropFirst(label.count)))
+        }
         let isFirstWord = opensSentence && lead.isEmpty
         let token = MeetingSummaryWords.tokens(first.text).first ?? ""
         let next = words[1].plain
@@ -731,16 +765,27 @@ extension MeetingCommitments {
     }
 
     /// "The release was handled by Cameron", "the talk is assigned to Jon".
-    private func agent(_ piece: [MeetingTalk.Word]) -> (name: String, word: MeetingTalk.Word)? {
+    private func agent(_ piece: [MeetingTalk.Word]) -> (name: String, words: [MeetingTalk.Word])? {
         for index in piece.indices.dropLast() {
             let next = piece[index + 1]
             let isAgent =
                 piece[index].plain == "by"
                 || (piece[index].plain == "to" && index > 0
                     && ["assigned", "given", "handed", "delegated", "passed"].contains(piece[index - 1].plain))
-            if isAgent, ["Me", "Others"].contains(next.text) || isPerson(next.text) { return (next.text, next) }
+            if isAgent, let label = shownLabel(Array(piece[(index + 1)...])) {
+                return (label.map(\.text).joined(separator: " "), label)
+            }
+            if isAgent, ["Me", "Others"].contains(next.text) || isPerson(next.text) { return (next.text, [next]) }
         }
         return nil
+    }
+
+    /// The words that open `words` and are what the transcript calls one of its separated speakers.
+    private func shownLabel(_ words: [MeetingTalk.Word]) -> [MeetingTalk.Word]? {
+        labels.values.lazy.compactMap { label -> [MeetingTalk.Word]? in
+            let parts = label.split(separator: " ").map(String.init)
+            return words.prefix(parts.count).map(\.text) == parts ? Array(words.prefix(parts.count)) : nil
+        }.max { $0.count < $1.count }
     }
 
     /// Somebody said it, and never in lowercase.
@@ -765,9 +810,11 @@ extension MeetingCommitments {
             if let alias, wanted.isSubset(of: Set(MeetingSummaryWords.tokens(alias))) { return true }
             switch party {
             case .me: return ["Me", "I"].contains(name)
-            case .others:
+            case .others(let id, let known):
+                // "Speaker 2" is one person, and "2" alone is nobody.
+                if let id, known == nil { return name == labels[id] || name == "Others" }
                 return name == "Others"
-                    || (othersName.map { wanted.isSubset(of: Set(MeetingSummaryWords.tokens($0))) } ?? false)
+                    || (known.map { wanted.isSubset(of: Set(MeetingSummaryWords.tokens($0))) } ?? false)
             case .person(let said): return !wanted.isDisjoint(with: Set(MeetingSummaryWords.tokens(said)))
             case nil: return false
             }
@@ -781,6 +828,8 @@ extension MeetingCommitments {
             for index in found.turns where !cited.contains(index) { cited.append(index) }
             return true
         }
+        // Nobody says "Speaker 2" aloud, so only their own lines show what they did.
+        let isNumbered = turns.contains { $0.speakerID != nil && $0.speaker == nil && $0.speakerLabel == name }
         // What a person did or has: that person is the one a cited sentence is about, or the one who speaks.
         let words = MeetingSummaryWords.content(text)
         guard !words.isEmpty else { return true }
@@ -789,12 +838,12 @@ extension MeetingCommitments {
         for index in near {
             for (place, sentence) in talk[index].enumerated() {
                 let speaks =
-                    matches(turns[index].track == .me ? .me : .others, nil)
+                    matches(turns[index].party, nil)
                     && sentence.words.contains {
                         ["i", "i'll", "i've", "i'm", "my", "we", "we've", "i'd"].contains($0.plain)
                     }
                 // "Has Jon signed?", "Jon might sign", "Jon didn't sign".
-                let start = speaks ? 0 : subjectIndex(name, in: sentence)
+                let start = speaks ? 0 : isNumbered ? nil : subjectIndex(name, in: sentence)
                 guard let start, !sentence.isQuestion, !sentence.isConditional else { continue }
                 guard speaks || doesIt(name, rest, from: start, in: sentence) else { continue }
                 let clause = sentence.words[start...].prefix { !$0.endsClause }.map(\.text).joined(separator: " ")
@@ -887,10 +936,14 @@ extension MeetingCommitments {
                 let subject = words.prefix { !["will", "has", "needs", "is", "agreed", "promised"].contains($0) }
                 // "and will leave it" goes on about the same person.
                 if !subject.isEmpty {
-                    isPerson = subject.prefix(3).contains { word in
-                        let bare = MeetingSummaryWords.tokens(word).first ?? ""
-                        return names.contains(bare) || ["me", "you", "i", "he", "she", "others"].contains(bare)
-                    }
+                    isPerson =
+                        subject.prefix(3).contains { word in
+                            let bare = MeetingSummaryWords.tokens(word).first ?? ""
+                            return names.contains(bare) || ["me", "you", "i", "he", "she", "others"].contains(bare)
+                        }
+                        || labels.values.contains {
+                            subject.starts(with: $0.lowercased().split(separator: " ").map(String.init))
+                        }
                 }
                 return isPerson && (subject.count < 4 || subject.contains { $0.hasSuffix("'ll") })
                     && words.joined(separator: " ").contains(

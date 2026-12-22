@@ -50,7 +50,7 @@ import Testing
                 stats: LLMStats(modelID: "m"))
         }.write(
             .init(
-                turns: turns, title: fixture.title, othersName: nil, startedAt: start, language: "en",
+                turns: turns, title: fixture.title, startedAt: start, language: "en",
                 calendar: calendar), template: .general
         ).lines
     }

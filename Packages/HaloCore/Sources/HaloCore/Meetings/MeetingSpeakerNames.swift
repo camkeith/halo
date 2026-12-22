@@ -63,6 +63,11 @@ public enum MeetingSpeakerNames {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { !(0x2066...0x2069).contains($0.value) }))
     }
 
+    /// A label as a language model reads it, in front of every line it stands for: one line, and never long.
+    public static func short(_ label: String) -> String {
+        String(label.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(60))
+    }
+
     /// What a typed name becomes (add-meeting-speakers D9).
     public enum TypedName: Equatable, Sendable {
         /// Empty or only White_Space: the speaker goes back to "Speaker 2".

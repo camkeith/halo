@@ -17,20 +17,16 @@ public struct MeetingSummaryWriter: Sendable {
     public struct Source: Sendable {
         public var turns: [MeetingSummaryTurn]
         public var title: String?
-        /// The name the person gave the other side, or nil while it is just "Others".
-        public var othersName: String?
         public var startedAt: Date
         /// The transcript's language code.
         public var language: String?
         public var calendar: Calendar
 
         public init(
-            turns: [MeetingSummaryTurn], title: String?, othersName: String?, startedAt: Date, language: String?,
-            calendar: Calendar
+            turns: [MeetingSummaryTurn], title: String?, startedAt: Date, language: String?, calendar: Calendar
         ) {
             self.turns = turns
             self.title = title
-            self.othersName = othersName
             self.startedAt = startedAt
             self.language = language
             self.calendar = calendar
@@ -101,7 +97,7 @@ public struct MeetingSummaryWriter: Sendable {
         }
         lines = Self.merged(lines, order: Dictionary(uniqueKeysWithValues: turns.enumerated().map { ($1.id, $0) }))
         let tasks = lines.filter { $0.kind == .action }
-        let talk = Self.isEnglish(source) ? MeetingCommitments(turns: turns, othersName: source.othersName) : nil
+        let talk = Self.isEnglish(source) ? MeetingCommitments(turns: turns) : nil
         lines.removeAll { line in
             (line.kind == .overview || line.kind == .topic)
                 && (talk?.promisesWork(line.text) == true || tasks.contains { $0.isRestated(by: line.text) })
@@ -138,7 +134,7 @@ public struct MeetingSummaryWriter: Sendable {
         position: (index: Int, count: Int)?, mayRetry: Bool
     ) async throws -> Output {
         let messages = MeetingSummaryPrompt.messages(
-            turns: turns, title: source.title, othersName: source.othersName, template: template, part: position)
+            turns: turns, title: source.title, template: template, part: position)
         let result = try await generate(messages, Self.maxTokens)
         if result.finish == .cancelled { throw CancellationError() }
         // Topics come last, so a reply cut off there has everything that matters. Cut off earlier it had too much to
@@ -174,7 +170,7 @@ public struct MeetingSummaryWriter: Sendable {
             written += "\n" + again.text
         }
         let check = MeetingSummaryCheck(
-            turns: turns, othersName: source.othersName, startedAt: source.startedAt,
+            turns: turns, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar,
             later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [])
         // Or it leaves out the line numbers, and then nothing can show that a line is true. Half a part was asked about
@@ -254,7 +250,7 @@ public struct MeetingSummaryWriter: Sendable {
                 return MeetingSummaryPrompt.Note(line: line, turns: check.context(of: line))
             }
             let result = try await generate(
-                MeetingSummaryPrompt.reviewMessages(notes, othersName: check.othersName), 40 + open.count * 20)
+                MeetingSummaryPrompt.reviewMessages(notes), 40 + open.count * 20)
             if result.finish == .cancelled { throw CancellationError() }
             for (note, ok) in MeetingSummaryReply.verdicts(result.text) where (1...open.count).contains(note) {
                 verdicts[open[note - 1]] = ok
@@ -276,9 +272,9 @@ public struct MeetingSummaryWriter: Sendable {
         // First against the lines it was written from, then against what those lines cite.
         let notes = MeetingSummaryCheck(
             turns: lines.enumerated().map { .init(id: String($0), track: .me, startMs: 0, endMs: 0, text: $1.text) },
-            othersName: nil, startedAt: .distantPast, isEnglish: false, calendar: source.calendar)
+            startedAt: .distantPast, isEnglish: false, calendar: source.calendar)
         let check = MeetingSummaryCheck(
-            turns: turns, othersName: source.othersName, startedAt: source.startedAt,
+            turns: turns, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar)
         let written = reply.lines.filter { $0.kind == .overview }.prefix(MeetingSummaryCheck.maximumOverviews)
             .flatMap { $0.sentences(isEnglish: check.isEnglish) }
@@ -304,10 +300,10 @@ public struct MeetingSummaryWriter: Sendable {
             var end = start
             var characters = 0
             while end < turns.count, characters < partCharacters {
-                characters += turns[end].text.count + 12
+                characters += size(turns[end])
                 end += 1
             }
-            let rest = turns[end...].reduce(0) { $0 + $1.text.count + 12 }
+            let rest = turns[end...].reduce(0) { $0 + size($1) }
             if rest < partCharacters / 4 { end = turns.count }
             if end < turns.count {
                 let earliest = start + max(1, (end - start) * 3 / 4)
@@ -317,6 +313,11 @@ public struct MeetingSummaryWriter: Sendable {
             start = end
         }
         return parts
+    }
+
+    /// The characters a line takes in the prompt, with its number and its label.
+    private static func size(_ turn: MeetingSummaryTurn) -> Int {
+        turn.text.count + max(12, turn.promptLabel.count + 6)
     }
 
     private static func gap(_ turns: [MeetingSummaryTurn], before index: Int) -> Int {
