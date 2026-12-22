@@ -216,8 +216,10 @@ import Testing
         }
     }
 
-    /// Halo's step cannot record a note set as the owner's: the text would keep first-party labels (audit note 3).
-    @Test func anAgentStepRefusesANoteWriteMadeAsTheOwner() async throws {
+    /// Halo's step cannot record a note set as the owner's: the text would keep first-party labels (audit note 3). The
+    /// same holds for a title alone, which a rename writes.
+    @Test(arguments: [("Plan", "One\nTwo"), ("Moving plan", "One")])
+    func anAgentStepRefusesANoteWriteMadeAsTheOwner(title: String, body: String) async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
             let reply = try await runningReply(store).reply
@@ -227,10 +229,11 @@ import Testing
             await #expect(throws: StoreError.invalidJournal) {
                 try await LocalStore.recordingStep(step) {
                     try await store.commitNote(
-                        id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 1)
+                        id: note, title: title, body: body, author: .owner, at: askEpoch + 1)
                 }
             }
             #expect(try await store.noteBody(id: note) == "One")
+            #expect(try await store.noteRecord(id: note)?.title == "Plan")
             #expect(try await changeSets(store).count == before)
             #expect(try await store.endStep(id: step.id) == nil)
         }
