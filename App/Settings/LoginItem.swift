@@ -10,6 +10,13 @@ struct LoginItem {
     var register: @MainActor () throws -> Void
     var unregister: @MainActor () throws -> Void
     var openSystemSettingsLoginItems: @MainActor () -> Void
+    /// Shared by the copies of one seam, because Complete and Settings each hold one.
+    private let setup = Setup()
+
+    private final class Setup {
+        /// What the user chose on Complete and macOS refused.
+        var refused: Bool?
+    }
 
     static let live = LoginItem(
         status: { state(SMAppService.mainApp.status) },
@@ -30,6 +37,7 @@ struct LoginItem {
     /// The toggle on Complete and in General: registers or unregisters. False when macOS refused; the status stays
     /// as macOS reports it.
     @discardableResult func set(_ on: Bool) -> Bool {
+        setup.refused = nil
         do {
             if on { try register() } else { try unregister() }
             return true
@@ -39,5 +47,18 @@ struct LoginItem {
                 "login item \(action, privacy: .public) failed code=\((error as NSError).code, privacy: .public)")
             return false
         }
+    }
+
+    /// Complete's checkbox when the user presses Open Halo; nil, a checkbox left alone, touches nothing (D2). Complete
+    /// closes at once, so General says it when macOS refused (D4).
+    func finishSetup(choice: Bool?) {
+        guard let choice, !set(choice) else { return }
+        setup.refused = choice
+    }
+
+    /// macOS refused the choice made on Complete, and neither a later change in General nor Login Items has settled it.
+    var setupRefused: Bool {
+        guard let refused = setup.refused else { return false }
+        return GeneralSettingsViewState(loginItem: status()).openAtLogin != refused
     }
 }

@@ -1949,7 +1949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishOnboarding() {
         // Only a changed checkbox on Complete touches the login item (add-startup-setting D2).
-        if let choice = onboardingModel?.openAtLoginChoice { LoginItem.live.set(choice) }
+        LoginItem.live.finishSetup(choice: onboardingModel?.openAtLoginChoice)
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
