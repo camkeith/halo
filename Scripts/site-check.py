@@ -347,6 +347,11 @@ def check_own_rules() -> None:
         named_timeline("a{animation:stamp var(--dur-stamp) var(--ease-out) both}") is None,
         bool(STORE_BADGE_SIZE.search(".store-badge img{display:block;height:32px}")),
         not STORE_BADGE_SIZE.search(".store-badge{display:block}.hero img{height:32px}"),
+        format_measured("/terms/rows/0/hardRecall", 57.75) == "57.8%",
+        format_measured("/terms/rows/0/easyRetention", 100) == "100.0%",
+        format_measured("/terms/rows/0/falseAlarmsPerThousandWords", 0.25) == "0.25",
+        format_measured("/terms/rows/0/snapP50Milliseconds", 2.4) == "2.4",
+        format_measured("/terms/dictionary/size", 1000) == "1,000",
     ]
     for number, good in enumerate(cases, 1):
         if not good:
@@ -951,7 +956,13 @@ def format_measured(pointer: str, value) -> str | None:
     key = pointer.rsplit("/", 1)[-1]
     if key.startswith("wer") or pointer.startswith("/reference/sets/"):
         return fixed(value, 2) + "%"
+    if key.endswith("Recall") or key.endswith("Retention"):
+        return fixed(value, 1) + "%"
     if key in ("hours", "rtfx"):
+        return fixed(value, 1)
+    if key == "falseAlarmsPerThousandWords":
+        return fixed(value, 2)
+    if key.endswith("Milliseconds"):
         return fixed(value, 1)
     if "/loadAverage/" in pointer:
         return fixed(value, 2)
