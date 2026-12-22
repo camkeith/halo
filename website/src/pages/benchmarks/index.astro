@@ -28,6 +28,12 @@ const fixtureNames: Record<string, string> = {
 const latency = (results.latency ?? [])
   .map((fixture, i) => ({ fixture, base: `/latency/${i}` }))
   .filter(({ fixture }) => fixture.p50 !== null && fixture.p95 !== null && fixture.max !== null);
+// The dictionary-recall rows (add-dictionary-recall-bench D5), shown only once they are measured.
+const rowNames: Record<string, string> = {
+  cold: 'A dictionary just saved, no word used yet',
+  warm: 'The same dictionary, these names used recently',
+};
+const terms = (results.terms?.rows ?? []).map((row, i) => ({ row, base: `/terms/rows/${i}` }));
 const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) => h.depth === 2)];
 ---
 <Base title={`${title} · Halo`} page="benchmarks">
@@ -163,6 +169,37 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
               </tbody>
             </table>
           </div>
+        )}
+
+        {terms.length === 0 && <p>The dictionary of saved words has its protocol below and no figure yet: this page shows its table once that measurement has been made on an idle Mac.</p>}
+
+        {terms.length > 0 && results.terms && (
+          <Fragment>
+            <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-terms">
+              <table class="bench-table">
+                <caption id="cap-terms">Words from a dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> saved terms, on <span data-measured="/terms/dataset/clips">{show('/terms/dataset/clips')}</span> earnings-call clips</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Saved dictionary</th>
+                    <th scope="col" class="num">Names the speech model missed, now written</th>
+                    <th scope="col" class="num">Names it already wrote, kept</th>
+                    <th scope="col" class="num">Wrong names per 1,000 words</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {terms.map(({ row, base }) => (
+                    <tr>
+                      <th scope="row">{rowNames[row.row] ?? row.row}</th>
+                      <td class="num fig fig-strong" data-measured={`${base}/hardRecall`}>{show(`${base}/hardRecall`)}</td>
+                      <td class="num fig" data-measured={`${base}/easyRetention`}>{show(`${base}/easyRetention`)}</td>
+                      <td class="num fig" data-measured={`${base}/falseAlarmsPerThousandWords`}>{show(`${base}/falseAlarmsPerThousandWords`)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>Each clip is scored against one saved dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> terms: <span data-measured="/terms/dictionary/names">{show('/terms/dictionary/names')}</span> are the real names these calls use, and the rest are name-shaped terms built from their words, so the dictionary is as long as a well-used one without inventing people. Halo sends at most <span data-measured="/terms/rows/0/boostedTerms">{show('/terms/rows/0/boostedTerms')}</span> of them to the speech model, which is why a dictionary whose words have never been used helps less than the same dictionary after use. A published figure elsewhere uses a similar protocol, not the same terms, so it is not compared here.</p>
+          </Fragment>
         )}
 
         <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-run">
