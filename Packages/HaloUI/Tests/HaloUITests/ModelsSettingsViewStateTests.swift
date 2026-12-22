@@ -138,6 +138,21 @@ import Testing
         #expect(empty.recommendationLine == nil)
     }
 
+    /// The download button stands under the last section with a box to tick, never in a card of its own.
+    @Test func theDownloadButtonFollowsTheBoxes() {
+        func section(_ models: [ModelsSettingsInput.Model]) -> ModelsSettingsInput.Kind? {
+            ModelsSettingsViewState.make(input(models: models)).downloadSection
+        }
+        let speech = model(phase: .missing)
+        let cleanup = model(id: "cleanup", kind: .cleanup, phase: .missing)
+        let search = model(id: "search", kind: .search, phase: .missing)
+        #expect(section([speech]) == .speech)
+        #expect(section([speech, cleanup]) == .cleanup)
+        #expect(section([speech, cleanup, search]) == .search)
+        #expect(section([model(phase: .ready), search]) == .search)
+        #expect(section([model(phase: .ready)]) == nil)
+    }
+
     @Test func offlineChecklistKeepsTheSelectionAndExplainsDownloadAvailability() {
         var facts = input(models: [
             model(phase: .missing), model(id: "cleanup", kind: .cleanup, phase: .missing),

@@ -89,6 +89,7 @@ public struct ModelsSettingsView: View {
                 ForEach(state.speechRows) { row in
                     ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
                 }
+                if state.downloadSection == .speech { downloadControls }
             } header: {
                 Text(S.speechTitle)
             } footer: {
@@ -98,6 +99,7 @@ public struct ModelsSettingsView: View {
                 ForEach(state.cleanupRows) { row in
                     ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
                 }
+                if state.downloadSection == .cleanup { downloadControls }
             } header: {
                 Text(S.cleanupTitle)
             } footer: {
@@ -109,20 +111,11 @@ public struct ModelsSettingsView: View {
                     ForEach(state.searchRows) { row in
                         ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
                     }
+                    if state.downloadSection == .search { downloadControls }
                 } header: {
                     Text(S.searchTitle)
                 } footer: {
                     LeavesMacCartouche(S.leavesMac)
-                }
-            }
-            if let title = state.downloadTitle {
-                Section {
-                    if let notice = state.downloadNotice {
-                        SettingsLine(text: notice)
-                    }
-                    Button(title) { actions.downloadSelected() }
-                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                        .disabled(!state.downloadEnabled)
                 }
             }
             Section {
@@ -191,6 +184,18 @@ public struct ModelsSettingsView: View {
         .onChange(of: languageInput) { old, new in
             guard let new else { return }
             LanguageModelsAnnouncer.post(LanguageModelsViewState.announcements(from: old, to: new))
+        }
+    }
+
+    /// Downloads the ticked rows.
+    @ViewBuilder private var downloadControls: some View {
+        if let title = state.downloadTitle {
+            if let notice = state.downloadNotice {
+                SettingsLine(text: notice)
+            }
+            Button(title) { actions.downloadSelected() }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .disabled(!state.downloadEnabled)
         }
     }
 
