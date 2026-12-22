@@ -757,7 +757,8 @@ extension LocalStore {
     static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
         guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
         return try MeetingPlaybackSnapshot(
-            record: record, segments: storedMeetingSegments(db, id: id), speakers: storedMeetingSpeakers(db, id: id))
+            record: record, segments: storedMeetingSegments(db, id: id),
+            speakers: meetingSpeakerRecords(db, id: id))
     }
 
     private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {
@@ -832,7 +833,7 @@ extension LocalStore {
     /// The meeting's speakers by track and ordinal, with a linked person's name.
     public func meetingSpeakers(id: String) async throws -> [MeetingSpeakerRecord] {
         try await exclusive {
-            try await self.read { db in try Self.storedMeetingSpeakers(db, id: id) }
+            try await self.read { db in try Self.meetingSpeakerRecords(db, id: id) }
         }
     }
 
