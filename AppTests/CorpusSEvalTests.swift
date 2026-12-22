@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import HaloCore
 import HaloUI
 import Testing
@@ -41,6 +40,15 @@ struct CorpusS {
         var title: String?
         var text: String?
         var versions: [Version]?
+    }
+
+    private struct Chunk: Decodable {
+        var id: Int64
+        var kind: String
+        var source: String
+        var ordinal: Int
+        var body: String
+        var observed: String
     }
 
     private struct Item: Hashable {
@@ -99,26 +107,20 @@ struct CorpusS {
             }
         }
         try await indexForTests(store, embedder)
-        let names = evidence
-        chunks = try await store.withDatabase { db in
-            try Dictionary(
-                uniqueKeysWithValues: Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT id, kind, source_id, ordinal, body, observed_at FROM retrieval_chunk
-                        WHERE valid_until IS NULL
-                        """
-                ).map { row -> (Int64, Passage) in
-                    let kind: String = row["kind"]
-                    let ordinal = String(format: "%04d", row["ordinal"] as Int)
-                    guard let name = names[Item(kind: kind, id: row["source_id"])]?.first,
-                        let date = StoreTime.retrievalDate(from: row["observed_at"])
-                    else { throw StoreError.invalidJournal }
-                    return (
-                        row["id"],
-                        Passage(name: "\(name):\(ordinal)", evidence: name, kind: kind, text: row["body"], date: date)
-                    )
-                })
+        for row in try await store.withDatabase({ db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT json_object('id', id, 'kind', kind, 'source', source_id, 'ordinal', ordinal, 'body', body,
+                      'observed', observed_at)
+                    FROM retrieval_chunk WHERE valid_until IS NULL
+                    """)
+        }) {
+            let chunk = try JSONDecoder().decode(Chunk.self, from: Data(row.utf8))
+            let source = try #require(evidence[Item(kind: chunk.kind, id: chunk.source)]?.first)
+            chunks[chunk.id] = Passage(
+                name: "\(source):\(String(format: "%04d", chunk.ordinal))", evidence: source, kind: chunk.kind,
+                text: chunk.body, date: try #require(StoreTime.retrievalDate(from: chunk.observed)))
         }
     }
 
