@@ -309,6 +309,34 @@ import Testing
         }
     }
 
+    /// Neither the silent copy nor the commit that drops the audio went through, as on a full disk: the files are
+    /// unlinked all the same, and the next open settles the rows from the marker.
+    @Test func aZeroThatCannotEvenDropTheAudioUnlinksIt() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedHeard(store, seconds: 2)
+        try await store.withWrite { db in
+            try db.execute(
+                sql: "CREATE TRIGGER full BEFORE DELETE ON recording BEGIN SELECT RAISE(ABORT, 'full'); END")
+        }
+        await store.setHeardZeroStep { step in if step == .resealed { throw StoreError.diskFull } }
+        await #expect(throws: StoreError.diskFull) { try await store.zeroHeard(id: id, samples: 0..<16_000) }
+        #expect(recordingFiles(fixture).isEmpty)
+        #expect(try await markers(store) == 1)
+        #expect(try await store.meeting(id: id)?.recordings.count == 1)
+        try await store.withWrite { try $0.execute(sql: "DROP TRIGGER full") }
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await markers(reopened) == 0)
+        let record = try #require(try await reopened.meeting(id: id))
+        #expect(record.recordings.isEmpty && record.redactionGeneration == 1 && record.state == .processing)
+        await reopened.close()
+    }
+
     /// The disk filled up in the middle of a frame, so the piece's journal failed before the late zero came.
     @Test func aZeroAfterAFailedWriteStillSilencesTheFramesThatLanded() async throws {
         try await withStore { fixture, store in

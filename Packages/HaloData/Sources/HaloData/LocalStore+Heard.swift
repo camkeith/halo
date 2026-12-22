@@ -143,19 +143,16 @@ extension LocalStore {
     }
 
     /// Every zero that a stop cut off, before recovery can hand the range to a transcription. One that fails again
-    /// leaves the conversation without audio, and never stops the library from opening.
-    func redoHeardZerosNow() async {
-        let pending =
-            (try? await read { db in
-                try Row.fetchAll(
-                    db, sql: "SELECT * FROM heard_zero_pending ORDER BY meeting_id, start_sample, end_sample"
-                ).map { row in
-                    (
-                        id: row["meeting_id"] as String,
-                        samples: (row["start_sample"] as Int)..<(row["end_sample"] as Int)
-                    )
-                }
-            }) ?? []
+    /// leaves the conversation without audio, and never stops the library from opening. A library whose markers cannot
+    /// be read does not open.
+    func redoHeardZerosNow() async throws {
+        let pending = try await read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT * FROM heard_zero_pending ORDER BY meeting_id, start_sample, end_sample"
+            ).map { row in
+                (id: row["meeting_id"] as String, samples: (row["start_sample"] as Int)..<(row["end_sample"] as Int))
+            }
+        }
         for (id, samples) in pending { try? await zeroHeardNow(id: id, samples: samples) }
         if !pending.isEmpty { HaloLog.store.notice("alwaysOn zero redone count=\(pending.count, privacy: .public)") }
     }

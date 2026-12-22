@@ -2276,7 +2276,7 @@ public actor LocalStore {
         try await repairRecordingPaths()
         await retryVaultRecoveryRetirement()
         registerJournalHandler()
-        await redoHeardZerosNow()
+        try await redoHeardZerosNow()
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
