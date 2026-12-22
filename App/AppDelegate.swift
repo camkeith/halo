@@ -186,7 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Test-host evidence reads the actual startup objects, not the environment guard.
         var liveStartupIsIdle: Bool {
             localStore == nil && resourceCoordinator == nil && speechClient == nil
-                && languageModels == nil && selfTests == nil && dictation == nil && onboardingWindowController == nil
+                && languageModels == nil && addedModels == nil && selfTests == nil && dictation == nil
+                && onboardingWindowController == nil
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
