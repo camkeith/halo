@@ -11,11 +11,13 @@ public struct ModelsSettingsView: View {
     private let languageInput: LanguageModelsInput?
     private let languageActions: LanguageModelsActions
     private let selectedLanguageModel: String?
+    private let addedModels: AddedModelsPane?
     @State private var removing: S.Row?
     @State private var redownloading: S.Row?
     @State private var removingLanguageModel: LanguageModelsViewState.Row?
     @State private var discarding: S.StorageItem?
     @State private var showsCatalog = false
+    @State private var closingSheet: AddModelInput?
 
     /// The confirmation the pane opens with, by model id; the snapshot fixtures use it.
     public enum Opening: Sendable {
@@ -27,19 +29,21 @@ public struct ModelsSettingsView: View {
     public init(
         state: ModelsSettingsViewState, actions: ModelsSettingsActions, languageModels: LanguageModelsInput? = nil,
         languageActions: LanguageModelsActions = LanguageModelsActions(), selectedLanguageModel: String? = nil,
-        opening: Opening? = nil
+        addedModels: AddedModelsPane? = nil, opening: Opening? = nil
     ) {
         self.state = state
         self.actions = actions
         self.languageInput = languageModels
         self.languageActions = languageActions
         self.selectedLanguageModel = selectedLanguageModel
+        self.addedModels = addedModels
         switch opening {
         case .remove(let id):
             _removing = State(
                 initialValue: (state.speechRows + state.cleanupRows + state.searchRows).first { $0.id == id })
         case .removeLanguageModel(let id):
-            _removingLanguageModel = State(initialValue: language?.rows.first { $0.id == id })
+            _removingLanguageModel = State(
+                initialValue: ((language?.rows ?? []) + (added?.rows ?? [])).first { $0.id == id })
         case .discard(let id):
             _discarding = State(initialValue: state.storage(adding: language).items.first { $0.id == id })
         case nil: break
@@ -55,6 +59,13 @@ public struct ModelsSettingsView: View {
                     do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
                     proxy.scrollTo(selectedLanguageModel, anchor: .top)
                 }
+            }
+            // The row of a model that was just added, or that the sheet said is in the list.
+            .task(id: addedModels?.revealed) {
+                guard let row = addedModels?.revealed else { return }
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                proxy.scrollTo(row, anchor: .center)
+                addedModels?.didReveal()
             }
         }
     }
@@ -78,7 +89,9 @@ public struct ModelsSettingsView: View {
                 LanguageModelsSection(
                     state: language, actions: languageActions, selectedID: selectedLanguageModel,
                     removing: $removingLanguageModel,
-                    showsCatalog: $showsCatalog)
+                    showsCatalog: $showsCatalog, added: added,
+                    addedActions: addedModels?.rowActions ?? LanguageModelsActions(),
+                    addModel: { addedModels?.open() })
             }
             Section {
                 Picker(S.choiceTitle, selection: binding(state.speechChoice, actions.setChoice)) {
@@ -126,7 +139,7 @@ public struct ModelsSettingsView: View {
                 }
             }
             Section {
-                let storage = state.storage(adding: language)
+                let storage = state.storage(adding: language, and: added)
                 SettingsLine(text: storage.line)
                 ForEach(storage.items) { item in
                     LabeledContent(item.name) {
@@ -169,7 +182,7 @@ public struct ModelsSettingsView: View {
                 confirmTitle: row.confirmRemove.confirm,
                 cancel: { removingLanguageModel = nil },
                 confirm: {
-                    languageActions.perform(.remove, row.id)
+                    rowActions(row.id).perform(.remove, row.id)
                     removingLanguageModel = nil
                 })
         }
@@ -179,7 +192,7 @@ public struct ModelsSettingsView: View {
                 cancel: { discarding = nil },
                 confirm: {
                     // Only a language model's stopped download is discarded here; the speech rows discard their own.
-                    languageActions.perform(.discard, item.id)
+                    rowActions(item.id).perform(.discard, item.id)
                     discarding = nil
                 })
         }
@@ -188,14 +201,38 @@ public struct ModelsSettingsView: View {
                 rows: language?.catalogRows ?? [], labLine: language?.best?.labLine,
                 download: { languageActions.perform(.download, $0) }, done: { showsCatalog = false })
         }
+        .sheet(isPresented: addModelPresented) {
+            if let addedModels, let sheet = addedModels.sheet ?? closingSheet {
+                AddModelSheet(state: AddModelViewState.make(sheet), actions: addedModels.sheetActions)
+            }
+        }
+        // The sheet keeps its last page while it slides away.
+        .onChange(of: addedModels?.sheet, initial: true) { _, new in
+            if let new { closingSheet = new }
+        }
         .onChange(of: languageInput) { old, new in
             guard let new else { return }
             LanguageModelsAnnouncer.post(LanguageModelsViewState.announcements(from: old, to: new))
+        }
+        .onChange(of: addedModels?.input) { old, new in
+            LanguageModelsAnnouncer.post(AddedModelsViewState.announcements(from: old, to: new))
         }
     }
 
     private var language: LanguageModelsViewState? {
         languageInput.map { LanguageModelsViewState.make($0, selectedID: selectedLanguageModel) }
+    }
+
+    private var added: AddedModelsViewState? { addedModels.map { AddedModelsViewState.make($0.input) } }
+
+    /// The actions of the row with that id: an added model's, or one of Halo's own.
+    private func rowActions(_ id: String) -> LanguageModelsActions {
+        guard let addedModels, addedModels.input.models.contains(where: { $0.id == id }) else { return languageActions }
+        return addedModels.rowActions
+    }
+
+    private var addModelPresented: Binding<Bool> {
+        Binding(get: { addedModels?.sheet != nil }, set: { if !$0 { addedModels?.sheetActions.close() } })
     }
 
     private var redownloadPresented: Binding<Bool> {
