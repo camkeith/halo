@@ -136,7 +136,11 @@ struct CalendarHoursView: View {
                 .offset(x: strip.x(ofColumn: column))
             }
         }
-        .frame(maxWidth: .infinity, minHeight: layout.dayHeight, maxHeight: layout.dayHeight, alignment: .topLeading)
+        // The least width is 0 here and in the header: columns and bars wider than the grid are cut, never widen it.
+        .frame(
+            minWidth: 0, maxWidth: .infinity, minHeight: layout.dayHeight, maxHeight: layout.dayHeight,
+            alignment: .topLeading
+        )
         .clipped()
     }
 }
@@ -736,7 +740,10 @@ struct CalendarDayHeaderView: View {
                         .offset(x: strip.x(ofColumn: strip.window.column(of: day)))
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight, alignment: .leading)
+            .frame(
+                minWidth: 0, maxWidth: .infinity, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight,
+                alignment: .leading
+            )
             .clipped()
             if allDay.rowCount > 0 {
                 ZStack(alignment: .topLeading) {
@@ -760,7 +767,10 @@ struct CalendarDayHeaderView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: rows.total, maxHeight: rows.total, alignment: .topLeading)
+                .frame(
+                    minWidth: 0, maxWidth: .infinity, minHeight: rows.total, maxHeight: rows.total,
+                    alignment: .topLeading
+                )
                 .clipped()
                 .overlay(alignment: .bottomTrailing) {
                     if allDay.canOpen && allDay.isOpen {
