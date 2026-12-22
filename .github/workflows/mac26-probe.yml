@@ -1,10 +1,10 @@
 # Temporary, for the branch named below only: the macOS 26 workflow takes hours to say why the replay suites fail there.
 # HaloUI needs no MLX, so its own suite runs on macos-26 in minutes. Deleted before the branch is merged.
-name: macOS 26 replay probe
+name: macOS 26 replay probe, wrapping only
 
 on:
   push:
-    branches: [fix/macos-26-replay-metrics]
+    branches: [probe/mac26-wrap-only]
 
 permissions:
   contents: read
@@ -20,149 +20,12 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s "$DEVELOPER_DIR"
-      - run: sw_vers; xcodebuild -version; swift --version
       # An older compiler has other warnings.
       - run: |
           sed -i '' 's/\.treatAllWarnings(as: \.error)//' Packages/*/Package.swift
-          grep -c treatAllWarnings Packages/*/Package.swift || true
-      - name: Write the probe
-        run: |
-          cat > Packages/HaloUI/Tests/HaloUITests/Mac26Probe.swift <<'SWIFT'
-          import AppKit
-          import SwiftUI
-          import Testing
-
-          @testable import HaloUI
-
-          private struct Rng: RandomNumberGenerator {
-              var s: UInt64
-              mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
-          }
-
-          /// Written by the probe workflow, never committed.
-          extension MeetingReplayReaderTests {
-              static func field(_ reader: MeetingReplayReader, _ names: [String]) -> String {
-                  Mirror(reflecting: reader).children.compactMap { child in
-                      guard let label = child.label, names.contains(label) else { return nil }
-                      return "\(label)=\(child.value)"
-                  }.joined(separator: " ")
-              }
-
-              /// Where the page stands while thePageFollowsUntilThePersonScrolls waits.
-              @Test func probeFollow() async throws {
-                  PlayerMotion.override = true
-                  defer { PlayerMotion.override = nil }
-                  let segments = Self.segments((0..<300).map { "Segment \($0) with a few more words" })
-                  let reader = Self.reader(segments)
-                  let (window, host) = Self.host(
-                      MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: reader)
-                          .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
-                  defer { window.close() }
-                  let scroll = try #require(Self.all(NSScrollView.self, in: host).first)
-                  print("PROBE host \(host.frame) scroll \(scroll.frame) clip \(scroll.contentView.frame) insets \(scroll.contentInsets) scale \(window.backingScaleFactor)")
-                  reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
-                  for turn in 0..<600 {
-                      host.layoutSubtreeIfNeeded()
-                      reader.advance(to: 600.5)
-                      if turn < 12 || turn % 50 == 0 {
-                          let views = Self.all(ReadingTextView.self, in: host)
-                          let line = views.filter { $0.string.hasPrefix("Segment 150 ") }.map {
-                              "\($0.convert($0.bounds, to: scroll)) hidden=\($0.isHiddenOrHasHiddenAncestor)"
-                          }
-                          print(
-                              "PROBE \(turn) y=\(scroll.contentView.bounds.minY) shows=\(Self.shows(150, in: scroll)) line=\(line) "
-                                  + "views=\(views.count) hidden=\(views.filter(\.isHiddenOrHasHiddenAncestor).count) "
-                                  + Self.field(reader, ["isJumping", "tries", "walks", "walkedTo", "serial", "layout", "pageSize"]))
-                      }
-                      try await Task.sleep(for: .milliseconds(10))
-                  }
-              }
-
-              /// How often a bare `Text`, and the page's own, draw a line elsewhere than the row's text view.
-              @Test func probeWrap() throws {
-                  func lines(_ view: some View, _ width: CGFloat) throws -> [Int] {
-                      let (window, host) = Self.host(
-                          view.frame(width: width, height: 240, alignment: .topLeading).background(Color.white), width: width,
-                          height: 240)
-                      defer { window.close() }
-                      let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                      host.cacheDisplay(in: host.bounds, to: image)
-                      let scale = image.pixelsHigh / 240
-                      let wide = image.pixelsWide
-                      var gray = [UInt8](repeating: 255, count: wide * image.pixelsHigh)
-                      let context = try #require(
-                          CGContext(
-                              data: &gray, width: wide, height: image.pixelsHigh, bitsPerComponent: 8, bytesPerRow: wide,
-                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-                      context.draw(
-                          try #require(image.cgImage), in: CGRect(x: 0, y: 0, width: wide, height: image.pixelsHigh))
-                      return (0..<12).flatMap { line in
-                          var low = Int.max
-                          var high = -1
-                          for y in (line * 20 * scale)..<((line + 1) * 20 * scale) {
-                              for x in 0..<wide where gray[y * wide + x] < 140 {
-                                  low = min(low, x)
-                                  high = max(high, x)
-                              }
-                          }
-                          return high < 0 ? [-9, -9] : [low / scale, high / scale]
-                      }
-                  }
-                  func apart(_ a: [Int], _ b: [Int]) -> Bool { zip(a, b).contains { abs($0 - $1) > 2 } }
-                  func row(_ text: String) -> MeetingRow {
-                      MeetingRow(
-                          id: "a", speaker: .me, time: "0:01", speakerName: "Me", showsSpeaker: true, text: text,
-                          textToken: HaloTokens.Color.ink, speakerHint: nil)
-                  }
-                  func bare(_ text: String) -> some View {
-                      Text(text).haloTextStyle(HaloTokens.Typography.readingHuman).foregroundStyle(HaloTokens.Color.ink.color)
-                          .fixedSize(horizontal: false, vertical: true)
-                  }
-                  func kit(_ text: String) -> some View {
-                      MeetingRowText(row: row(text), cited: false, reader: MeetingReplayReader(), menuItems: { [] })
-                          .fixedSize(horizontal: false, vertical: true)
-                  }
-                  let vocabulary: [(String, [String], String)] = [
-                      ("en", "the a I question before export ready so don't yes, we're going to b/c label preparing after it.".split(separator: " ").map(String.init), " "),
-                      ("ja", ["、", "。", "今日は", "「はい」", "ちょっと", "次の", "確認します", "会議", "ー", "データ", "ABC", "12"], ""),
-                      ("zh", ["，", "。", "今天", "进入", "议题", "ABC", "会议记录", "我们", "《计划》", "的", "3", "是"], ""),
-                      ("mix", ["今日は", "the", "会议", "ready,", "회의", "да", "🙂", "3:30", "a/b"], " "),
-                  ]
-                  var rng = Rng(s: 88_172_645_463_325_252)
-                  for (name, words, separator) in vocabulary {
-                      var bareApart = 0
-                      var pageApart = 0
-                      for _ in 0..<80 {
-                          let text = (0..<Int.random(in: 3...30, using: &rng)).map { _ in words.randomElement(using: &rng)! }
-                              .joined(separator: separator)
-                          let width = CGFloat(Int.random(in: 200...680, using: &rng))
-                          let expected = try lines(kit(text), width)
-                          let plain = try lines(bare(text), width)
-                          if apart(plain, expected) {
-                              bareApart += 1
-                              print("PROBE bare apart \(width) \(text) Text \(plain) row \(expected)")
-                          }
-                          let page = try lines(MeetingRowPlainText(row: row(text), cited: false), width)
-                          if apart(page, expected) {
-                              pageApart += 1
-                              print("PROBE wrap apart \(width) \(text) page \(page) row \(expected)")
-                          }
-                      }
-                      print("PROBE wrap \(name) of 80: bare Text apart \(bareApart), page Text apart \(pageApart)")
-                  }
-                  let long = (0..<5_000).map { "word\($0)" }.joined(separator: " ")
-                  for width in [300.0, 560, 680] {
-                      func height(_ view: some View) -> CGFloat {
-                          NSHostingController(rootView: view.frame(width: width)).sizeThatFits(
-                              in: CGSize(width: width, height: 1_000_000)
-                          ).height / 20
-                      }
-                      print("PROBE long \(width): bare \(height(bare(long))) page \(height(MeetingRowPlainText(row: row(long), cited: false))) row \(height(kit(long)))")
-                  }
-              }
-          }
-          SWIFT
       - run: swift build --package-path Packages/HaloUI --build-tests
-      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'probeFollow|probeWrap'
-      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay' --skip 'probe'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay'
+        if: always()
+      - run: swift test --package-path Packages/HaloUI --skip-build
         if: always()
