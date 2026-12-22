@@ -716,6 +716,7 @@ private struct MeetingsHost: View {
                 setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
                 setAutoStopSilence: { settings.autoStopSilence = $0 },
                 setConsentReminder: { settings.consentReminder = $0 },
+                setSeparateSpeakers: { settings.separateSpeakers = $0 },
                 setSummarizes: { settings.summarizeAutomatically = $0 },
                 setTemplate: { settings.summaryTemplate = MeetingSummaryTemplate(rawValue: $0) ?? .general },
                 meetingAudio: { action in

@@ -490,7 +490,13 @@ nonisolated struct AskRetriever: Sendable {
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
     static func meetingText(_ record: AskMeetingTranscript) -> String? {
         let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
-        let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
+        // Once the call audio has speakers, its renamed label could stand for just one of them, and the page reads
+        // "Others" for the call's unnamed lines. Slice 3 labels each speaker's turns.
+        let separated = record.segments.contains { $0.track == .others && $0.speakerID != nil }
+        let others =
+            separated
+            ? MeetingViewState.othersLabelDefault
+            : record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
         var turns: [(track: MeetingTrack, text: String)] = []
         for segment in record.segments {
             let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)

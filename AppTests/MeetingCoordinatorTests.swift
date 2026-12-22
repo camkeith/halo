@@ -176,7 +176,7 @@ import Testing
         let id = try #require(rig.coordinator.currentMeetingID)
         #expect(rig.settings.consentShown)
         #expect(rig.systems.isEmpty)
-        #expect(!rig.notices.contains(.consentReminder))
+        #expect(!rig.notices.contains { if case .consentReminder = $0 { true } else { false } })
         await rig.tick(3)
         rig.coordinator.othersGranted()
         #expect(rig.systems.count == 1)
@@ -1083,12 +1083,37 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         let id = try await startManual(rig)
-        #expect(rig.notices.contains(.consentReminder))
-        #expect(MeetingNotice.consentReminder.message == "Let everyone know you're recording.")
-        #expect(MeetingNotice.consentReminder.actions == [.copyMessage])
+        #expect(rig.notices.contains(.consentReminder(tellsSpeakersApart: false)))
+        #expect(
+            MeetingNotice.consentReminder(tellsSpeakersApart: false).message == "Let everyone know you're recording.")
+        #expect(MeetingNotice.consentReminder(tellsSpeakersApart: false).actions == [.copyMessage])
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(rig.pasteboard.string(forType: .string) == "I'm recording this call on my Mac for my notes.")
         #expect(rig.announcements.contains { $0.text == "Copied" && $0.priority == .medium })
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func theConsentReminderSaysSpeakersAreToldApartWhenTheyWillBe() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speakerModelReady = true
+        let id = try await startManual(rig)
+        let notice = MeetingNotice.consentReminder(tellsSpeakersApart: true)
+        #expect(rig.notices.contains(notice))
+        #expect(
+            notice.message
+                == "Let everyone know you're recording and that Halo tells speakers apart by their voices.")
+        #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
+        #expect(
+            rig.pasteboard.string(forType: .string)
+                == "I'm recording this call on my Mac for my notes. The app tells speakers apart by their voices.")
+        // VoiceOver hears what the copied message says, voices included.
+        let toast = try #require(MeetingToasts.toast(for: notice) { _ in true })
+        #expect(
+            toast.primary?.hint
+                == "Copies a message that says you're recording and that Halo tells speakers apart by their voices.")
+        let plain = try #require(MeetingToasts.toast(for: .consentReminder(tellsSpeakersApart: false)) { _ in true })
+        #expect(plain.primary?.hint == "Copies a message that says you're recording.")
         await stopAndSettle(rig, id)
     }
 
@@ -1097,7 +1122,7 @@ import Testing
         defer { rig.remove() }
         rig.settings.consentReminder = false
         let id = try await startManual(rig)
-        #expect(!rig.notices.contains(.consentReminder))
+        #expect(!rig.notices.contains { if case .consentReminder = $0 { true } else { false } })
         #expect(rig.coordinator.activity == .recording(id))
         await stopAndSettle(rig, id)
     }

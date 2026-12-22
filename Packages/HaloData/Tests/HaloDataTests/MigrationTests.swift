@@ -42,6 +42,7 @@ import Testing
         "v43-learned-sources",
         "v44-agent-memory",
         "v45-ask-steps",
+        "v46-meeting-speakers",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",

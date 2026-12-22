@@ -276,17 +276,22 @@ import SwiftUI
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
 }
 
-/// The player row in SwiftUI, for screens built in SwiftUI (Part B's meeting detail).
+/// The player row in SwiftUI, for screens built in SwiftUI (the meeting page). `onFrame` gets each frame's position; it
+/// also runs while SwiftUI updates the row, so it must not change anything SwiftUI observes.
 public struct TranscriptPlayerRow: NSViewRepresentable {
     public let state: TranscriptPlayerState
     public let actions: TranscriptPlayerActions
     public let source: (any TranscriptPlaybackSource)?
+    private let onFrame: @MainActor (Double) -> Void
 
-    public init(state: TranscriptPlayerState, actions: TranscriptPlayerActions, source: (any TranscriptPlaybackSource)?)
-    {
+    public init(
+        state: TranscriptPlayerState, actions: TranscriptPlayerActions, source: (any TranscriptPlaybackSource)?,
+        onFrame: @escaping @MainActor (Double) -> Void = { _ in }
+    ) {
         self.state = state
         self.actions = actions
         self.source = source
+        self.onFrame = onFrame
     }
 
     public func makeNSView(context: Context) -> TranscriptPlayerView {
@@ -296,6 +301,7 @@ public struct TranscriptPlayerRow: NSViewRepresentable {
     public func updateNSView(_ view: TranscriptPlayerView, context: Context) {
         view.source = source
         view.actions = actions
+        view.onFrame = onFrame
         view.update(state: state)
     }
 }

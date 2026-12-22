@@ -846,6 +846,8 @@ public final class CaptureHub: Sendable {
         if let live = state.live {
             if live.device == target { return }
             discardLive(&state)
+            // A paused timed reader takes the new device's first chunk as a device change.
+            breakTimedReaders(&state, deviceChanged: true)
             effects.logs.append(.rebuild(.deviceChanged))
             state.rebuilds.append(.deviceChanged)
         }
