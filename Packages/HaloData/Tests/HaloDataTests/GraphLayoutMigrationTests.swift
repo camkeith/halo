@@ -178,6 +178,83 @@ import Testing
         await reopened.close()
     }
 
+    /// The rows a knowledge graph library holds when the layout migrations run, by columns every donor schema has.
+    private static func graphRows(_ db: Database) throws -> [String] {
+        let columns = [
+            "graph_node": ["key", "kind", "note_id"],
+            "edge": ["id", "src_key", "dst_key", "type", "layer", "status"],
+            "edge_evidence": ["id", "edge_id", "episode_kind", "episode_id", "observed_at"],
+            "note": ["id", "title", "body", "trashed_at"],
+            "note_version": ["id", "note_id", "created_at"],
+            "attachment": ["id", "note_id", "name", "sha256"],
+            "change_set": ["id", "message_key", "undo_state"],
+        ]
+        return try columns.sorted { $0.key < $1.key }.flatMap { table, names in
+            let row = names.map { "quote(\($0))" }.joined(separator: "||' '||")
+            return try String.fetchAll(db, sql: "SELECT '\(table) '||\(row) FROM \(table) ORDER BY 1")
+        }
+    }
+
+    /// Notes joined by a link with its proof, an attachment, an edit to undo and a note in Trash, all written before the
+    /// layout migrations run. `aPopulatedDonorUpgradesTwiceAndKeepsItsRows` makes its notes after the upgrade, so it
+    /// cannot show that these survive one.
+    @Test(arguments: ["v23-knowledge-graph", "v31-graph-meeting-roots"])
+    func aDonorKeepsItsLinksAttachmentTrashAndUndo(_ target: String) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let picture = Data([0x89, 0x50, 0x4E, 0x47])
+        let donor = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: target)
+        try await donor.open()
+        #expect(try await donor.migrationIdentifiers().last == target)
+        await donor.setNoteIndexer(FakeNoteIndexer())
+        let plan = try await donor.createNote(title: "Plan", body: "Rail outline ![[chart.png]]", at: date)
+        let journal = try await donor.createNote(title: "Journal", body: "See [[Plan]]", at: date)
+        let gone = try await donor.createNote(title: "Gone", body: "Bridge [[Plan]]", at: date)
+        try await donor.addAttachment(
+            noteID: plan, name: "chart.png", contentType: "image/png", data: picture, taint: .firstParty, at: date)
+        // Opening a library removes an attachment that no note refers to.
+        try await donor.reindexNote(id: plan)
+        let edit = try await donor.commitNote(
+            id: journal, title: "Journal", body: "See [[Plan]] twice", author: .owner, at: date.addingTimeInterval(60))
+        _ = try await donor.trashNote(id: gone, at: date.addingTimeInterval(120))
+        let before = try await donor.read(Self.graphRows)
+        let links = before.filter { $0.hasPrefix("edge ") && $0.contains("'LINKS_TO'") }
+        #expect(links.count == 2 && links.allSatisfy { $0.contains("'\(NoteGraph.noteKey(plan))'") })
+        #expect(before.contains { $0.hasPrefix("edge_evidence ") })
+        await donor.close()
+
+        for pass in 1...2 {
+            let store = fixture.store()
+            try await store.open()
+            #expect(try await store.migrationIdentifiers() == LocalStore.migrationPlan().migrations)
+            #expect(try await store.read(Self.graphRows) == before, "reopen \(pass)")
+            #expect(try await store.attachmentData(name: "chart.png")?.data == picture, "reopen \(pass)")
+            for (word, id) in [("outline", plan), ("twice", journal)] {
+                let hits = try await store.searchLibrary(
+                    SearchQuery.parse(word, visibleKinds: [.note]), kinds: [.note], calendar: calendar)
+                #expect(hits.groups.flatMap(\.hits).map(\.id) == [id], "search on reopen \(pass)")
+            }
+            await store.close()
+        }
+
+        // A pin goes on a node the donor made. Undo then takes back the donor's edit, and Trash gives its note back.
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let key = NoteGraph.noteKey(plan)
+        let pin = GraphLayoutPosition(id: key, x: 3, y: 4, pinned: true)
+        _ = try await store.setGraphPin(.web, position: pin, access: access(store), at: date)
+        #expect(try await store.undoChangeSet(id: edit, at: date.addingTimeInterval(180)).state == .undone)
+        #expect(try await store.noteBody(id: journal) == "See [[Plan]]")
+        _ = try await store.restoreNote(id: gone, at: date.addingTimeInterval(240))
+        let sources = try await store.graphViewProjection(
+            scope: GraphEvidenceScope(notes: .all, meetings: .all), time: .during(nil)
+        ).rows.filter { $0.predicate == .linksTo && $0.target.id == key }.map(\.source.id)
+        #expect(Set(sources) == [NoteGraph.noteKey(journal), NoteGraph.noteKey(gone)])
+        #expect(try await store.graphLayout(.web, ids: [key], access: access(store)) == [pin])
+        await store.close()
+    }
+
     @Test func anEmptyLibraryOpensWithBothGraphViewTablesAndNoRows() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
