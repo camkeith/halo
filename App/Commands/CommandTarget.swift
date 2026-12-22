@@ -21,6 +21,14 @@ import HaloCore
         }
     }
 
+    /// The parts of `source` that came from outside, as UTF-16 offsets into it.
+    var outside: [Range<Int>] {
+        switch self {
+        case .note(let note): note.outside
+        case .app(let app): app.outside
+        }
+    }
+
     /// The text on the screen, in AppKit coordinates; the panel opens beside it.
     var anchor: CGRect {
         switch self {

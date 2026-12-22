@@ -65,6 +65,11 @@ final class FakeSummaryService: ModelRequestService {
         state.withLock { $0.cancels.append(requestID) }
         CancelBoard.shared.cancel(requestID)
     }
+
+    /// Ends every hanging step without recording a cancel, so a test whose cancel never arrived fails, not hangs.
+    func endUnheard() {
+        for request in requests { CancelBoard.shared.cancel(request.id) }
+    }
     var activations: [ActivateRequest] { state.withLock { $0.activations } }
 
     func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {

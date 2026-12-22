@@ -8,8 +8,9 @@ public enum InvisibleText {
     /// - a zero-width joiner or non-joiner, or a Mongolian vowel separator, between two letters, marks or symbols of
     ///   which neither is ASCII (Persian, Indic and emoji sequences), or after a virama;
     /// - one variation selector right after a visible character it can vary: an ideographic selector after an
-    ///   ideograph, a Mongolian one after a Mongolian letter, any other after a character that is not ASCII or after
-    ///   the digit, `#` or `*` of a keycap;
+    ///   ideograph, a Mongolian one after a Mongolian letter, a text or emoji selector after a character that can be
+    ///   an emoji (the digit, `#` or `*` of a keycap too), any other after a base of a standardized variation
+    ///   sequence;
     /// - the tag characters of the flags of England, Scotland and Wales.
     public static func visible(_ text: String) -> String {
         let parts = split(text)
@@ -113,11 +114,29 @@ public enum InvisibleText {
             switch scalar.value {
             case 0xE0100...0xE01EF: return written.properties.isIdeographic
             case 0x180B...0x180D, 0x180F: return (0x1800...0x18AF).contains(written.value)
-            default: return !written.isASCII || "0123456789#*".unicodeScalars.contains(written)
+            case 0xFE0E, 0xFE0F: return written.properties.isEmoji
+            default: return canTakeStandardVariant(written)
             }
         default:
             return false
         }
+    }
+
+    /// The bases of Unicode's standardized variation sequences for the selectors U+FE00 to U+FE0D: non-ASCII
+    /// mathematical symbols, ideographs, the CJK and fullwidth punctuation that has variants, curly quotes, the digit
+    /// zero, Myanmar, Phags-pa, Manichaean and Egyptian hieroglyphs. A selector after any other character, such as
+    /// "é", "Ж", an ASCII "<" or a bracket or slash lookalike ("＜", "〈", "∕"), varies nothing, so it cannot hide inside
+    /// a tag (round 7 B3).
+    private static func canTakeStandardVariant(_ base: Unicode.Scalar) -> Bool {
+        if base.isASCII { return base == "0" }
+        if TagLookalikes.all.contains(base) { return false }
+        if base.properties.generalCategory == .mathSymbol || base.properties.isIdeographic { return true }
+        let ranges: [ClosedRange<UInt32>] = [
+            0x2018...0x201D, 0x1000...0x109F, 0xA9E0...0xA9FF, 0xAA60...0xAA7F, 0xA840...0xA877, 0x3001...0x3002,
+            0xFF01...0xFF01, 0xFF0C...0xFF0C, 0xFF0E...0xFF0E, 0xFF1A...0xFF1B, 0xFF1F...0xFF1F, 0x10AC0...0x10AFF,
+            0x13000...0x1345F,
+        ]
+        return ranges.contains { $0.contains(base.value) }
     }
 
     private static func joins(_ scalar: Unicode.Scalar) -> Bool {

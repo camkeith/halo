@@ -80,6 +80,14 @@ import Synchronization
     /// A change: slice 2 only replaces a selection.
     var kind: CommandJob.Kind { .change }
     var source: String { proof.text }
+    /// A browser's selection may be a web page's text, so all of it counts as outside text; another app's is the
+    /// person's own (task 2.3, build note 63).
+    var outside: [Range<Int>] {
+        guard let bundleID = proof.target.app.bundleID, DictationController.browserBundleIDs.contains(bundleID) else {
+            return []
+        }
+        return [0..<source.utf16.count]
+    }
     /// For the toasts; never logged.
     var appName: String { Self.name(of: proof.target.app) }
 

@@ -137,6 +137,10 @@ public actor ModelManager {
     private var holder: UUID?
     private var waiters: [Waiter] = []
     private var jobs: [UUID: Job] = [:]
+    /// Cancels that arrived before their job: the request takes more hops to get here than its cancel does.
+    private var earlyCancels: [UUID: ContinuousClock.Instant] = [:]
+    /// How long an early cancel waits for its job.
+    static let earlyCancelLifetime = Duration.seconds(30)
     private var reservations: [UUID: Reservation] = [:]
     private var backgroundPaused = false
     private var normalTimer: Task<Void, Never>?
@@ -283,6 +287,8 @@ public actor ModelManager {
     private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let task = Task { try await body() }
         jobs[id] = Job(cancel: { task.cancel() })
+        forgetExpiredCancels()
+        if earlyCancels.removeValue(forKey: id) != nil { task.cancel() }
         updateTransaction()
         defer {
             jobs[id] = nil
@@ -366,16 +372,28 @@ public actor ModelManager {
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         try await generate(
-            request,
-            render: { tokenizer in
-                let messages = try request.messages.map { message in
-                    var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
-                    if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
-                    return rendered
-                }
-                let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
-                return try tokenizer.render(messages, tools: tools.isEmpty ? nil : tools)
-            }, privateDiagnostics: privateDiagnostics, events: events)
+            request, render: { tokenizer in try Self.prompt(request, tokenizer: tokenizer) },
+            privateDiagnostics: privateDiagnostics, events: events)
+    }
+
+    /// The prompt's tokens: the chat template with its generation prompt. A last assistant message without calls is
+    /// the start of the reply, not a finished turn: its text follows the generation prompt, and the model writes on
+    /// from there (add-voice-commands, `CommandPrompt.replyStart`).
+    static func prompt(_ request: LLMRequest, tokenizer: any ChatTemplateTokenizer) throws -> [Int] {
+        var messages = request.messages
+        var start = ""
+        if messages.count > 1, let last = messages.last, last.role == .assistant, last.calls == nil {
+            start = last.content
+            messages.removeLast()
+        }
+        let rendered = try messages.map { message in
+            var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
+            if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
+            return rendered
+        }
+        let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
+        let tokens = try tokenizer.render(rendered, tools: tools.isEmpty ? nil : tools)
+        return start.isEmpty ? tokens : tokens + tokenizer.encode(text: start, addSpecialTokens: false)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
@@ -399,8 +417,19 @@ public actor ModelManager {
         }
     }
 
+    /// Cancels the job for `requestID`, or the job that registers under it within `earlyCancelLifetime`.
     public func cancel(requestID: UUID) {
-        jobs[requestID]?.cancel()
+        if let job = jobs[requestID] {
+            job.cancel()
+        } else {
+            forgetExpiredCancels()
+            earlyCancels[requestID] = env.now()
+        }
+    }
+
+    private func forgetExpiredCancels() {
+        let now = env.now()
+        earlyCancels = earlyCancels.filter { now - $0.value < Self.earlyCancelLifetime }
     }
 
     private func generateHoldingToken(
