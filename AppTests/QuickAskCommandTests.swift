@@ -20,6 +20,26 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 
+    /// Answers once `release` ends. `QuickAskPanelTests` has the same actor, but Swift 6.4 does not compile that file in
+    /// one batch with an earlier one that names it.
+    private actor HeldReply: AskStreamingService {
+        let release: AsyncStream<Void>
+        private(set) var cancellations: [UUID] = []
+
+        init(release: AsyncStream<Void>) { self.release = release }
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            onEvent(.init(requestID: request.id, sequence: 0, kind: .text("Working")))
+            for await _ in release {}
+            try Task.checkCancellation()
+            return .init(text: "Finished", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async { cancellations.append(requestID) }
+    }
+
     @MainActor private final class Rig {
         let fixture: TemporaryStore
         let session: AskSession
@@ -156,7 +176,7 @@ import Testing
     @Test func aSheetOrASendKeepsTheQuestionOut() async throws {
         let release = AsyncStream<Void>.makeStream()
         defer { release.continuation.finish() }
-        let rig = try await Rig(service: QuickAskPanelTests.NewChatHeldReply(release: release.stream))
+        let rig = try await Rig(service: HeldReply(release: release.stream))
         defer { rig.close() }
         let question = Self.question(selection: "The rent is due on March 3.")
         let sheet = NSWindow(
@@ -192,7 +212,7 @@ import Testing
     @Test func anOpenChatIsLeftRunning() async throws {
         let release = AsyncStream<Void>.makeStream()
         defer { release.continuation.finish() }
-        let service = QuickAskPanelTests.NewChatHeldReply(release: release.stream)
+        let service = HeldReply(release: release.stream)
         let rig = try await Rig(service: service)
         defer { rig.close() }
         rig.controller.summon()
