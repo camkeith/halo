@@ -133,11 +133,62 @@ import Testing
         func guardChanges() -> AsyncStream<Bool> { AsyncStream { _ in } }
     }
 
+    /// The buttons of a window by name. SwiftUI draws a plain one without an `NSButton` and lists it only in the tree it
+    /// publishes to an assistive client, so the app is told that one is running before the window is made, until `close`.
+    @MainActor private struct Page {
+        let window: NSWindow
+
+        init(_ makeWindow: () -> NSWindow) {
+            let app = NSApplication.shared
+            app.setValue(true, forKey: "accessibilityEnabled")
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
+            window = makeWindow()
+            window.orderFront(nil)
+        }
+
+        func close() {
+            window.close()
+            let app = NSApplication.shared
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
+
+        private var buttons: [(title: String, node: NSObject)] {
+            guard let content = window.contentView else { return [] }
+            content.layoutSubtreeIfNeeded()
+            var found: [(title: String, node: NSObject)] = []
+            var pending: [NSObject] = [content]
+            var visited = Set<ObjectIdentifier>()
+            while let node = pending.popLast() {
+                guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
+                func read(_ name: String) -> Any? {
+                    let selector = NSSelectorFromString(name)
+                    return node.responds(to: selector) ? node.perform(selector)?.takeUnretainedValue() : nil
+                }
+                if read("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue {
+                    let label = read("accessibilityLabel") as? String ?? ""
+                    found.append((label.isEmpty ? read("accessibilityTitle") as? String ?? "" : label, node))
+                }
+                pending += (read("accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject }
+            }
+            return found
+        }
+
+        func offers(_ title: String) -> Bool { buttons.contains { $0.title == title } }
+
+        func press(_ title: String) throws {
+            let buttons = buttons
+            let node = try #require(
+                buttons.first { $0.title == title }?.node, "The window has \(buttons.map(\.title))")
+            _ = node.perform(NSSelectorFromString("accessibilityPerformPress"))
+        }
+    }
+
     /// A window that shows `focus` in the inspector of its own page, or in the local Graph opened from there.
     private func localWindow(
         _ focus: GraphFocus, time: GraphTimeFilter, fullPage: Bool, library: LibraryWindowModel, store: LocalStore,
         settings: GraphWindowSettings, admission: GraphCanvasAdmission? = nil
-    ) -> (window: NSWindow, button: (String) -> NSButton?) {
+    ) -> Page {
         library.state.ownedSections.insert(.graph)
         library.state.select(.section(.notes))
         library.state.open(focus.origin)
@@ -155,20 +206,14 @@ import Testing
                         library: library, store: store, reader: reader, settings: settings, focus: focus, time: time,
                         admission: admission))
         }
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: content)
-        window.contentView = host
-        window.orderFront(nil)
-        return (
-            window,
-            { title in
-                host.layoutSubtreeIfNeeded()
-                return allViews(in: host).compactMap { $0 as? NSButton }.first { $0.title == title }
-            }
-        )
+        return Page {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: content)
+            return window
+        }
     }
 
     private func openedLibrary(_ store: LocalStore) async -> LibraryWindowModel {
@@ -192,9 +237,9 @@ import Testing
         let note = GraphFocus.note(String(made.others[0].dropFirst("note:".count)))
         let page = localWindow(
             note, time: time, fullPage: fullPage, library: library, store: store, settings: settings)
-        defer { page.window.close() }
-        try await waitUntil { page.button("Open Graph") != nil }
-        try #require(page.button("Open Graph")).performClick(nil)
+        defer { page.close() }
+        try await waitUntil { page.offers("Open Graph") }
+        try page.press("Open Graph")
         try await waitUntil { library.state.destination == .section(.graph) }
         #expect(library.state.path.isEmpty)
         #expect(!settings.hideHubs)
@@ -253,15 +298,15 @@ import Testing
         let page = localWindow(
             plan, time: .during(nil), fullPage: false, library: library, store: store, settings: GraphWindowSettings(),
             admission: GraphCanvasAdmission(gate: NotesWorkGate(), resources: Resources()))
-        defer { page.window.close() }
-        try await waitUntil { page.button("Show List") != nil }
-        #expect(page.button("Show Canvas") == nil)
-        try #require(page.button("Show List")).performClick(nil)
-        try await waitUntil { page.button("Show Canvas") != nil }
-        #expect(page.button("Show List") == nil)
-        try #require(page.button("Show Canvas")).performClick(nil)
-        try await waitUntil { page.button("Show List") != nil }
-        #expect(page.button("Show Canvas") == nil)
+        defer { page.close() }
+        try await waitUntil { page.offers("Show List") }
+        #expect(!page.offers("Show Canvas"))
+        try page.press("Show List")
+        try await waitUntil { page.offers("Show Canvas") }
+        #expect(!page.offers("Show List"))
+        try page.press("Show Canvas")
+        try await waitUntil { page.offers("Show List") }
+        #expect(!page.offers("Show Canvas"))
     }
 
     /// The rule leaves out a hub only where the depth would have reached it.
@@ -495,14 +540,13 @@ import Testing
 
         /// The entry of a local Graph shows the button that leads to the hub it leaves out.
         @Test func theLocalFixtureLeavesOutItsHub() async throws {
-            let window = GraphFixtures.window(.localHub)
-            defer { GraphFixtures.removeStores() }
-            try await GraphFixtures.prepare(window)
-            let content = try #require(window.contentView)
-            try await waitUntil {
-                content.layoutSubtreeIfNeeded()
-                return allViews(in: content).contains { ($0 as? NSButton)?.title == "Open Graph" }
+            let page = Page { GraphFixtures.window(.localHub) }
+            defer {
+                page.close()
+                GraphFixtures.removeStores()
             }
+            try await GraphFixtures.prepare(page.window)
+            try await waitUntil { page.offers("Open Graph") }
         }
     #endif
 }
