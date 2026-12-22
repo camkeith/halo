@@ -191,13 +191,10 @@ nonisolated struct AgentReader: Sendable {
         var folderIDs: [String]? = narrowed.kinds.contains(.notes) || kind != .notes ? nil : narrowed.items.map(\.id)
         if let folder = arguments.text("folder")?.trimmingCharacters(in: .whitespaces), !folder.isEmpty {
             guard kind == .notes else { return Self.error("only notes are in folders") }
-            let key = folder.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            guard
-                let match = try await store.folders().first(where: {
-                    $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == key
-                }), narrowed.allowsNote(inFolder: match.id)
+            guard let match = try await AgentWriter.folder(named: folder, in: store),
+                narrowed.allowsNote(inFolder: match)
             else { return Self.error("there is no folder \(folder) inside Look In") }
-            folderIDs = [match.id]
+            folderIDs = [match]
         }
         let scopeKind: SearchScope =
             switch kind {

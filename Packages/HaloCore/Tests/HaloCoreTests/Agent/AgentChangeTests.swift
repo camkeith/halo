@@ -74,6 +74,7 @@ import Testing
         #expect(Self.problem("👍", "ok", "👍🏽")?.contains("does not have") == true)
         #expect(try AgentNoteText.replacing("cafe", with: "tea", in: "cafe\u{301} cafe").body == "cafe\u{301} tea")
     }
+
     /// The model may have read the note without the characters nobody sees (task 1.15a), so they do not count in the
     /// passage and stay in the note (task 2.3a).
     @Test func charactersNobodySeesDoNotHideAPassage() throws {
@@ -95,6 +96,38 @@ import Testing
         #expect(Self.problem("Monday", "Mon\u{AD}day", body) == "find and replace are the same")
         // Half of a character is no passage behind a hidden one either.
         #expect(Self.problem("cafe", "tea", "cafe\u{AD}\u{301}")?.contains("does not have") == true)
+    }
+
+    /// The model reads a line feed for a vertical tab, a form feed and U+0085, so a passage and a heading are found by
+    /// what it read. The breaks of the note stay, also those in the unchanged start and end of the passage.
+    @Test(arguments: ["\u{0B}", "\u{0C}", "\u{85}"]) func aPassageIsFoundAcrossAnyLineBreakTheModelReads(
+        _ mark: String
+    ) throws {
+        let body = "# Agenda\(mark)Call Jon\(mark)Book mo\u{AD}vers\(mark)# Done\(mark)Boxes"
+        #expect(
+            AskPrompt.block([.init(source: "Note", text: body)]).contains(
+                "# Agenda\nCall Jon\nBook movers\n# Done\nBoxes"))
+        func same(_ text: String, _ other: String) -> Bool { text.utf16.elementsEqual(other.utf16) }
+        let edited = try AgentNoteText.replacing(
+            "Call Jon\nBook movers\n# Done", with: "Call Jon\nBook a van\n# Done", in: body)
+        #expect(same(edited.body, "# Agenda\(mark)Call Jon\(mark)Book a van\(mark)# Done\(mark)Boxes"))
+        #expect(
+            String(decoding: Array(edited.body.utf16)[edited.written], as: UTF16.self)
+                == "Call Jon\(mark)Book a van\(mark)# Done")
+        // A break that the model adds is a line feed, and one that it takes out goes.
+        let split = try AgentNoteText.replacing("Call Jon\nBook", with: "Call Jon\nand Cameron\nBook", in: body)
+        #expect(same(split.body, body.replacingOccurrences(of: "Jon\(mark)", with: "Jon\(mark)and Cameron\n")))
+        let joined = try AgentNoteText.replacing("Jon\nBook", with: "Jon, book", in: body)
+        #expect(same(joined.body, body.replacingOccurrences(of: "Jon\(mark)Book", with: "Jon, book")))
+        #expect(Self.problem("Done\nBoxes", "Done\(mark)Boxes", body) == "find and replace are the same")
+
+        let added = try AgentNoteText.adding("Tape", to: body, under: "Agenda")
+        #expect(
+            same(added.body, "# Agenda\(mark)Call Jon\(mark)Book mo\u{AD}vers\nTape\(mark)# Done\(mark)Boxes"))
+        let units = Array(added.body.utf16)
+        #expect(String(decoding: units[added.added], as: UTF16.self) == "Tape")
+        // The note's own break stands after the text, so the new one is before it.
+        #expect(String(decoding: units[added.inserted], as: UTF16.self) == "\nTape")
     }
 
     @Test func aHeadingIsFoundAcrossCharactersNobodySees() throws {

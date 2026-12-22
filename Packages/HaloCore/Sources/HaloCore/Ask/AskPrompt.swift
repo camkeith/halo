@@ -410,14 +410,18 @@ public enum AskPrompt {
 
     /// `text` as a person sees it, for every part of a prompt. The control characters that break a line, as a slide or
     /// a text file in pages has them, stay a line break, so the words around one do not run together.
-    static func seen(_ text: String) -> String {
+    static func seen(_ text: String) -> String { InvisibleText.visible(withLineFeeds(text)) }
+
+    /// `text` with a line feed for each vertical tab, form feed and U+0085. Each is one UTF-16 unit, as a line feed is,
+    /// so every offset stays.
+    static func withLineFeeds(_ text: String) -> String {
         func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
             scalar == "\u{0B}" || scalar == "\u{0C}" || scalar == "\u{85}"
         }
-        guard text.unicodeScalars.contains(where: breaksLine) else { return InvisibleText.visible(text) }
+        guard text.unicodeScalars.contains(where: breaksLine) else { return text }
         var view = String.UnicodeScalarView()
         view.append(contentsOf: text.unicodeScalars.map { breaksLine($0) ? "\n" : $0 })
-        return InvisibleText.visible(String(view))
+        return String(view)
     }
 
     /// Text inside a block: any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot
