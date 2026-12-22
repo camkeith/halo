@@ -616,8 +616,6 @@ struct MeetingCommitments: Sendable {
     ) -> (answer: MeetingAnswer?, line: Int) {
         let parts = opening(of: lines)
         if let line = claim(of: work, name, in: parts) { return (.accepts, line) }
-        // "The gate is late. I'm on it."
-        if parts.contains(where: { claims($0.sentence) }) { return (nil, lines.lowerBound) }
         let first =
             lines.first { !Self.matter(turns[$0].text).isEmpty || MeetingAnswer(turns[$0].text) != .somethingElse }
             ?? lines.lowerBound

@@ -195,6 +195,18 @@ import Testing
         Row("S3: Jon will draft the harbor budget. / Cameron: Sure.", "Jon Park"),
         Row("S3: Could you draft the harbor budget? / Cameron: Yes, please.", "nobody"),
         Row("S3: Could you draft the harbor budget? / Cameron: Okay, we'll do it.", "Cameron"),
+        Row(
+            "S3: Could you draft the harbor budget? / S3: It is for finance. / S3: They want it. / Cameron: Sure.",
+            "Cameron"),
+        // Without a name, a yes that comes four lines later is too far away.
+        Row(
+            "S3: Could you draft the harbor budget? / S3: It is for finance. / S3: They want it. / S3: It is urgent. / Cameron: Sure.",
+            "nobody"),
+        // Two people are asked, so the name before "could you" is not the owner.
+        Row("S3: Jon and Cameron, could you draft the harbor budget?", "nobody"),
+        Row("S3: Jon, Cameron, could you draft the harbor budget?", "nobody"),
+        Row("S3: Jon and Cameron, could you draft the harbor budget? / Cameron: I'm on it.", "Cameron"),
+        Row("S3: Jon Park, could you draft the harbor budget? / Cameron: Good idea.", "Jon Park"),
     ])
     func aMereYesMovesNothing(row: Row) throws { try check(row) }
 
@@ -242,6 +254,9 @@ import Testing
         Row("?: Jon, could you draft the harbor budget? / ?: It is for finance. / Cameron: I'm on it.", "nobody"),
         Row("\(ask) / ?: It is for finance. / Jon: I'm on it.", "Jon Park"),
         Row("\(ask) / ?: It is for finance. / Cameron: Sounds good.", "Jon Park"),
+        Row("Cameron: I'll remind him to draft the harbor budget.", "nobody"),
+        Row("Cameron: I'll remind Jon to draft the harbor budget.", "nobody"),
+        Row("\(ask) / Jon: The gate is late. / Jon: I'm on it.", "Jon Park"),
         // Only the very next turn takes it from Jon.
         Row("\(ask) / S2: Good idea. / Cameron: I'm on it.", "Jon Park"),
         Row("\(ask) / Jon: Sorry, I can't. / Cameron: I'm on it.", "Cameron"),
@@ -250,6 +265,18 @@ import Testing
         Row("\(ask) / Jon: I'm buried this week. / Cameron: Leave it with me.", "Cameron"),
     ])
     func whatOnlySoundsLikeTakingIt(row: Row) throws { try check(row) }
+
+    /// A call whose people were not told apart: "?" is any of the others, and only Me is one person.
+    @Test(arguments: [
+        Row("?: Could you draft the harbor budget? / Me: Sure.", "Me"),
+        Row("?: Could you draft the harbor budget? / ?: Could you book the venue? / Me: Sure.", "nobody", venue: "Me"),
+        Row("?: Could you draft the harbor budget? / Me: Okay. / Me: Sorry, I can't.", "nobody"),
+        Row("?: Could you draft the harbor budget? / Me: Sure. / Me: I don't think it takes long.", "Me"),
+        Row("?: Jon, could you draft the harbor budget? / Me: Okay. / Me: I'm on it.", "Me"),
+        Row("Me: Jon, could you draft the harbor budget? / ?: Sure.", "Jon"),
+        Row("Me: Jon, could you draft the harbor budget? / Me: It is for finance. / ?: Sorry, I can't.", "dropped"),
+    ])
+    func withoutSpeakersTheSameRulesHold(row: Row) throws { try check(row, []) }
 
     /// In a room whose people were not told apart every line is the owner's, so "I'm on it" may be anybody's.
     @Test func aRoomIsNotOnePerson() throws {

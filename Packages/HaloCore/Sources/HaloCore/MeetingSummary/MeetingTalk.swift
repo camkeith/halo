@@ -231,7 +231,17 @@ struct MeetingTalk: Equatable, Sendable {
     /// "Jon, can you book it?" and "Can you book it, Jon?" The name stands right before the request, or alone between
     /// commas or at an end. Two such names are nobody in particular.
     private static func vocative(_ words: [Word], before start: Int, isPerson: (String) -> Bool) -> String? {
-        if start > 0, words[start - 1].endsClause, isPerson(words[start - 1].text) { return words[start - 1].text }
+        if start > 0, words[start - 1].endsClause, isPerson(words[start - 1].text) {
+            // "Jon and Cameron, could you" and "Jon, Cameron, could you" ask two people.
+            let before = words[..<(start - 1)]
+            let isPaired =
+                before.last.map { word in
+                    (word.endsClause && isPerson(word.text))
+                        || (["and", "or"].contains(word.plain)
+                            && before.dropLast().last.map { isPerson($0.text) } == true)
+                } == true
+            return isPaired ? nil : words[start - 1].text
+        }
         var names: [String] = []
         for index in words.indices where isPerson(words[index].text) {
             let opens =
