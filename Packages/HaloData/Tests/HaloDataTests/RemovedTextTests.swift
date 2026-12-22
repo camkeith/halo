@@ -283,6 +283,53 @@ import Testing
         }
     }
 
+    /// Every way a memory stops being read (add-agent-memory). Saving one takes nothing away.
+    @Test func memories() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let later = f.start.addingTimeInterval(10 * 86_400)
+            let id = try await store.tell("Jon leads the harbor", at: f.start)
+            try await f.isQuiet("save") { try await store.tell("The pier is red", at: f.start) }
+            let changed = "Cameron leads the harbor"
+            try await f.raises("replace") {
+                try await store.changeMemory(id: id, to: changed, marks: typed(changed), on: nil, at: later)
+            }
+            let corrected = "Cameron leads the pier"
+            try await f.raises("correct") {
+                try await store.correctMemory(id: id, to: corrected, marks: typed(corrected), at: later)
+            }
+            try await f.raises("end") { try await store.endMemory(id: id, on: on("2027-01-25"), at: later) }
+
+            let sent = try await store.ask(toRemember: "Jon sails", at: f.start)
+            let copy = try await store.branchConversation(throughVersionID: sent.version.id, at: f.start)
+            let saved = try await store.saveMemory(
+                "Jon sails", kind: .fact, from: .asked(versionID: sent.version.id, range: sent.words), confirmed: false,
+                at: f.start)
+            guard case .saved(_, let changeSet) = saved else {
+                Issue.record("not saved")
+                return
+            }
+            try await f.raises("undo of a new memory") {
+                let result = try await store.undoChangeSet(id: changeSet, at: f.start)
+                #expect(result.state == .undone)
+            }
+            let again = try await store.save(
+                "Jon sails", from: .asked(versionID: sent.version.id, range: sent.words), at: f.start)
+            try await f.raises("forget") { try await store.forget(again) }
+            let copied = try #require(try await store.conversation(id: copy)?.selectedPath().first)
+            #expect(copied.text == "[forgotten]")
+
+            try await f.raises("a chat that expires, whose memory stays") {
+                _ = try await store.applyAskRetention(keepDays: 1, at: later)
+            }
+            #expect(try await store.memories(includingPast: true).isEmpty == false)
+            try await f.raises("forget all") {
+                try await store.forgetMemory(try await store.memoryForgetQuestion(id: nil), eraseDictation: true)
+            }
+            #expect(try await store.memories(includingPast: true).isEmpty)
+        }
+    }
+
     // MARK: The commit
 
     /// Not earlier: a request could take the new count and still read the old text.
@@ -327,6 +374,43 @@ import Testing
         #expect(f.removed.count >= count)
         try await f.raises("after opening again") { try await f.store.deleteNoteNow(id: try await f.note()) }
         await f.close()
+    }
+
+    // MARK: Who hears of it
+
+    /// The model service is told of every rise. One that was busy hears the newest count, not a list.
+    @Test func aListenerHearsTheCountOfEveryCommitThatRemovedText() async throws {
+        try await withFixture { f in
+            let kept = try await f.note()
+            let gone = try await f.note(title: "Pier")
+            f.removed.raise()
+            var counts = f.removed.counts.makeAsyncIterator()
+            #expect(await counts.next() == f.removed.count)
+            try await f.store.deleteNoteNow(id: gone)
+            #expect(await counts.next() == f.removed.count)
+            let before = f.removed.count
+            try await f.edit(kept, "The plan")
+            try await f.edit(kept, "The harbor", after: 2)
+            #expect(f.removed.count >= before + 2)
+            #expect(await counts.next() == f.removed.count)
+        }
+    }
+
+    /// Two threads can raise the count at once, a commit and a switch in Settings. A listener that ended on the older
+    /// of the two would tell the service a count that a question from before the newer one also carries.
+    @Test func aListenerEndsOnTheNewestCountWhenManyRaiseIt() async {
+        let removed = RemovedText()
+        for round in 1...50 {
+            var counts = removed.counts.makeAsyncIterator()
+            _ = await counts.next()
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<8 {
+                    group.addTask { for _ in 0..<50 { removed.raise() } }
+                }
+            }
+            #expect(removed.count == round * 400)
+            #expect(await counts.next() == removed.count)
+        }
     }
 
     // MARK: What removes nothing
