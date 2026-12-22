@@ -466,10 +466,14 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .fn, .rightOption, .rightCommand: "\(key.name) and Control"
             }
         let reserved = key == .controlOption || key == .rightOption
+        let offers = CommandJob.offersDraftsAndQuestions
         // The store edition has no Accessibility API, so its commands stay in notes (add-voice-commands task 2.5).
-        let place = HaloEdition.isAppStore ? "In a note" : "In a note or any app"
+        let place =
+            HaloEdition.isAppStore
+            ? "In a note" : offers ? "In a note or any app" : "In a note or on text you select in any app"
         return "\(place), hold \(keys), say what to do, then let go. For example: make a table from this note. "
-            + "Halo shows the result before it changes anything, and a question opens in Quick Ask. "
+            + "Halo shows the result before it changes anything"
+            + (offers ? ", and a question opens in Quick Ask. " : ". ")
             + "To type a command instead, choose Give a Command\u{2026} in the menu bar."
             + (HaloEdition.isAppStore ? " In this edition voice commands work in Halo's notes." : "")
             + (reserved ? " Off while VoiceOver runs, because VoiceOver uses these keys." : "")

@@ -166,10 +166,11 @@ import Testing
         /// Runs once inside the next field read for Replace or Undo, as a quit that begins during that read.
         var onRead: (() -> Void)?
 
-        /// `asks`: Quick Ask is there, so each command is routed first and `steps` begins with its label.
+        /// `asks`: Quick Ask is there, so each command is routed first and `steps` begins with its label. `offers`:
+        /// drafts and questions are on, as they are not in a build yet (`CommandJob.offersDraftsAndQuestions`).
         init(
             _ steps: [FakeModelService.Step], value: String = message, selected: String = selected, asks: Bool = false,
-            model: ModelSpec = ModelRegistry.qwen35_9B
+            offers: Bool = true, model: ModelSpec = ModelRegistry.qwen35_9B
         ) throws {
             let service = FakeModelService(steps)
             self.service = service
@@ -195,7 +196,7 @@ import Testing
             let runner = CommandRunner(
                 .init(
                     service: service, model: { .ready(model) }, contextTokens: 16_000, canAsk: { asks },
-                    writesAvailable: { CommandJob.writesAvailable(modelID: model.id) },
+                    offersDraftsAndQuestions: offers, writesAvailable: { CommandJob.writesAvailable(modelID: model.id) },
                     writesOn: { CommandJob.writesAvailable(modelID: $0) }, sleep: { _ in try Task.checkCancellation() })
             )
             let originals = CommandOriginal.Count()
@@ -584,9 +585,9 @@ import Testing
 
     /// A field with nothing selected and the cursor after the first line.
     private static func draftRig(
-        _ steps: [Fake.Step], asks: Bool = false, model: ModelSpec = ModelRegistry.qwen35_9B
+        _ steps: [Fake.Step], asks: Bool = false, offers: Bool = true, model: ModelSpec = ModelRegistry.qwen35_9B
     ) throws -> Rig {
-        let rig = try Rig(steps, asks: asks, model: model)
+        let rig = try Rig(steps, asks: asks, offers: offers, model: model)
         rig.ax.edit { $0.selection = 8..<8 }
         return rig
     }
@@ -765,6 +766,41 @@ import Testing
         // With the text selected, the same words run.
         rig.ax.edit { $0.selection = 8..<41 }
         await rig.give("make this shorter")
+        #expect(rig.controller.state.canAccept && rig.controller.state.title(.accept) == "Replace")
+    }
+
+    /// As built today: with nothing selected in another app a command only says to select text, spoken or typed, in a
+    /// field or in a page being read. Nothing is written and no model is asked.
+    @Test(arguments: [false, true]) func whileDraftsAreOffNothingSelectedSaysToSelect(isRead: Bool) async throws {
+        let rig = try Self.draftRig([], asks: true, offers: false)
+        defer { rig.close() }
+        if isRead {
+            rig.ax.edit {
+                $0.focus = .focused(
+                    FocusedElement(
+                        token: FieldAX.field, window: FieldAX.window, role: "AXWebArea", subrole: nil,
+                        selectedTextSettable: false, hasWebAreaAncestor: false))
+            }
+        }
+        await rig.give("write a reply that Friday works")
+        #expect(rig.posted == ["Select the text you want to change, then try again."] && !rig.controller.isPresented)
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(!rig.controller.isPresented && rig.service.requests.isEmpty && rig.questions.isEmpty)
+    }
+
+    /// Typing a command for selected text needs neither prompt that is off, so it works, with one request and nothing
+    /// handed to Quick Ask.
+    @Test func whileQuestionsAreOffATypedCommandChangesTheSelection() async throws {
+        let rig = try Rig([Self.reply()], asks: true, offers: false)
+        defer { rig.close() }
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(rig.controller.state.typingHint == "Halo changes the text you selected.")
+        rig.controller.instruction = "could you make this friendlier?"
+        rig.controller.pressReturn()
+        await rig.controller.runner.settle()
+        #expect(rig.service.requests.count == 1 && rig.questions.isEmpty)
         #expect(rig.controller.state.canAccept && rig.controller.state.title(.accept) == "Replace")
     }
 
@@ -1936,6 +1972,7 @@ extension AppCommandTests {
         for notice in [
             CommandController.elsewhereNotice, CommandController.terminalNotice, CommandController.addressBarNotice,
             CommandController.unreadableNotice, CommandController.passwordNotice, CommandController.noFieldNotice,
+            CommandController.emptyNotice,
         ] {
             #expect(NotificationToast.Layout.fits(message: notice, detail: nil), "\(notice)")
         }

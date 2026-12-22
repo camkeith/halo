@@ -268,7 +268,8 @@ import Testing
     /// Task 3.1: with nothing selected in another app the command's words are all there is, so the request has its own
     /// rules and no source block.
     @Test(arguments: ["", " \n\t", "\u{200B}\u{FEFF}"]) func aDraftIsWrittenFromTheWordsAlone(source: String) {
-        let job = CommandJob(kind: .write, source: source, instruction: "Draft a reply accepting Tuesday")
+        let job = CommandJob(
+            kind: .write, source: source, instruction: "Draft a reply accepting Tuesday", allowsDraft: true)
         #expect(job.isDraft)
         let request = CommandPrompt.request(for: job)
         #expect(request.messages[0].content == CommandPrompt.draftRules)
@@ -278,8 +279,23 @@ import Testing
     }
 
     @Test func onlyAWriteWithoutASourceIsADraft() {
-        #expect(!CommandJob(kind: .write, source: "Tiles", instruction: "x").isDraft)
-        #expect(!CommandJob(kind: .change, source: " ", instruction: "x").isDraft)
+        #expect(!CommandJob(kind: .write, source: "Tiles", instruction: "x", allowsDraft: true).isDraft)
+        #expect(!CommandJob(kind: .change, source: " ", instruction: "x", allowsDraft: true).isDraft)
+    }
+
+    /// Drafts and questions are off until their prompts have met a model (task 3.2a). Until then a write in an empty
+    /// note is the request that slice 1 measured.
+    @Test func withoutDraftsAnEmptyNoteKeepsTheWriteRules() {
+        #expect(!CommandJob.offersDraftsAndQuestions)
+        #expect(
+            CommandJob(kind: .write, source: "", instruction: "x").allowsDraft == CommandJob.offersDraftsAndQuestions)
+        let job = CommandJob(kind: .write, source: "", instruction: "Write a shopping list", allowsDraft: false)
+        #expect(!job.isDraft)
+        let request = CommandPrompt.request(for: job)
+        #expect(request.messages[0].content == CommandPrompt.writeRules)
+        #expect(
+            request.messages[1].content
+                == "<source></source>\n<instruction>Write a shopping list</instruction>")
     }
 
     /// The examples follow their own rules: what the panel would say about each of them is nothing, and a command that
@@ -292,7 +308,7 @@ import Testing
             let start = try #require(part.range(of: "<rewrite>"))
             let end = try #require(part.range(of: "</rewrite>"))
             let outcome = CommandGuard.check(
-                CommandJob(kind: .write, source: "", instruction: instruction),
+                CommandJob(kind: .write, source: "", instruction: instruction, allowsDraft: true),
                 reply: String(part[start.lowerBound..<end.upperBound]), finish: .stop, maximumBytes: 65_536)
             if instruction.contains("more polite") {
                 #expect(outcome == .rejected(.empty))
@@ -308,7 +324,8 @@ import Testing
 
     /// Nothing but the command can hold a fact of a draft, so a made-up one is listed against the command.
     @Test func aDraftsMadeUpFactsAreListed() {
-        let job = CommandJob(kind: .write, source: "", instruction: "tell Jon the tiles come on March 3")
+        let job = CommandJob(
+            kind: .write, source: "", instruction: "tell Jon the tiles come on March 3", allowsDraft: true)
         #expect(CommandGuard.warnings(job, text: "Hi Jon, the tiles come on March 3.") == [])
         #expect(
             CommandGuard.warnings(job, text: "Hi Jon, the tiles come on March 3 at 14:30.")

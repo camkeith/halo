@@ -48,7 +48,9 @@ private struct CommandCase: Decodable {
             guard range.location != NSNotFound else { throw CocoaError(.coderInvalidValue) }
             return range.location..<NSMaxRange(range)
         }
-        return CommandJob(kind: kind, source: original, instruction: instruction, outside: ranges)
+        // A case with no text is a draft here while drafts are still off: this run is what turns them on.
+        return CommandJob(
+            kind: kind, source: original, instruction: instruction, outside: ranges, allowsDraft: true)
     }
 
     /// Why the result is not what was asked for, or not usable as it is; nil when it is. A warning the case does not

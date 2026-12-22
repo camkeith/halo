@@ -34,7 +34,7 @@ import Testing
             ("Tell Jon no to Friday off", "I can't approve your request for Friday off, Jon."),
         ], ["Jon asks for more desks and for Friday off, and invites us to the opening in March.", ""])
     func aWrittenDeclineReachesReview(written: (instruction: String, reply: String), source: String) {
-        let job = CommandJob(kind: .write, source: source, instruction: written.instruction)
+        let job = CommandJob(kind: .write, source: source, instruction: written.instruction, allowsDraft: true)
         #expect(job.isDraft == source.isEmpty)
         #expect(review(job, written.reply) == written.reply)
     }

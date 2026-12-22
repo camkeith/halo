@@ -33,7 +33,7 @@ import Testing
             let runner = CommandRunner(
                 .init(
                     service: service, model: { .ready(ModelRegistry.qwen35_9B) }, contextTokens: 16_000,
-                    canAsk: { asks }, sleep: { _ in try Task.checkCancellation() }))
+                    canAsk: { asks }, offersDraftsAndQuestions: true, sleep: { _ in try Task.checkCancellation() }))
             let box = Box()
             controller = CommandController(
                 runner: runner,

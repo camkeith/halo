@@ -15,6 +15,8 @@ import Observation
         var contextTokens: Int
         /// Quick Ask can take a question. While it cannot (Ask is not open yet), every command is an edit.
         var canAsk: @MainActor () -> Bool = { false }
+        /// Drafts and questions are offered. While they are not, no command is routed and none is a draft.
+        var offersDraftsAndQuestions = CommandJob.offersDraftsAndQuestions
         /// False when the main model does not write new text (`CommandJob.writesAvailable(modelID:)`).
         var writesAvailable: @MainActor () -> Bool = { true }
         /// Whether the model a write runs on writes new text, asked again once the model is ready: the main model can
@@ -76,6 +78,8 @@ import Observation
 
     /// False when the main model writes no new text, for what the typed panel promises.
     var writesNewText: Bool { dependencies.writesAvailable() }
+    var offersDraftsAndQuestions: Bool { dependencies.offersDraftsAndQuestions }
+    private var canAsk: Bool { offersDraftsAndQuestions && dependencies.canAsk() }
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -107,7 +111,7 @@ import Observation
             return
         }
         // A question needs no model that writes, so while Quick Ask can take one the route comes first.
-        if job.kind == .write, !dependencies.canAsk(), !dependencies.writesAvailable() {
+        if job.kind == .write, !canAsk, !dependencies.writesAvailable() {
             fail(.writeNeedsLargerModel)
             return
         }
@@ -184,7 +188,7 @@ import Observation
                 guard try await dependencies.prepareModel() else { throw ModelRequest.Failure.noModel }
             }
             try Task.checkCancellation()
-            if dependencies.canAsk(), try await isQuestion(job, run: run) {
+            if canAsk, try await isQuestion(job, run: run) {
                 guard self.run == run else { return }
                 state = .question
                 onQuestion()

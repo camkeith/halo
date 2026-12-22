@@ -315,6 +315,21 @@ With nothing selected in another app, a command SHALL write a draft from its wor
 - **WHEN** Voice commands is off in Settings, or a dictation is running
 - **THEN** Give a Command is disabled in the Edit menu and in the menu bar menu
 
+### Requirement: Drafts and questions wait for their model run
+Halo SHALL offer neither drafts nor questions until their cases have passed on the models (design D16, slice 3). Until then every command SHALL be an edit with no route request, a command in another app SHALL need selected text, and Settings, the shortcut sheet, the README, the Privacy Policy and the Terms SHALL NOT promise either. Give a Command SHALL work all the same.
+
+#### Scenario: Nothing selected in another app, for now
+- **WHEN** drafts are off and nothing is selected in the other app, in a text field or not
+- **THEN** a toast says "Select the text you want to change, then try again.", no panel opens and no model is asked
+
+#### Scenario: A question, for now
+- **WHEN** questions are off and the command is a question about selected text or in a note
+- **THEN** it is written like any other command in the panel, and Quick Ask does not change
+
+#### Scenario: An empty note, for now
+- **WHEN** drafts are off and a command writes into an empty note
+- **THEN** the request is the one that slice 1 measured, with its write rules
+
 ### Requirement: Commands stay private
 Everything SHALL run on the Mac. Halo SHALL NOT store a command, its source or its result, and SHALL NOT log them, their length or their token counts. A question becomes a stored Ask chat only when the user sends it.
 

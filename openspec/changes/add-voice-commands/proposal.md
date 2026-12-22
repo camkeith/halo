@@ -13,7 +13,7 @@ The change is named `add-voice-commands` so that its branch, `feature/add-voice-
 - **In any other app (slice 2).** The command changes the text you selected.
 - **A preview, always.** The result streams into a small panel beside the text. Nothing changes until you press Return. Return replaces or inserts, Esc discards, and Undo puts the old text back.
 - **A check against your own words.** A number, date or link in the result that is not in your text or your command is listed before you accept it, and so is a name in a table cell or a name of two or more words. A single made-up name in running text is not caught, so the preview still has to be read.
-- **Writing from nothing, and questions (slice 3).** With no selection in another app, Halo writes a draft at the cursor. A question opens Quick Ask with your words in it. A menu item does the same by typing.
+- **Writing from nothing, and questions (slice 3).** With no selection in another app, Halo writes a draft at the cursor. A question opens Quick Ask with your words in it. A menu item does the same by typing. Drafts and questions stay off until their prompts have passed on the models (task 3.2a).
 - The dictation guard gets its planned exemption: a command's own session ends without the 1 s hold-over, so the model can start at once.
 
 **Magic moment:** hold Fn and Control in a messy meeting note, say "make a table of who does what by when", let go, and watch the rows land one at a time in a table you can accept with Return.

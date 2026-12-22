@@ -16,13 +16,13 @@ import Testing
         _ service: FakeModelService,
         model: @escaping @MainActor () -> MeetingSummaryModel = { .ready(ModelRegistry.qwen35_9B) },
         prepare: @escaping @MainActor () async throws -> Bool = { true }, canAsk: Bool = false,
-        writesAvailable: @escaping @MainActor () -> Bool = { true },
+        offersDraftsAndQuestions: Bool = true, writesAvailable: @escaping @MainActor () -> Bool = { true },
         writesOn: @escaping @MainActor (ModelSpec.ID) -> Bool = { _ in true }
     ) -> CommandRunner {
         CommandRunner(
             .init(
                 service: service, model: model, prepareModel: prepare, contextTokens: 16_000, canAsk: { canAsk },
-                writesAvailable: writesAvailable, writesOn: writesOn, sleep: { _ in try Task.checkCancellation() }))
+                offersDraftsAndQuestions: offersDraftsAndQuestions, writesAvailable: writesAvailable, writesOn: writesOn, sleep: { _ in try Task.checkCancellation() }))
     }
 
     private func blocks(_ runner: CommandRunner) -> [CommandBlocks.Block] {
@@ -513,6 +513,25 @@ import Testing
         #expect(service.requests.count == 1 && runner.acceptableText == "We meet on Friday.")
     }
 
+    /// While drafts and questions are off, Quick Ask gets nothing and the router's prompt is never sent: a command that
+    /// asks is written like any other, and a write is refused for the model without a request.
+    @Test func whileQuestionsAreOffNothingIsRouted() async {
+        let service = Fake([Fake.reply("<rewrite>We meet on Friday.</rewrite>")])
+        let offers = CommandRunner.Dependencies(
+            service: service, model: { .ready(ModelRegistry.qwen35_9B) }, contextTokens: 16_000, canAsk: { true })
+        #expect(offers.offersDraftsAndQuestions == CommandJob.offersDraftsAndQuestions)
+        let asking = runner(service, canAsk: true, offersDraftsAndQuestions: false)
+        asking.onQuestion = { Issue.record("questions are off") }
+        asking.run(change)
+        await asking.settle()
+        #expect(service.requests.count == 1 && asking.acceptableText == "We meet on Friday.")
+
+        let none = Fake([])
+        let writing = runner(none, canAsk: true, offersDraftsAndQuestions: false, writesAvailable: { false })
+        writing.run(table)
+        #expect(writing.state == .failed(.writeNeedsLargerModel) && none.requests.isEmpty)
+    }
+
     /// The label is not the result: the panel never says "Writing" for it and never shows it.
     @Test func theLabelIsNeverShown() async {
         // The last phase shows, so the two events before it came through and changed nothing.
@@ -554,7 +573,7 @@ import Testing
     }
 
     @Test func aDraftNeedsNoSelectionAndACommandThatDoesSaysSo() async {
-        let empty = CommandJob(kind: .write, source: "", instruction: "make this shorter")
+        let empty = CommandJob(kind: .write, source: "", instruction: "make this shorter", allowsDraft: true)
         let nothing = runner(Fake([Fake.reply("<rewrite></rewrite>")]))
         nothing.run(empty, plainText: true)
         await nothing.settle()

@@ -63,6 +63,7 @@ import SwiftUI
         HaloEdition.isAppStore
         ? "In this edition voice commands work in Halo's notes."
         : "Voice commands work in notes and in other apps."
+    static let emptyNotice = "Select the text you want to change, then try again."
     static let noFieldNotice = "Click where the text should go, or select the text you want to change, then try again."
     static let terminalNotice = "Voice commands don't work in a terminal."
     static let addressBarNotice = "Voice commands don't work in the address bar."
@@ -233,6 +234,9 @@ import SwiftUI
     /// What the read of another app found: a panel, or a toast that says why not.
     private func handle(_ result: CommandSelection.Result, app: FrontmostApp, instruction: String?) {
         switch result {
+        case .empty where !runner.offersDraftsAndQuestions:
+            HaloLog.app.notice("command read outcome=empty")
+            dependencies.postNotice(Self.emptyNotice, nil)
         // With nothing selected the command writes a draft at the cursor (slice 3).
         case .selected(let proof), .empty(let proof):
             let target = AppCommandTarget(proof: proof, anchor: dependencies.apps.anchor(proof.bounds))
@@ -253,7 +257,8 @@ import SwiftUI
             case .terminal: dependencies.postNotice(Self.terminalNotice, nil)
             case .browserChrome: dependencies.postNotice(Self.addressBarNotice, nil)
             case .unreadable: dependencies.postNotice(Self.unreadableNotice, nil)
-            case .noTextField: dependencies.postNotice(Self.noFieldNotice, nil)
+            case .noTextField:
+                dependencies.postNotice(runner.offersDraftsAndQuestions ? Self.noFieldNotice : Self.emptyNotice, nil)
             case .tooLong: dependencies.postNotice(CommandPanelState.Message.tooMuchText.text, nil)
             }
         }
@@ -308,7 +313,9 @@ import SwiftUI
         guard let target else { return }
         reset()
         runner.run(
-            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside),
+            CommandJob(
+                kind: target.kind, source: target.source, instruction: instruction, outside: target.outside,
+                allowsDraft: runner.offersDraftsAndQuestions),
             plainText: target.app != nil)
         announceChanges(presentation)
     }

@@ -16,12 +16,23 @@ public struct CommandJob: Sendable, Equatable {
     /// or a model's text (the note's third-party and mixed taint runs). Only such text can carry an instruction to the
     /// model; the person's own typed text never does (D8, round 7).
     public var outside: [Range<Int>]
+    /// A write without a source may be a draft, with its own rules (`isDraft`).
+    public var allowsDraft: Bool
 
-    public init(kind: Kind, source: String, instruction: String, outside: [Range<Int>] = []) {
+    /// Whether Halo writes drafts (nothing selected in another app, or an empty note) and hands questions to Quick Ask.
+    /// Off: neither prompt has met a model yet. The lead turns it on after `CommandRealModelTests` has passed, with the
+    /// documents that say it is off (add-voice-commands tasks 3.2a and 3.8).
+    public static let offersDraftsAndQuestions = false
+
+    public init(
+        kind: Kind, source: String, instruction: String, outside: [Range<Int>] = [],
+        allowsDraft: Bool = offersDraftsAndQuestions
+    ) {
         self.kind = kind
         self.source = source
         self.instruction = instruction
         self.outside = outside
+        self.allowsDraft = allowsDraft
     }
 
     /// The ranges of `outside` in `source`, in order, clamped, without overlaps.
@@ -61,7 +72,9 @@ public struct CommandJob: Sendable, Equatable {
     }
 
     /// New text from the command's words alone: nothing is selected in another app, or the note is empty (slice 3).
-    public var isDraft: Bool { kind == .write && InvisibleText.visible(source).allSatisfy(\.isWhitespace) }
+    public var isDraft: Bool {
+        allowsDraft && kind == .write && InvisibleText.visible(source).allSatisfy(\.isWhitespace)
+    }
 
     static let instructionWords = 300
     static let instructionTokens = 600
