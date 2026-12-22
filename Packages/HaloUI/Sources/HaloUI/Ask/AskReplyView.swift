@@ -291,12 +291,7 @@ private struct VersionReplyView: View {
                     perform: change)
             }
             if !reply.sources.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {
-                    ForEach(reply.sources, id: \.sourceID) { source in
-                        AskCiteCard(
-                            versionID: reply.versionID, source: source, appearance: appearance, activate: citation)
-                    }
-                }
+                citeCards
                 if reply.result == .searchOnly {
                     ForEach(reply.sources, id: \.sourceID) { source in
                         if !source.excerpt.isEmpty {
@@ -358,6 +353,24 @@ private struct VersionReplyView: View {
         .accessibilityActions { actions }
         .contextMenu { actions }
         .askCopyFeedback($copyFeedback)
+    }
+
+    /// Cards that fit side by side take their full width; the grid alone gave two of them four columns.
+    private var citeCards: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                ForEach(reply.sources, id: \.sourceID) { citeCard($0).frame(width: AskCiteCard.width) }
+            }
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 160, maximum: AskCiteCard.width))], alignment: .leading
+            ) {
+                ForEach(reply.sources, id: \.sourceID) { citeCard($0) }
+            }
+        }
+    }
+
+    private func citeCard(_ source: AskSourceInput) -> AskCiteCard {
+        AskCiteCard(versionID: reply.versionID, source: source, appearance: appearance, activate: citation)
     }
 
     private func webSource(_ source: AskWebSourceInput, at index: Int) -> some View {
@@ -667,6 +680,8 @@ private struct NativeSourceControl: NSViewRepresentable {
 /// A cited item after a reply (`cite-card`): an `ask-card` with the source's symbol in a well, its number in gold-ink,
 /// title and time. On a panel its control draws no wash and steps the card's fill instead (`AskWash.cardStep`).
 struct AskCiteCard: View {
+    static let width: CGFloat = 216
+
     let versionID: String
     let source: AskSourceInput
     let appearance: AskAppearance
@@ -688,7 +703,7 @@ struct AskCiteCard: View {
                     .foregroundStyle(HaloTokens.Color.ink3.color)
             }
             Spacer(minLength: 0)
-        }.padding(8).frame(maxWidth: 216).frame(height: 64)
+        }.padding(8).frame(maxWidth: Self.width).frame(height: 64)
             .askCardBackground(appearance, step: step, focused: focused)
             .accessibilityHidden(true)
             .overlay {

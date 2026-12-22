@@ -49,6 +49,31 @@ import Testing
         #expect(near(main[0], surface, name) && near(main[1], sunken, name) && near(main[2], surface, name))
     }
 
+    /// Two sources have room for whole cards in a 680 pt answer, where the grid alone made four narrow columns.
+    @Test(arguments: [(2, 680.0, 216.0), (3, 680, 216), (4, 680, 164), (2, 380, 186)])
+    func citeCardsTakeTheRoomThereIs(count: Int, width: Double, card: Double) {
+        let sources = (1...count).map {
+            AskSourceInput(
+                id: $0, sourceID: "s\($0)", title: "Evening notes about the harbor", symbol: "waveform", time: "6:12 PM"
+            )
+        }
+        let reply = AskReplyInput(
+            versionID: "v1", completed: [.paragraph([.text("Friday")])], open: nil, sources: sources, result: .stopped,
+            workLine: "Looked in your dictations", evidence: [], time: "3:06 PM", timeTooltip: "", spokenText: "Friday",
+            spokenValue: "", last: true, readAloudAvailable: false)
+        let host = NSHostingView(
+            rootView: AskReplyView(
+                reply: reply, appearance: .init(), recover: { _ in }, perform: { _ in }, selectVersion: { _ in },
+                citation: { _, _ in }))
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 400)
+        host.layoutSubtreeIfNeeded()
+        func controls(_ view: NSView) -> [AskSourceButton] {
+            (view as? AskSourceButton).map { [$0] } ?? view.subviews.flatMap(controls)
+        }
+        let widths = controls(host).map(\.bounds.width)
+        #expect(widths.count == count && widths.allSatisfy { abs($0 - card) <= 1 }, "\(widths)")
+    }
+
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func aWebSourceCardIsRaisedByItsFill(_ name: NSAppearance.Name) throws {
         let card = AskWebSourceCard(
