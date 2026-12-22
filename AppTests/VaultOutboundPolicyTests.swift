@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HaloData
+import HaloUI
 import Synchronization
 import Testing
 
@@ -10,8 +11,9 @@ import Testing
 /// policy-dependent clauses (Offline at startup, live cancellation with no replay, and an explicit allowed click)
 /// stay held until a shared Offline policy owner exists; see tasks.md 5.2 and design.md, Lead decisions 2026-12-21.
 @Suite @MainActor struct VaultOutboundPolicyTests {
-    /// Records every request the URL loading system is asked about, without answering any of them.
-    final class RequestRecorder: URLProtocol {
+    /// Records every request the shared URL session is asked about, without answering any of them. A session with its
+    /// own configuration never consults it: `noVaultOutbound` in the lint guards keeps those out of App/Vault.
+    final class RequestRecorder: URLProtocol, @unchecked Sendable {
         static let seen = Mutex<[String]>([])
 
         override class func canInit(with request: URLRequest) -> Bool {
@@ -22,6 +24,10 @@ import Testing
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func startLoading() {}
         override func stopLoading() {}
+
+        static func seen(containing fragment: String) -> Bool {
+            seen.withLock { $0.contains { $0.contains(fragment) } }
+        }
     }
 
     /// Both Apple Notes routes are work the owner does in another app. Halo explains them and names no address, so
@@ -38,16 +44,16 @@ import Testing
         }
     }
 
-    /// Reviewing a picked folder, committing the reviewed batch and writing both exports are entirely local. With a
-    /// recorder installed in the URL loading system, none of them asks it about a single request.
+    /// Reviewing a picked folder, committing the reviewed batch and writing both exports are entirely local: none of
+    /// them asks for the remote addresses the notes contain. The probe shows the recorder is listening.
     @Test func reviewImportAndBothExportsMakeNoNetworkRequest() async throws {
         let base = try Self.scratchDirectory()
         defer { try? FileManager.default.removeItem(at: base) }
+        let host = "vault-\(UUID().uuidString.lowercased()).example.com"
         let picked = base.appending(path: "Notes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: false)
-        try Data("See [[Other]] and https://example.com/remote.png\n".utf8)
-            .write(to: picked.appending(path: "Trip.md"))
-        try Data("![remote](https://example.com/a.png)\n".utf8).write(to: picked.appending(path: "Other.md"))
+        try Data("See [[Other]] and https://\(host)/page\n".utf8).write(to: picked.appending(path: "Trip.md"))
+        try Data("![remote](https://\(host)/a.png)\n".utf8).write(to: picked.appending(path: "Other.md"))
         let library = base.appending(path: "Library", directoryHint: .isDirectory)
         let destination = base.appending(path: "Destination", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
@@ -55,9 +61,11 @@ import Testing
         try await store.open()
         await store.setNoteIndexer(NoteIndexAdapter())
 
-        RequestRecorder.seen.withLock { $0.removeAll() }
         URLProtocol.registerClass(RequestRecorder.self)
         defer { URLProtocol.unregisterClass(RequestRecorder.self) }
+        let probe = try #require(URL(string: "halo-probe://\(host)-probe"))
+        await #expect(throws: (any Error).self) { try await URLSession.shared.data(from: probe) }
+        #expect(RequestRecorder.seen(containing: "halo-probe://\(host)-probe"))
 
         let coordinator = VaultImportCoordinator(store: store, gate: NotesWorkGate())
         let review = try #require(coordinator.prepare(picked: picked, protecting: [library, destination]))
@@ -81,9 +89,58 @@ import Testing
         let notes = try FileManager.default.contentsOfDirectory(at: vault, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "md" }
             .map { try String(decoding: Data(contentsOf: $0), as: UTF8.self) }
-        #expect(notes.contains { $0.contains("https://example.com/a.png") })
-        #expect(RequestRecorder.seen.withLock { $0 }.isEmpty)
+        #expect(notes.contains { $0.contains("https://\(host)/a.png") })
+        #expect(!RequestRecorder.seen(containing: "https://\(host)"))
         await store.close()
+    }
+
+    /// An imported note renders through an opener that does nothing: its remote image, its web, mail and other links
+    /// reach no handler, and Offline reads as on. The same text in a note the owner wrote is the control.
+    @Test func anImportedNoteRendersWithEveryRemoteActionInert() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        var dispatched: [URL] = []
+        var routes = LinkOpener.inert
+        routes.openInBrowser = { dispatched.append($0) }
+        routes.openInMail = { dispatched.append($0) }
+        routes.openOutside = { dispatched.append($0) }
+        routes.confirm = { _, _ in true }
+        routes.loadImage = {
+            dispatched.append($0)
+            return nil
+        }
+        let live = NoteViewContext.live(coordinator: rig.coordinator, settings: rig.settings)
+        let context = NoteViewContext(
+            coordinator: rig.coordinator, readingStyle: live.readingStyle, paste: live.paste, links: routes)
+
+        let image = try #require(URL(string: "https://remote.example.com/a.png"))
+        let addresses = ["https://remote.example.com/", "mailto:cameron@example.com", "ftp://remote.example.com/a"]
+        let links = try addresses.map { try #require(URL(string: $0)) }
+        let body = "![remote](\(image)) [site](\(links[0])) [mail](\(links[1])) [files](\(links[2]))\n"
+        try await rig.store.beginVaultImport(sourceID: "remote", at: rig.instant)
+        try await rig.store.importVaultNote(
+            VaultImportNote(
+                sourceID: "remote", entryID: "entry", noteID: "imported", title: "Imported", body: body, folders: [],
+                clipping: false, occurrences: []), at: rig.instant)
+        let own = try await rig.store.createNote(title: "Own", body: body, at: rig.instant)
+
+        let cases: [(id: String, expected: [URL])] = [("imported", []), (own, links + [image])]
+        for (id, expected) in cases {
+            let host = context.makeHost(noteID: id)
+            await host.load()
+            #expect(host.isLoaded)
+            host.showReading()
+            try await waitUntil { host.editor.documentView === host.editor.readingView }
+            // Rendering alone asks for nothing, in either note.
+            #expect(dispatched.isEmpty)
+
+            let opener = host.editor.renderer.actions.links
+            #expect(opener.isOffline() == expected.isEmpty)
+            for link in links { await LinkPolicy(opener: opener).open(link)?.value }
+            _ = await opener.loadImage(image)
+            #expect(dispatched == expected)
+            dispatched.removeAll()
+        }
     }
 
     private static func scratchDirectory() throws -> URL {
