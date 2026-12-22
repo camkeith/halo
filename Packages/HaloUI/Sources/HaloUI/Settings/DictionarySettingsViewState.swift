@@ -395,7 +395,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         case .missing:
             let megabytes = Int((Double(boostingBytes) / 1_000_000).rounded())
             return "Halo can also listen for these words while it transcribes, with a \(megabytes) MB model from "
-                + "Hugging Face. Downloading leaves this Mac."
+                + "Hugging Face. The download leaves this Mac."
         case .downloading: return "Downloading from Hugging Face."
         case .checking: return "Checking the download."
         case .downloadFailed(let reason):
@@ -408,7 +408,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
                 case .fileSystem: "Halo couldn't save the download."
                 case .integrity: "The download did not pass its check."
                 }
-            return why + " Downloading again from Hugging Face leaves this Mac."
+            return why + " A new download from Hugging Face leaves this Mac."
         case .starting: return "Starting on this Mac."
         case .ready: return "Listens for up to 50 of these words in English dictation."
         case .serviceFailed:
