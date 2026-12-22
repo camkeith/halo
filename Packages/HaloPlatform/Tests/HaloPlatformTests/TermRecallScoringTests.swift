@@ -15,33 +15,33 @@ struct TermRecallScoringTests {
     }
 
     @Test func aTermMatchesConsecutiveWordsByFold() {
-        let output = TermRecall.Output("I sent it to Joaquin Nunez this morning")
-        #expect(TermRecall.contains(output, TermRecall.term("Joaquín Núñez")))
-        #expect(TermRecall.contains(output, TermRecall.term("joaquin")))
-        #expect(!TermRecall.contains(output, TermRecall.term("Nunez Joaquin")))
+        let output = TermRecall.Output("I sent it to Cameron Zorvane this morning")
+        #expect(TermRecall.contains(output, TermRecall.term("Cámeron Zörvane")))
+        #expect(TermRecall.contains(output, TermRecall.term("cameron")))
+        #expect(!TermRecall.contains(output, TermRecall.term("Zorvane Cameron")))
         #expect(!TermRecall.contains(output, TermRecall.term("Jon")))
     }
 
     @Test func aTermWithoutALatinFoldIsNeverFound() {
-        #expect(TermRecall.term("東芝").isEmpty)
-        #expect(!TermRecall.contains(TermRecall.Output("東芝 said so"), TermRecall.term("東芝")))
+        #expect(TermRecall.term("日本語").isEmpty)
+        #expect(!TermRecall.contains(TermRecall.Output("日本語 it said"), TermRecall.term("日本語")))
     }
 
     @Test func aTermLongerThanTheOutputIsNotFound() {
-        #expect(!TermRecall.contains(TermRecall.Output("Hirata"), TermRecall.term("Hirata Brough")))
+        #expect(!TermRecall.contains(TermRecall.Output("Cameron"), TermRecall.term("Cameron Jon")))
     }
 
     @Test func easyTermsAreTheOnesUltraAlreadyWrote() {
         let split = TermRecall.split(
-            spoken: ["Hirata", "Kioxia", "Asahi Shimbun"], plain: "Hirata told the Asahi Shimbun about kioxia")
-        #expect(split.easy == ["Hirata", "Kioxia", "Asahi Shimbun"])
+            spoken: ["Cameron", "Zorvane", "Vexlight Loom"], plain: "Cameron told the Vexlight Loom team about zorvane")
+        #expect(split.easy == ["Cameron", "Zorvane", "Vexlight Loom"])
         #expect(split.hard.isEmpty)
     }
 
     @Test func aNameUltraMissedIsHard() {
-        let split = TermRecall.split(spoken: ["Hatazawa", "Hirata"], plain: "Hata Zawa spoke with Hirata")
-        #expect(split.hard == ["Hatazawa"])
-        #expect(split.easy == ["Hirata"])
+        let split = TermRecall.split(spoken: ["Quillbrook", "Cameron"], plain: "Quill Brook spoke with Cameron")
+        #expect(split.hard == ["Quillbrook"])
+        #expect(split.easy == ["Cameron"])
     }
 
     @Test func falseAlarmsAreCountedPerThousandReferenceWords() {
