@@ -299,4 +299,130 @@ struct DictationCleanupTests {
         #expect(rules.historyFields.cleanedText == "um uh")
         #expect(rules.historyFields.cleanupModel != nil)
     }
+
+    // MARK: Writing style (add-writing-styles-and-languages D4)
+
+    @Test func theControlLineCarriesTheKindsPreset() async {
+        let fake = FakeCleaner(.text("Sounds good."))
+        _ = await run("sounds good", fake: fake, bundleID: "com.apple.MobileSMS")
+        #expect(fake.requests.first?.control.style == .casual)
+        #expect(fake.requests.first?.control.email == false)
+        _ = await run("sounds good", fake: fake, bundleID: "com.apple.mail")
+        #expect(fake.requests.last?.control.style == .standard)
+        #expect(fake.requests.last?.control.email == true)
+    }
+
+    @Test func aPersonalMessageLosesItsFinalPeriod() async {
+        let fake = FakeCleaner(.text("On my way."))
+        let cleaned = await run("on my way", fake: fake, bundleID: "com.apple.MobileSMS")
+        #expect(cleaned.text == "On my way")
+        #expect(cleaned.droppedFinalPeriod)
+        #expect(cleaned.kind == .personal)
+        #expect(cleaned.styleFields == "kind=personal period=dropped")
+    }
+
+    @Test func anEmailKeepsItsFinalPeriod() async {
+        let fake = FakeCleaner(.text("On my way."))
+        let cleaned = await run("on my way", fake: fake, bundleID: "com.apple.mail")
+        #expect(cleaned.text == "On my way.")
+        #expect(!cleaned.droppedFinalPeriod)
+        #expect(cleaned.styleFields == "kind=email period=kept")
+    }
+
+    @Test func workChatKeepsThePeriodOfALongerMessage() async {
+        let fake = FakeCleaner(.text("On my way. Be there at five."))
+        let cleaned = await run("on my way be there at five", fake: fake, bundleID: "com.tinyspeck.slackmacgap")
+        #expect(cleaned.text == "On my way. Be there at five.")
+        #expect(!cleaned.droppedFinalPeriod)
+        let short = await run(
+            "on my way", fake: FakeCleaner(.text("On my way.")), bundleID: "com.tinyspeck.slackmacgap")
+        #expect(short.text == "On my way")
+    }
+
+    @Test func theStyleAppliesOnTheRulesRouteToo() async {
+        let fake = FakeCleaner(.failure(.modelNotReady))
+        let cleaned = await run("on my way period", fake: fake, bundleID: "com.apple.MobileSMS")
+        #expect(cleaned.route == .rules)
+        // Without a caret context the casing pass does not capitalize, as it does not today; the style still takes
+        // the period.
+        #expect(cleaned.text == "on my way")
+        #expect(cleaned.droppedFinalPeriod)
+    }
+
+    @Test func aKindGivenByTheCallerWinsOverTheApp() async {
+        let fake = FakeCleaner(.text("On my way."))
+        let cleaned = await DictationCleanup.run(
+            text: "on my way", language: .en, bundleID: "com.apple.mail", kind: .personal, context: nil,
+            settings: settings, cleaner: fake.cleaner, lowPower: false, clock: clock)
+        #expect(cleaned.kind == .personal)
+        #expect(cleaned.text == "On my way")
+    }
+
+    @Test func cleanupOffAppliesNoStyle() async {
+        settings.enabled = false
+        let fake = FakeCleaner(.text("On my way."))
+        let cleaned = await run("On my way.", fake: fake, bundleID: "com.apple.MobileSMS")
+        #expect(cleaned.text == "On my way.")
+        #expect(!cleaned.droppedFinalPeriod)
+    }
+
+    @Test func anAppThatKeepsItsWordingKeepsItsCapitalsAndPeriod() async {
+        settings.setPreset(.veryCasual, for: .other)
+        for kind in WritingKind.allCases { settings.setPreset(.veryCasual, for: kind) }
+        let fake = FakeCleaner(.text("unused"))
+        let cleaned = await run("Open the file.", fake: fake, bundleID: "com.apple.dt.Xcode")
+        #expect(cleaned.reason == .rulesOnlyApp)
+        #expect(cleaned.text == "Open the file.")
+        #expect(!cleaned.droppedFinalPeriod)
+        #expect(fake.calls == 0)
+    }
+
+    @Test func veryCasualReportsTheDroppedPeriodItTookInThePipeline() async {
+        settings.setPreset(.veryCasual, for: .other)
+        let fake = FakeCleaner(.text("Sounds good."))
+        let cleaned = await run("sounds good", fake: fake, bundleID: Self.notes)
+        #expect(cleaned.text == "sounds good")
+        #expect(cleaned.droppedFinalPeriod)
+    }
+
+    @Test func textAfterTheCaretKeepsThePeriod() async {
+        // The dictation is not at the end of its line, so the period is not the end of what the reader sees.
+        let context = CaretContext(before: "", after: " Then home", elementToken: "element-1")
+        let fake = FakeCleaner(.text("On my way."))
+        let cleaned = await run("on my way", fake: fake, bundleID: "com.apple.MobileSMS", context: context)
+        #expect(cleaned.text == "On my way.")
+        #expect(!cleaned.droppedFinalPeriod)
+        // The next line down is a line of its own, so the period comes off.
+        let onItsOwnLine = CaretContext(before: "", after: "\nThen home", elementToken: "element-1")
+        let next = await run(
+            "on my way", fake: FakeCleaner(.text("On my way.")), bundleID: "com.apple.MobileSMS",
+            context: onItsOwnLine)
+        #expect(next.text == "On my way")
+        #expect(next.droppedFinalPeriod)
+    }
+
+    @Test func anEmailIsLaidOutOnBothRoutes() async {
+        let fake = FakeCleaner(.text("Hi Jon, can you send the deck? Thanks, Cameron"))
+        let model = await run("hi jon can you send the deck thanks cameron", fake: fake, bundleID: "com.apple.mail")
+        #expect(model.text == "Hi Jon,\n\ncan you send the deck?\n\nThanks,\nCameron")
+        let rules = await run(
+            "Hi Jon comma can you send the deck question mark Thanks comma Cameron",
+            fake: FakeCleaner(.failure(.modelNotReady)), bundleID: "com.apple.mail")
+        #expect(rules.route == .rules)
+        #expect(rules.text.contains("Hi Jon,\n\n"))
+        #expect(rules.text.hasSuffix("Thanks,\nCameron"))
+    }
+
+    @Test func noEmailLayoutOutsideEmail() async {
+        let fake = FakeCleaner(.text("Hi Jon, can you send the deck? Thanks, Cameron"))
+        let cleaned = await run("hi jon can you send the deck thanks cameron", fake: fake, bundleID: Self.notes)
+        #expect(!cleaned.text.contains("\n"))
+    }
+
+    @Test func aNonEnglishEmailIsNotLaidOut() async {
+        let fake = FakeCleaner(.failure(.modelNotReady))
+        let cleaned = await run(
+            "Hallo Jon komma kannst du das Deck schicken", fake: fake, language: .de, bundleID: "com.apple.mail")
+        #expect(!cleaned.text.contains("\n"))
+    }
 }
