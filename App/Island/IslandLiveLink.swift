@@ -424,8 +424,9 @@ struct IslandFullScreenState {
         sources.notices.dictationEnded(last.outcome, sessionID: last.session, context: last.context)
     }
 
-    /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write has no session
-    /// (`lastOutcomeSessionID` nil), so each new rejection ID posts the toast again, and with it the announcement.
+    /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write, or a Paste Last
+    /// refused during a quit that was then cancelled, has no session (`lastOutcomeSessionID` nil), so each new
+    /// rejection ID posts the toast again, and with it the announcement.
     private func pasteLastRejection(_ controller: DictationController) {
         let rejection = controller.pasteboardRejectionID
         guard rejection != seenPasteboardRejection else { return }

@@ -131,6 +131,29 @@ import Testing
         #expect(try await rig.body(session.noteID) == "draft")
     }
 
+    /// The notes failure's Cancel answers through the quit's answer (`QuitAfterInsertions.questions`), so an insertion
+    /// refused during the quit's wait settles; Quit Without Saving quits and leaves it waiting (notes audit 1).
+    @Test(arguments: [false, true]) func theFailedQuitSaveAnswersThroughTheQuitAnswer(discard: Bool) async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        _ = try await makeQuitSaveFail(in: rig)
+        let termination = NoteTermination(
+            coordinator: rig.coordinator, showProgress: { _ in }, chooseAfterFailure: { discard ? .discard : .cancel })
+        let queue = InsertionQueue()
+        let quit = QuitProbe(queue: queue) { QuitAfterInsertions.questions(ask: nil, notes: termination, answer: $0) }
+        var settled = false
+        _ = refusedJob(queue) { settled = true }
+        try await waitForCondition { !quit.replies.isEmpty }
+        #expect(quit.replies == [discard])
+        if discard {
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!settled && queue.waitingForQuit == 1)
+            queue.quitCancelled()  // only to end the job; Halo ends here
+        } else {
+            try await waitForCondition { settled }
+        }
+    }
+
     private func makeQuitSaveFail(in rig: HeadlessNotesRig) async throws -> NoteSession {
         let id = try await rig.coordinator.newNote(folderID: nil)
         let session = try await rig.open(id)
