@@ -11,6 +11,7 @@ private enum LLMEvent: Equatable, Sendable {
     case embed
     case cancel(String)
     case pressure(String)
+    case textRemoved(Int)
 }
 
 /// Answers the LLM interface from fixed data and records what arrives on its connection.
@@ -18,6 +19,11 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
     static let hang = "hang"
     static let replyBeforeTail = "reply before tail"
     static let rewrittenDecode = "rewritten decode"
+    /// Counts of removed texts that this service does not confirm. After `deafCount` it does not answer `unload`
+    /// either, and at `droppedCount` the connection ends.
+    static let unconfirmedCount = 1_000
+    static let deafCount = 1_001
+    static let droppedCount = 1_002
     static let status = LLMServiceStatus(
         memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000)
 
@@ -167,11 +173,19 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     func unload(withReply reply: @escaping @Sendable (Data) -> Void) {
         record(.unload)
+        if events.withLock({ $0.contains(.textRemoved(Self.deafCount)) }) { return }
         Self.send(LLMReply.value(LLMAck()), to: reply)
     }
 
     func simulatePressure(level: String) {
         record(.pressure(level))
+    }
+
+    func textRemoved(count: Int, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record(.textRemoved(count))
+        if count == Self.droppedCount { NSXPCConnection.current()?.invalidate() }
+        if count >= Self.unconfirmedCount { return }
+        Self.send(LLMReply.value(LLMAck()), to: reply)
     }
 }
 
@@ -424,6 +438,68 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
                 .guardState(held: false, sequence: 0), .generate, .status, .activate, .quickCheck, .speedCheck,
                 .cancel(id.uuidString), .unload,
             ])
+    }
+
+    // MARK: Removed text (speed-up-answers D6)
+
+    @Test func removedTextIsConfirmedOnce() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        // Nothing runs, so nothing is kept, and the signal must not launch the service.
+        await client.textRemoved(count: 1)
+        #expect(delegate.accepted == 0)
+
+        _ = try await client.generate(Self.ask)
+        await client.textRemoved(count: 2)
+        #expect(delegate.accepted == 1)
+        #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate, .textRemoved(2)])
+    }
+
+    /// Also when the caller has given up: kept text must go.
+    @Test(arguments: [false, true]) func removedTextThatIsNotConfirmedIsSentAgainThenUnloaded(
+        cancelled: Bool
+    ) async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let sleeper = ManualSleeper()
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: { try await sleeper.sleep($0) })
+        _ = try await client.generate(Self.ask)
+        let count = RecordingLLMResponder.unconfirmedCount
+
+        let call = Task { await client.textRemoved(count: count) }
+        for tries in 1...2 {
+            #expect(await eventually { await sleeper.waiting == 1 })
+            #expect(await eventually { delegate.events(0).filter { $0 == .textRemoved(count) }.count == tries })
+            if cancelled { call.cancel() }
+            await sleeper.advance()
+        }
+        await call.value
+        #expect(delegate.events(0).suffix(3) == [.textRemoved(count), .textRemoved(count), .unload])
+        #expect(await client.hasLiveConnection)
+        #expect(await sleeper.requested == [.seconds(5), .seconds(5), .seconds(5)])
+    }
+
+    /// The service drops what it keeps for a connection when that connection ends.
+    @Test func aServiceThatAnswersNothingLosesItsConnection() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: { _ in })
+        _ = try await client.generate(Self.ask)
+        await client.textRemoved(count: RecordingLLMResponder.deafCount)
+        #expect(await !client.hasLiveConnection)
+        #expect(delegate.accepted == 1)
+    }
+
+    @Test func aServiceThatIsGoneGetsNothingMore() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        _ = try await client.generate(Self.ask)
+        let count = RecordingLLMResponder.droppedCount
+        await client.textRemoved(count: count)
+        #expect(delegate.events(0).suffix(2) == [.generate, .textRemoved(count)])
+        #expect(delegate.accepted == 1)
     }
 
     private static func embedding(_ texts: [String]) -> EmbeddingRequest {
