@@ -96,6 +96,10 @@ The header's second line SHALL state what is happening now and next among visibl
 - **WHEN** "Design review" runs until 2:36 PM, now is 2:18 PM and "1:1 with Sam" starts at 3:30 PM
 - **THEN** the line reads "Now: Design review, 18 min left · Next: 1:1 with Sam at 3:30 PM"
 
+#### Scenario: Canceled meeting
+- **WHEN** "Vendor demo" at 3:00 PM is canceled and "1:1 with Sam" starts at 3:30 PM
+- **THEN** the line names "1:1 with Sam" as next, never "Vendor demo"
+
 #### Scenario: Armed next event
 - **WHEN** the next event is armed to record
 - **THEN** the line ends with "· Halo will record"
