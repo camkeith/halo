@@ -62,6 +62,15 @@ import Testing
         #expect(section.activatePeriodTitle == nil && section.activateHiddenList == nil)
     }
 
+    /// `calendar-popover-deleted-elsewhere` said "Moved to": the event the fixture had removed still answered a refresh.
+    @Test func aRemovedFixtureEventNoLongerRefreshes() throws {
+        let backend = CalendarFixtureBackend()
+        let record = try #require(backend.event(withIdentifier: "dinner"))
+        #expect(record.refresh())
+        backend.remove(itemID: "dinner")
+        #expect(!record.refresh())
+    }
+
     /// EventKit hands an all-day or floating event over at its wall clock in the Mac's time zone, and the store reads
     /// it in `TimeZone.current`. The fixture wrote Los Angeles wall clocks, so on a Mac in UTC (the CI runner) every
     /// all-day event covered two days: Wednesday's birthday took Thursday's first Month row and pushed the dentist into
