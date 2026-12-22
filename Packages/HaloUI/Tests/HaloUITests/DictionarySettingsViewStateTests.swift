@@ -107,34 +107,34 @@ import Testing
             (
                 .missing,
                 "Halo can also listen for these words while it transcribes, with a 103 MB model from Hugging Face. "
-                    + "Downloading leaves this Mac.", .download
+                    + "The download leaves this Mac.", .download
             ),
             (.downloading(percent: 42), "Downloading from Hugging Face.", .cancel),
             (.checking, "Checking the download.", nil),
             (
                 .downloadFailed(.offline),
                 "Halo is Offline. Turn off Offline in Settings > Privacy to download."
-                    + " Downloading again from Hugging Face leaves this Mac.",
+                    + " A new download from Hugging Face leaves this Mac.",
                 .downloadAgain
             ),
             (
                 .downloadFailed(.integrity),
-                "The download did not pass its check. Downloading again from Hugging Face leaves this Mac.",
+                "The download did not pass its check. A new download from Hugging Face leaves this Mac.",
                 .downloadAgain
             ),
             (
                 .downloadFailed(.network),
-                "Halo couldn't reach Hugging Face. Downloading again from Hugging Face leaves this Mac.",
+                "Halo couldn't reach Hugging Face. A new download from Hugging Face leaves this Mac.",
                 .downloadAgain
             ),
             (
                 .downloadFailed(.space),
-                "This Mac doesn't have room for the 103 MB model. Downloading again from Hugging Face leaves this Mac.",
+                "This Mac doesn't have room for the 103 MB model. A new download from Hugging Face leaves this Mac.",
                 .downloadAgain
             ),
             (
                 .downloadFailed(.fileSystem),
-                "Halo couldn't save the download. Downloading again from Hugging Face leaves this Mac.",
+                "Halo couldn't save the download. A new download from Hugging Face leaves this Mac.",
                 .downloadAgain
             ),
             (.starting, "Starting on this Mac.", nil),
