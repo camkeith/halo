@@ -775,6 +775,9 @@ import Testing
         _ = try await store.addSnippet(trigger: "\(word) sign", expansion: "\(word) regards", at: start)
         _ = try await store.recordCandidate(
             wrong: "\(word)a", right: "\(word)b", from: .dictation(dictation), at: start)
+        try await store.recordWritingSigns(
+            [StyleSign(trait: .finalPeriod, value: .keep)], kind: .email, source: .correction,
+            from: .dictation(dictation), at: start)
         // Meetings.
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)

@@ -42,7 +42,7 @@ A ticked task is written and its package suites passed on the builder's Mac. App
 
 ## Gates
 
-- [ ] G1 `make lint`, `make docs-check` and the whole HaloCore, HaloUI, HaloData and HaloPlatform suites on the builder's Mac.
+- [x] G1 `make lint`, `make docs-check` and the whole HaloCore, HaloUI, HaloData and HaloPlatform suites on the builder's Mac, on the tree merged with develop 04342f1ad. HaloCore passed whole. In the other three some waits and time limits ran out while the Mac was busy, and every suite they were in passed when run again on its own.
 - [ ] G2 `make build`, `make smoke` and `make test` on CI.
 - [ ] G3 `make snapshots` on CI, with the new entries reviewed in light and dark.
 - [ ] G4 Person: dictate into Messages, Slack, Mail and Notes; a 60 word email with a greeting and a sign-off; a second language in one app over a restart; VoiceOver saying the language. With the hook: two dictations in one message, and a Slack habit over two days.
