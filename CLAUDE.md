@@ -49,7 +49,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Exists:** the secure field history fix (`openspec/changes/fix-secure-field-history`)
 - **Exists:** the LLM service in `HaloLLM.xpc` (`openspec/changes/add-llm-service`, `openspec/changes/upgrade-llm-engine`)
 - **Exists:** speech timing, stored but shown in no UI yet (`openspec/changes/add-speech-timing`)
-- **Partly exists:** meeting summaries and action items; the Notes tab, custom templates, reminders and speaker names are not built (`openspec/changes/add-meeting-notes`)
+- **Partly exists:** meeting summaries and action items; the Notes tab, custom templates and reminders are not built (`openspec/changes/add-meeting-notes`)
 - **Exists:** the shared date picker (`openspec/changes/add-date-picker`)
 - **Exists:** the Calendar section, read half (`openspec/changes/add-calendar-views`)
 - **Exists:** Ask and Quick Ask, read only, with optional web search (`openspec/changes/add-ask`, `openspec/changes/add-ask-web-search`)
