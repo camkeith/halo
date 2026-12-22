@@ -16,14 +16,14 @@ extension LocalStore {
     /// The signs kept for each kind and trait. A habit reads the newest five.
     static let writingSignLimit = 20
 
-    /// Stores one dictation's signs, at most one per trait: a later one for the same dictation replaces it. Returns
-    /// how many it stored, none when the dictation was deleted or is in Trash.
+    /// Stores one dictation's signs, at most one per trait: a later one for the same dictation replaces it and counts
+    /// as the newest. Only the day of `time` is kept. Returns how many it stored, none when the dictation was deleted
+    /// or is in Trash.
     @discardableResult public func recordWritingSigns(
         _ signs: [StyleSign], kind: WritingKind, source: WritingSignSource, from origin: LearnedOrigin,
         at time: Date = Date(), calendar: Calendar = .current
     ) async throws -> Int {
         guard !signs.isEmpty, WritingKind.learning.contains(kind) else { return 0 }
-        let stamp = StoreTime.string(from: time)
         let day = Self.localDay(time, calendar: calendar)
         return try await learning(from: origin) { db, learned in
             let dictation: String? =
@@ -32,23 +32,23 @@ extension LocalStore {
                 case .permanent: nil
                 }
             for sign in signs {
+                // A new row rather than an update: its id makes it the newest.
+                try db.execute(
+                    sql: "DELETE FROM writing_sign WHERE dictation_id = ? AND trait = ?",
+                    arguments: [dictation, sign.trait.rawValue])
                 try db.execute(
                     sql: """
-                        INSERT INTO writing_sign (id, kind, trait, value, source, dictation_id, day, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT (dictation_id, trait) DO UPDATE SET
-                          kind = excluded.kind, value = excluded.value, source = excluded.source, day = excluded.day,
-                          created_at = excluded.created_at
+                        INSERT INTO writing_sign (kind, trait, value, source, dictation_id, day)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
-                        LocalStore.key(UUID()), kind.rawValue, sign.trait.rawValue, sign.value.rawValue,
-                        source.rawValue, dictation, day, stamp,
+                        kind.rawValue, sign.trait.rawValue, sign.value.rawValue, source.rawValue, dictation, day,
                     ])
                 try db.execute(
                     sql: """
                         DELETE FROM writing_sign WHERE id IN (
                           SELECT id FROM writing_sign WHERE kind = ? AND trait = ?
-                          ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)
+                          ORDER BY id DESC LIMIT -1 OFFSET ?)
                         """,
                     arguments: [kind.rawValue, sign.trait.rawValue, Self.writingSignLimit])
             }
@@ -65,7 +65,7 @@ extension LocalStore {
                     SELECT writing_sign.kind, trait, value, day FROM writing_sign
                     LEFT JOIN dictation ON dictation.id = writing_sign.dictation_id
                     WHERE dictation.trashed_at IS NULL
-                    ORDER BY writing_sign.created_at DESC, writing_sign.rowid DESC
+                    ORDER BY writing_sign.id DESC
                     """
             ).compactMap { row in
                 guard let kind = WritingKind(rawValue: row["kind"]), let trait = StyleTrait(rawValue: row["trait"]),

@@ -30,7 +30,7 @@ import Testing
     /// Every stored row as "kind trait value source", with "-" for a row without a dictation.
     private func rows(_ store: LocalStore) async throws -> [String] {
         try await store.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM writing_sign ORDER BY created_at, rowid").map { row in
+            try Row.fetchAll(db, sql: "SELECT * FROM writing_sign ORDER BY id").map { row in
                 let columns: [String] = [row["kind"], row["trait"], row["value"], row["source"]]
                 return columns.joined(separator: " ") + ((row["dictation_id"] as String?) == nil ? " -" : "")
             }
@@ -57,12 +57,36 @@ import Testing
         }
     }
 
-    @Test func aLaterSignOfTheSameDictationReplacesIt() async throws {
+    /// The day is all Halo keeps of when a sign came (the privacy policy says so): no column holds a time, neither
+    /// for a kept dictation nor after it expired or was never kept.
+    @Test func noColumnHoldsATime() async throws {
+        try await withStore { store in
+            let time = try #require(StoreTime.date(from: "2026-12-22T09:09:40Z"))
+            let id = try await dictation(store)
+            try await store.recordWritingSigns(
+                [Self.keep], kind: .email, source: .field, from: .dictation(id), at: time)
+            try await store.recordWritingSigns([Self.keep], kind: .email, source: .field, from: .notKept, at: time)
+            let values = try await store.read { db in
+                try Row.fetchAll(db, sql: "SELECT * FROM writing_sign").flatMap { row in
+                    row.map { ($0.0, String.fromDatabaseValue($0.1)) }
+                }
+            }
+            #expect(values.contains { $0.0 == "day" && $0.1 != nil })
+            for (column, value) in values where column != "dictation_id" {
+                #expect(value?.contains(":") != true, "\(column) holds a time")
+            }
+        }
+    }
+
+    @Test func aLaterSignOfTheSameDictationReplacesItAndIsTheNewest() async throws {
         try await withStore { store in
             let id = try await dictation(store)
             try await store.recordWritingSigns([Self.keep], kind: .email, source: .field, from: .dictation(id))
             try await store.recordWritingSigns([Self.never], kind: .email, source: .correction, from: .dictation(id))
             #expect(try await rows(store) == ["email finalPeriod never correction"])
+            try await store.recordWritingSigns([Self.keep], kind: .email, source: .field, from: .notKept)
+            try await store.recordWritingSigns([Self.never], kind: .email, source: .field, from: .dictation(id))
+            #expect(try await store.writingSigns().map(\.value) == [.never, .keep])
         }
     }
 
@@ -216,8 +240,8 @@ import Testing
                 try await store.write { db in
                     try db.execute(
                         sql: """
-                            INSERT INTO writing_sign (id, kind, trait, value, source, dictation_id, day, created_at)
-                            VALUES ('a', ?, ?, ?, ?, NULL, '2026-12-21', '2026-12-21T00:00:00Z')
+                            INSERT INTO writing_sign (kind, trait, value, source, dictation_id, day)
+                            VALUES (?, ?, ?, ?, NULL, '2026-12-21')
                             """,
                         arguments: [kind, trait, value, source])
                 }
