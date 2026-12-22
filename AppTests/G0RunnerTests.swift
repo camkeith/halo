@@ -245,6 +245,9 @@
             let stopped = load.steps().count
             try await Task.sleep(for: .milliseconds(100))
             #expect(load.steps().count == stopped)
+            // The next trial starts from nothing and still finds new work once the queue is dry again.
+            await load.start()
+            try await waitFor(waitLimit(.seconds(60))) { load.steps().count > 12 }
             await load.close()
         }
 
@@ -273,6 +276,9 @@
             }
             #expect(progress.memoryBytes > 0 && !progress.chip.isEmpty)
             #expect(load.steps().count == graph.steps().count + words.steps().count)
+            await load.start()
+            try await waitFor(waitLimit(.seconds(60))) { load.count.graph > 12 && load.count.retrieval > 12 }
+            await load.stop()
             await graph.close()
             await words.close()
         }

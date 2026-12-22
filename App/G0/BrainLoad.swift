@@ -137,7 +137,6 @@
             let admission = gate.workAdmission
             let meter = self.meter
             loop = Task.detached(priority: .background) {
-                var edited = 0
                 while !Task.isCancelled {
                     do {
                         if !admission.allowsWork { try await gate.waitForVaultWork() }
@@ -145,8 +144,9 @@
                         switch try await store.advanceRetrievalForLoad(mayProceed: { admission.allowsWork }) {
                         case .worked: meter.append(SpinShared.milliseconds(start.duration(to: .now)))
                         case .waited: await Task.yield()
+                        case .idle where !admission.allowsWork: continue
                         case .idle:
-                            edited += 1
+                            let edited = meter.nextRound()
                             let index = edited % notes.count
                             try await store.commitNote(
                                 id: notes[index], title: "G0 words \(index + 1)",

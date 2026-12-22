@@ -48,11 +48,14 @@
                     + "\n\n\(named[0]) met \(named[1]) and \(named[2]) at \(companies[index % companies.count])."
             }
 
-            /// Eight weekly meetings over a year, moved a little in each round.
-            func publishCalendar(round: Int) async throws {
-                let refresh = try await store.beginCalendarGraphRefresh(grant: grant) { true }
+            /// Eight weekly meetings over a year, moved a little in each round. `ready` is asked before each page.
+            func publishCalendar(
+                round: Int, ready: @Sendable () async throws -> Void, mayProceed: @escaping @Sendable () -> Bool
+            ) async throws {
+                let refresh = try await store.beginCalendarGraphRefresh(grant: grant, mayProceed: mayProceed)
                 var from = grant.interval.start
                 while from < grant.interval.end {
+                    try await ready()
                     let until = min(from.addingTimeInterval(31 * 86_400), grant.interval.end)
                     let page = try await store.admitCalendarGraphPage(
                         refresh: refresh, scope: Self.calendar, interval: DateInterval(start: from, end: until))
@@ -65,22 +68,27 @@
                             interval: DateInterval(start: start, duration: 1_800), timeZone: nil,
                             inviteeNames: (0..<5).map { Self.people[(slot % 8 * 5 + $0) % Self.people.count] })
                     }
-                    try await store.stageCalendarGraph(events, page: page, refresh: refresh) { true }
+                    try await store.stageCalendarGraph(events, page: page, refresh: refresh, mayProceed: mayProceed)
                     from = until
                 }
-                try await store.publishGraphSource(refresh) { true }
+                try await store.publishGraphSource(refresh, mayProceed: mayProceed)
             }
 
-            /// Gives the passes something new to read.
-            func refill(round: Int, edits: Int) async throws {
+            /// Gives the passes something new to read. It waits for the gate like the passes: these writes are the
+            /// load's, not the owner's.
+            func refill(
+                round: Int, edits: Int, ready: @Sendable () async throws -> Void,
+                mayProceed: @escaping @Sendable () -> Bool
+            ) async throws {
                 for step in 0..<min(edits, notes.count) {
                     try Task.checkCancellation()
+                    try await ready()
                     let index = (round * edits + step) % notes.count
                     try await store.commitNote(
                         id: notes[index], title: Self.title(index), body: Self.body(index, round: round),
                         author: .owner, at: Self.start.addingTimeInterval(Double(notes.count + round)))
                 }
-                try await publishCalendar(round: round)
+                try await publishCalendar(round: round, ready: ready, mayProceed: mayProceed)
             }
         }
 
@@ -119,7 +127,7 @@
             let grant = try await store.grantCalendarGraphAccess(
                 scopes: [Library.calendar], endingAt: Library.start, calendar: Calendar(identifier: .gregorian))
             let library = Library(store: store, notes: notes, grant: grant)
-            try await library.publishCalendar(round: 0)
+            try await library.publishCalendar(round: 0, ready: {}, mayProceed: { true })
             self.library = library
         }
 
@@ -137,10 +145,12 @@
             let edits = self.edits
             loop = Task.detached(priority: .utility) {
                 let indexer = GraphMentionAdapter()
-                var round = 0
+                let ready: @Sendable () async throws -> Void = {
+                    if !admission.allowsWork { try await gate.waitForVaultWork() }
+                }
                 while !Task.isCancelled {
                     do {
-                        if !admission.allowsWork { try await gate.waitForVaultWork() }
+                        try await ready()
                         let start = ContinuousClock.now
                         switch try await library.store.advanceGraphForLoad(
                             noteIndexer: indexer, meetingIndexer: indexer, mayProceed: { admission.allowsWork })
@@ -148,8 +158,9 @@
                         case .worked: meter.append(SpinShared.milliseconds(start.duration(to: .now)))
                         case .waited: await Task.yield()
                         case .idle:
-                            round += 1
-                            try await library.refill(round: round, edits: edits)
+                            try await library.refill(
+                                round: meter.nextRound(), edits: edits, ready: ready,
+                                mayProceed: { admission.allowsWork })
                         }
                     } catch is CancellationError {
                         // The gate closed inside the step, or the run is over. Neither is a failure.
@@ -179,9 +190,16 @@
                 notes: .all, meetings: .all, relationScopes: ["owner", "calendar"], ownerIdentities: true)
             let person = try await library.store.confirmedPerson(name: Library.people[0])
             guard case .confirmed(let owner) = person else { return [] }
-            let page = try await library.store.graphNeighbors(
-                GraphNeighborQuery(nodeID: owner.id, scope: scope, time: .during(nil), includeMentions: true))
-            return Set(page.neighbors.map(\.predicate))
+            var found: Set<GraphNeighbor.Predicate> = []
+            // One page each: a page of mentions would hide everything behind it.
+            for predicate in [GraphNeighbor.Predicate.mentions, .attended] {
+                let page = try await library.store.graphNeighbors(
+                    GraphNeighborQuery(
+                        nodeID: owner.id, scope: scope, time: .during(nil), includeMentions: true,
+                        predicates: [predicate]))
+                if !page.neighbors.isEmpty { found.insert(predicate) }
+            }
+            return found
         }
 
         /// Closes the temporary library (tests; a g0 run ends with the process).
@@ -195,6 +213,15 @@
 
     nonisolated final class GraphLoadMeter: Sendable {
         let steps = Mutex<[Double]>([])
+        private let rounds = Mutex(0)
+
+        /// Never repeats, over all trials of a run: writing a note's own text again is not an edit, and is refused.
+        func nextRound() -> Int {
+            rounds.withLock { rounds in
+                rounds += 1
+                return rounds
+            }
+        }
 
         func reset() { steps.withLock { $0 = [] } }
         func append(_ step: Double) { steps.withLock { $0.append(step) } }
