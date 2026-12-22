@@ -583,6 +583,13 @@
             Event(fields: fields("trip", "Trip to Tahoe", calendar: "family", start: at(7), allDay: true, days: 3)),
         ]
 
+        /// An all-day event of `days` days from December `first`, for the entries whose bar goes on past the days shown.
+        static func longAllDayEvent(_ title: String, from first: Int, days: Int, calendar: String = "family") -> Event {
+            Event(
+                fields: fields(
+                    "all-day-\(days)", title, calendar: calendar, start: at(first), allDay: true, days: days))
+        }
+
         /// Dictations on Monday: a cluster of three in the morning and two on their own.
         static var dictations: [CalendarHaloItem] {
             let words = [

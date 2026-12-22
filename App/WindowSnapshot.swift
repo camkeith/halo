@@ -146,6 +146,35 @@
                 state(
                     "calendar-week-all-day-open", with { $0.events = D.events + D.allDayEvents },
                     apply: C.apply { $0.model.allDayExpanded = true }),
+                // Bars that go on past the days shown: the hours keep their place and each bar shows its name.
+                section(
+                    "calendar-day-all-day-2-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 2)]
+                    }),
+                section(
+                    "calendar-day-all-day-3-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 3)]
+                    }),
+                section(
+                    "calendar-day-all-day-9-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 3, days: 9)]
+                    }),
+                section(
+                    "calendar-week-all-day-past-the-week",
+                    with {
+                        $0.events =
+                            D.events + [
+                                D.longAllDayEvent("Jon out of office", from: 5, days: 2, calendar: "team"),
+                                D.longAllDayEvent("Design conference", from: 7, days: 3, calendar: "work"),
+                                D.longAllDayEvent("Trip to Tahoe", from: 5, days: 9),
+                            ]
+                    }),
                 section(
                     "calendar-week-statuses",
                     with {
