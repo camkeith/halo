@@ -24,12 +24,20 @@ struct MeetingRowText: NSViewRepresentable {
     private static let lineSpacing: CGFloat = 3
     nonisolated static let firstBaseline: CGFloat = 14
     /// Where the words wrap. SwiftUI's `Text` names no line break strategy and AppKit's own default is not the one it
-    /// uses, so the rows name it here: macOS 27 wraps as `.standard` does, macOS 26 as AppKit's default does. A row
-    /// that wrapped another way would move the words when the audio becomes ready, so
-    /// `aRowMeasuresAsTheTextItReplaces` and `aRowBreaksItsLinesWhereTextDoes` measure both on the running macOS.
-    nonisolated static let textStrategy: NSParagraphStyle.LineBreakStrategy = {
+    /// uses, so the rows name it here. A row that wrapped another way would move the words when the audio becomes
+    /// ready, so `aRowMeasuresAsTheTextItReplaces` and `aRowBreaksItsLinesWhereTextDoes` measure both on the running
+    /// macOS and name what each strategy does when they disagree.
+    static var textStrategy: NSParagraphStyle.LineBreakStrategy { strategyOverride ?? systemStrategy }
+
+    /// Tests only: wrap by another strategy, to measure which one `Text` uses on this macOS.
+    static var strategyOverride: NSParagraphStyle.LineBreakStrategy?
+
+    /// `.standard` is what `Text` wraps by on macOS 27. On macOS 26 it wraps Japanese and Chinese elsewhere than
+    /// `Text` does, and keeps a short last word company as `Text` does, so there the rows name the two strategies
+    /// AppKit spells out and leave out whatever else `.standard` holds.
+    private static let systemStrategy: NSParagraphStyle.LineBreakStrategy = {
         if #available(macOS 27.0, *) { return .standard }
-        return []
+        return [.pushOut, .hangulWordPriority]
     }()
 
     func makeCoordinator() -> Coordinator { Coordinator() }
