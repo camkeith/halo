@@ -13,6 +13,8 @@ Four slices, each merged on its own, in this order:
 3. **Test on This Mac.** A button runs 12 short questions and one sample meeting through the same prompts Ask and summaries use, and shows how many came out right. It works for Halo's models too, so the numbers can be compared.
 4. **Compare.** The See All sheet becomes one table of every language model, Halo's and yours, with memory fit, speed, Halo's lab results and this Mac's test results.
 
+Slices 1 and 2 are built and hidden until something in Halo can use an added model (design L2).
+
 Nothing is sent to Hugging Face until the person presses Search, Show Popular, Review or Download. Offline blocks all four.
 
 ## Out of scope

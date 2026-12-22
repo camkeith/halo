@@ -65,7 +65,7 @@
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input,
                 selectedLanguageModel: selectedLanguageModel,
-                // The live pane offers Add a Model... wherever it has language models.
+                // As the live pane: Add a Model... beside the language models while Halo offers it.
                 addedModels: added
                     ?? language.map { _ in .init(input: .init(offersAdding: AddModelOffer.isEnabled)) },
                 opening: modelsOpening

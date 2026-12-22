@@ -186,6 +186,13 @@ import Testing
         #expect(!state([model()]).rows.isEmpty)
     }
 
+    /// With the offer off, a model that was added keeps its row and its Remove.
+    @Test func aRowOutlivesTheOffer() {
+        let off = AddedModelsViewState.make(.init(offersAdding: false, models: [model()]))
+        #expect(!off.offersAdding)
+        #expect(off.rows.map { $0.actions.contains(.remove) } == [true])
+    }
+
     /// The pane's Remove and Discard sheets are shared with Halo's own rows, so the id decides whose action runs.
     @Test @MainActor func removeAndDiscardReachTheOwnerOfTheRow() {
         @MainActor final class Calls { var seen: [String] = [] }

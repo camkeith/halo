@@ -125,11 +125,10 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let leavesTitle = "Leaves this Mac"
     public static let offlineTitle = "Offline"
     public static let offlineDetail =
-        "Stops model downloads, searches and lookups, and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
+        "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup, word boosting, search and meeting models from huggingface.co when "
-        + "you choose Download or Re-download. When you choose Search, Show Popular or Review in Add a Model, it looks up "
-        + "language models there."
+        + "you choose Download or Re-download."
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =
@@ -139,7 +138,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
             + "screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text."
     public static let deleteModelsTitle = "Delete Downloaded Models"
     public static let deleteModelsConfirm =
-        "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later. Models you added also leave your list."
+        "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later."
     /// Reset Settings, in Privacy and Advanced alike.
     public static let resetSettingsTitle = "Reset Settings"
     public static let resetSettingsConfirm =

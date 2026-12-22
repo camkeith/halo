@@ -537,6 +537,19 @@ enum AddedModelFixture {
         #expect(service.calls.isEmpty)
     }
 
+    // MARK: The offer (L2)
+
+    /// The public texts describe this build, so they name the model search exactly while Halo offers it.
+    @Test func theTextsNameTheSearchOnlyWhileItIsOffered() throws {
+        let offered = AddModelOffer.isEnabled
+        #expect(make().input(offline: false).offersAdding == offered)
+        let privacy = try #require(LegalBundle.markdown("privacy"))
+        let terms = try #require(LegalBundle.markdown("terms"))
+        #expect(privacy.contains("Add a Model") == offered)
+        #expect(terms.contains("A model browser is not in this build.") != offered)
+        #expect(PrivacySettingsViewState.leavesDetail.contains("Add a Model") == offered)
+    }
+
     // MARK: The review's facts
 
     @Test func reviewsAgainstThisMac() throws {

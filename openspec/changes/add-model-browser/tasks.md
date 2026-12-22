@@ -4,7 +4,7 @@ Read `design.md` first. Branch from `develop` once `feature/engine-qwen4` has me
 
 Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only the four files in design D1.
 
-**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `agent-notes` merged; `ask-engine` merged while they were being finished.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how.
+**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `agent-notes` merged; `ask-engine` merged while they were being finished.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how. The offer is off until something can use an added model (L2, task 1.29).
 
 ## 1. Slice: add a model by name
 
@@ -60,12 +60,14 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
 
 ### Legal and docs
 
-- [x] 1.23 `docs/legal/privacy.md`, then copy to `App/Resources/Legal/`. Under "Only when you act", after Model downloads, add: "**Adding your own model.** When you choose Review in Settings › Models, Halo asks Hugging Face for the model you named and reads its file list and small settings files. Hugging Face sees the model's name and the same request details as a model download. Halo sends nothing while you type, and never sends your library, your Mac's chip or memory, or the results of a check." In the summary's network line and in the Offline sentences, add "looking up a model you want to add". In the summary and in "Facts Halo reads about your Mac", the macOS version also goes out with a model lookup. In "Where it is kept", add "the list of models you added, with their names". In the logs sentence, say that logs name the language model in use. `PrivacySettingsView.leavesDetail` ("Leaves this Mac" in Settings) adds "When you choose Review, it looks up the model you named." Update the effective date. Verify: `make lint` (`legalCopies`), `make smoke` check 16, `make site-check`.
-  - Text written and copied; `make lint` (`legalCopies`) passes. It needs an independent auditor's approval of the exact words before the merge.
-- [x] 1.24 `docs/legal/terms.md` and its copy: replace "A model browser is not in this build." with "You can also add language models that Halo has not chosen or tested. Halo checks that such a model runs, not what it writes." Keep the sentence about each model's own license. In the facts paragraph add the model lookup beside the model download, and in the updates section add lookups to what Offline stops. Verify: as 1.23.
-- [x] 1.25 `PrivacySettingsView.offlineDetail` says "Stops model downloads and lookups, and remote images in notes". Verify: its tests and `settings-privacy` snapshots.
+- [ ] 1.23 `docs/legal/privacy.md`, then copy to `App/Resources/Legal/`. Under "Only when you act", after Model downloads, add: "**Adding your own model.** When you choose Review in Settings › Models, Halo asks Hugging Face for the model you named and reads its file list and small settings files. Hugging Face sees the model's name and the same request details as a model download. Halo sends nothing while you type, and never sends your library, your Mac's chip or memory, or the results of a check." In the summary's network line and in the Offline sentences, add "looking up a model you want to add". In the summary and in "Facts Halo reads about your Mac", the macOS version also goes out with a model lookup. In "Where it is kept", add "the list of models you added, with their names". In the logs sentence, say that logs name the language model in use. `PrivacySettingsView.leavesDetail` ("Leaves this Mac" in Settings) adds "When you choose Review, it looks up the model you named." Update the effective date. Verify: `make lint` (`legalCopies`), `make smoke` check 16, `make site-check`.
+  - Written in 11bc8affff and taken out again while the offer is off (L2). It goes back in with 1.29. The exact words then need an independent approval.
+- [ ] 1.24 `docs/legal/terms.md` and its copy: replace "A model browser is not in this build." with "You can also add language models that Halo has not chosen or tested. Halo checks that such a model runs, not what it writes." Keep the sentence about each model's own license. In the facts paragraph add the model lookup beside the model download, and in the updates section add lookups to what Offline stops. Verify: as 1.23.
+  - Written in 11bc8affff and taken out again while the offer is off (L2). It goes back in with 1.29.
+- [ ] 1.25 `PrivacySettingsView.offlineDetail` says "Stops model downloads and lookups, and remote images in notes". Verify: its tests and `settings-privacy` snapshots.
+  - Written in 11bc8affff and taken out again while the offer is off (L2). It goes back in with 1.29.
 - [ ] 1.26 Update CLAUDE.md (status, Model swapping row, log lines), README.md, `HaloCore`, `HaloModels`, `HaloML` and `HaloUI` CLAUDE.md, report 16 (delivery) and synthesis row 14. In `openspec/changes/add-llm-service/specs/llm-service/spec.md`, "Quick check after download" (not archived yet) drops "tool names present". Verify: `make docs-check`.
-  - Done except the `add-llm-service` sentence, which changes with 1.11.
+  - Done except the `add-llm-service` sentence, which changes with 1.11. `README.md` changes with 1.29.
 
 ### Checks in the real app
 
@@ -73,6 +75,7 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
   - Release gate on the lead's Mac (network and GPU).
 - [ ] 1.28 Add a Gemma 3 model (no tools in its template), a Qwen4 build, a gated model and a misspelled name, cancel a download and remove its row, and turn Offline on during a review. Verify: the words in D4 and D5, and Gemma 3 answers in Ask.
   - Release gate on the lead's Mac. Gemma 3 passes only after 1.11.
+- [ ] 1.29 Turn the offer on, after 1.6, 1.9 and 1.11 to 1.17. In one commit: `AddModelOffer.isEnabled`; the sentences of 1.23 to 1.25 and 2.5, the row in `website/src/components/Privacy.astro` and the lines in `README.md` and `docs/features.md`, from 11bc8affff, with a new effective date and without "Nothing uses an added model yet"; and `AddedModelsViewState.notUsedYet` goes. Verify: `AddedModelsTests`, `make lint` (`legalCopies`), `make site-check`.
 
 ## 2. Slice: search Hugging Face
 
@@ -81,7 +84,8 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
 - [x] 2.3 Extend the sheet: the field reads "Search or publisher/model", with **Search** and **Show Popular**. Rows show the name, "48,200 downloads last month" in the Mac's number format, and "In your list" for a known one. Choosing a row reviews it, with **Back** to the results. **More** loads the next page. Empty: "No MLX models match." Cartouche: "Search and Review leave this Mac: huggingface.co." Verify: view state tests, keyboard and VoiceOver order in `AddModelSheetTests`.
 - [ ] 2.4 Snapshots: `settings-models-add-results`, `-add-popular`, `-add-no-results`, `-add-page-failed`, `-add-searching`. Verify: reviewed in light and dark.
   - Registered on 2026-12-21. Not rendered, as 1.22.
-- [x] 2.5 Privacy Policy and copy: in the 1.23 paragraph, "When you choose Search, Show Popular or Review …" and "Hugging Face sees the words you search for, the name of a model you review, and …". Add "searching for models" to the Offline sentences in both documents and to `offlineDetail` and `leavesDetail`. Remove "to let you search for models on huggingface.co" from "Planned for later releases" and mend that sentence. Update the docs named in 1.26. Verify: as 1.23.
+- [ ] 2.5 Privacy Policy and copy: in the 1.23 paragraph, "When you choose Search, Show Popular or Review …" and "Hugging Face sees the words you search for, the name of a model you review, and …". Add "searching for models" to the Offline sentences in both documents and to `offlineDetail` and `leavesDetail`. Remove "to let you search for models on huggingface.co" from "Planned for later releases" and mend that sentence. Update the docs named in 1.26. Verify: as 1.23.
+  - Written in 11bc8affff and taken out again while the offer is off (L2). It goes back in with 1.29.
 - [ ] 2.6 Real app: search "qwen", More twice, Show Popular, review a result, go back, then go Offline with results showing. Verify: with a proxy or `nettop`, no request before the first click, and only `huggingface.co`.
   - Release gate on the lead's Mac.
 

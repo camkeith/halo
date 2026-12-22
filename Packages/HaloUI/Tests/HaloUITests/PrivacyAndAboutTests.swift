@@ -13,9 +13,6 @@ import Testing
         #expect(!state.permissions.contains { $0.name.localizedStandardContains("Meeting") })
         #expect(PrivacySettingsViewState.leavesDetail.contains("huggingface.co"))
         #expect(!PrivacySettingsViewState.leavesDetail.localizedStandardContains("update"))
-        // Add a Model asks huggingface.co too, and Offline stops it (add-model-browser D11).
-        #expect(PrivacySettingsViewState.leavesDetail.contains("Search, Show Popular or Review in Add a Model"))
-        #expect(PrivacySettingsViewState.offlineDetail.contains("model downloads, searches and lookups"))
         #expect(state.hotkeyLine != nil)
     }
 

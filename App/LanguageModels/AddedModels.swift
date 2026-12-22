@@ -5,10 +5,11 @@ import HaloModels
 import HaloUI
 import Observation
 
-/// Whether Settings › Models offers Add a Model... (add-model-browser D7). Rows of models that were added stay either way,
-/// so turning this off never takes away the way to remove one.
+/// Whether Settings › Models offers Add a Model... (add-model-browser L2). Off until something in Halo can use an added
+/// model; turning it on puts the model search back into the public texts, which `AddedModelsTests` holds to this value.
+/// Rows of models that were added stay either way, so there is always a way to remove one.
 nonisolated enum AddModelOffer {
-    static let isEnabled = true
+    static let isEnabled = false
 }
 
 /// The model store as the added models use it; `ResourceCoordinator` is the real one.

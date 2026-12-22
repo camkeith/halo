@@ -13,6 +13,13 @@ Halo SHALL contact Hugging Face for models only when the person chooses Search, 
 - **WHEN** Offline is turned on while a review is running
 - **THEN** the review is cancelled, its result is not used, and the sheet says Halo is offline
 
+### Requirement: Offered only when it is of use
+Halo SHALL NOT offer Add a Model while nothing in Halo can use an added model. The Privacy Policy, the Terms, Settings › Privacy and the website SHALL describe the model search as part of the build only while it is offered. A model that was added SHALL keep its row and its Remove either way.
+
+#### Scenario: The offer is off
+- **WHEN** nothing in Halo can use an added model
+- **THEN** Settings › Models shows no Add a Model, and no text says that Halo searches Hugging Face
+
 ### Requirement: Review before download
 Halo SHALL resolve a repository to one commit and, at that commit, read its file list and small settings files before it offers a download. It SHALL show the repository, the commit, the license as the publisher states it, the download size, and the memory the model needs on this Mac. It SHALL download only weight files whose SHA-256 the publisher's file list gives, and the named settings files.
 
