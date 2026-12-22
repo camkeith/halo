@@ -118,7 +118,7 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     private var pause: SearchIndexStatus.Pause? {
         Self.pause(
             recording: isRecording(), onPower: VaultExchange.isOnACPower(),
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, idle: VaultExchange.isIdle())
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, idle: IdleCheck.isIdle())
     }
 
     /// Also logs each start and pause, and the counts about twice a minute until they stop changing.
@@ -133,12 +133,19 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
                 await refresh()
                 guard let status, changed || status.indexed != before?.indexed || status.total != before?.total
                 else { return }
-                HaloLog.store.notice(
-                    "semantic index indexed=\(status.indexed, privacy: .public) total=\(status.total, privacy: .public) pause=\(pause?.rawValue ?? "none", privacy: .public)"
-                )
+                let line = Self.logLine(status, pause: pause, displayAssertions: IdleCheck.displayAssertions())
+                HaloLog.store.notice("\(line, privacy: .public)")
             }
         }
         return pause == nil
+    }
+
+    /// Counts and a reason, never what is indexed or which app keeps the display on.
+    static func logLine(
+        _ status: SearchIndexStatus, pause: SearchIndexStatus.Pause?, displayAssertions: Int
+    ) -> String {
+        "semantic index indexed=\(status.indexed) total=\(status.total) pause=\(pause?.rawValue ?? "none") "
+            + "display=\(displayAssertions)"
     }
 
     static func pause(recording: Bool, onPower: Bool, lowPower: Bool, idle: Bool) -> SearchIndexStatus.Pause? {

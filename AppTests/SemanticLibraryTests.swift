@@ -131,6 +131,26 @@ import Testing
         #expect(pause(recording: true, onPower: false) == .meeting)
     }
 
+    /// A film or a call has no input and keeps the display on (D9).
+    @Test func aDisplayThatIsKeptOnMeansTheMacIsInUse() {
+        #expect(IdleCheck.isIdle(secondsSinceInput: 10, displayAssertions: 0))
+        #expect(!IdleCheck.isIdle(secondsSinceInput: 9.9, displayAssertions: 0))
+        #expect(!IdleCheck.isIdle(secondsSinceInput: 10, displayAssertions: 1))
+        #expect(!IdleCheck.isIdle(secondsSinceInput: 2 * 60 * 60, displayAssertions: 3))
+        // An app that always keeps the display on does not stop the index for good.
+        #expect(IdleCheck.isIdle(secondsSinceInput: 3 * 60 * 60, displayAssertions: 1))
+        #expect(!IdleCheck.isIdle(secondsSinceInput: 0, displayAssertions: 0))
+        #expect(IdleCheck.displayAssertions() >= 0)
+    }
+
+    @Test(arguments: [nil, .inUse, .meeting, .battery, .lowPower] as [SearchIndexStatus.Pause?])
+    func theIndexLogLineHoldsCountsAndACodeOnly(pause: SearchIndexStatus.Pause?) {
+        let line = SemanticLibrary.logLine(
+            SearchIndexStatus(indexed: 12, total: 340, pause: pause), pause: pause, displayAssertions: 2)
+        #expect(line == "semantic index indexed=12 total=340 pause=\(pause?.rawValue ?? "none") display=2")
+        #expect(line.wholeMatch(of: /semantic index indexed=\d+ total=\d+ pause=[A-Za-z]+ display=\d+/) != nil)
+    }
+
     @Test func aFailedRelatedSearchLeavesTheRestOfTheLinks() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
