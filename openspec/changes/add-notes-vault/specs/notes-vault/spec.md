@@ -127,10 +127,15 @@ Halo SHALL write a current Markdown vault snapshot and referenced eligible attac
 
 ### Requirement: Optional portable Git history
 
-When explicitly selected, Halo SHALL export eligible retained note history as a separate bare Git repository with one version 2 pack and an idx v2. The writer SHALL run without installed Git, a working tree, checkout index, configured remote or Git subprocess, and SHALL exclude purged and removed content.
+When explicitly selected, Halo SHALL export eligible retained note history as a separate bare Git repository with one version 2 pack and an idx v2. The writer SHALL run without installed Git, a working tree, checkout index, configured remote or Git subprocess, and SHALL exclude purged and removed content. Halo SHALL offer that selection only in a build whose history packing has passed its paired dictation run (Lead decisions 2026-12-21, O5).
+
+#### Scenario: History packing has not passed its dictation run
+- **WHEN** the owner opens the Obsidian export sheet in a build whose history packing has no passing paired run
+- **THEN** the sheet shows no history choice and its preview does not mention Git
+- **AND** the export writes the current notes and no Git repository
 
 #### Scenario: History off and history on
-- **WHEN** the owner first opens the export sheet
+- **WHEN** the owner first opens the export sheet in a build that offers history
 - **THEN** history is unchecked and no Git repository is written unless selected
 - **AND** selecting it discloses old text may be present, emits only retained eligible versions, and a clone of HEAD matches the current vault projection
 
@@ -150,7 +155,7 @@ Halo SHALL export owner-authored logical tables as documented, versioned UTF-8 J
 
 ### Requirement: Exchange does not slow dictation
 
-Import, indexing and export SHALL use bounded cancellable work off the main and hotkey paths, parking on the shared dictation guard. Git packing SHALL run only on AC and idle, never during capture. The shipping paths SHALL pass the paired G0 gates before merge.
+Import, indexing and export SHALL use bounded cancellable work off the main and hotkey paths, parking on the shared dictation guard. Git packing SHALL run only on AC and idle, never during capture. Each path SHALL pass its paired G0 gate before release. A path merged without a passing run SHALL be withheld from the owner, unless design.md records the shared, already measured path it runs on and keeps its own run on the release list (Lead decisions 2026-12-21, O5).
 
 #### Scenario: Dictation during vault work
 - **GIVEN** an exchange job is exercising its real synthetic file or store path

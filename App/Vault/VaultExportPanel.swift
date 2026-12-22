@@ -1,6 +1,12 @@
 import AppKit
 import HaloData
 
+/// Whether the Obsidian export offers Git history (add-notes-vault O5). Packing is built and tested, but no 200-pair
+/// dictation run has passed with it, so the panel does not offer it. Turn this on in the change that records the run.
+enum VaultHistoryOffer {
+    static let isEnabled = false
+}
+
 @MainActor final class VaultExportPanel {
     private var operation: Task<Void, Never>?
 
@@ -70,37 +76,44 @@ import HaloData
         kind == .markdown ? "Export as Obsidian Vault" : "Export Everything"
     }
 
-    static func scopeText(for kind: VaultExportKind) -> String {
+    static func scopeText(for kind: VaultExportKind, offersHistory: Bool = VaultHistoryOffer.isEnabled) -> String {
         if kind == .markdown {
-            return
-                "Halo will write plaintext Markdown notes and supported attachments. Including Git history can also expose earlier text that is still retained in Halo."
+            let scope = "Halo will write plaintext Markdown notes and supported attachments."
+            guard offersHistory else { return scope }
+            return scope + " Including Git history can also expose earlier text that is still retained in Halo."
         }
         return
             "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. \(MemoryOffer.isEnabled ? "Audio, meetings, Ask chats, and memories" : "Audio, meetings, and Ask chats") stay in Halo."
     }
 
-    static func noticeText(for kind: VaultExportKind) -> String {
-        scopeText(for: kind)
+    static func noticeText(for kind: VaultExportKind, offersHistory: Bool = VaultHistoryOffer.isEnabled) -> String {
+        scopeText(for: kind, offersHistory: offersHistory)
             + "\n\nHalo writes temporary plaintext files in this folder. An interruption can leave hidden copies. "
             + "Spotlight, backups, and sync services can copy or index this export. "
             + "Replacing this export or deleting notes in Halo won’t erase other copies."
     }
 
-    private func confirm(_ kind: VaultExportKind, in window: NSWindow) async -> VaultExportSelection? {
+    /// The preview sheet, and its history checkbox when the export offers one. The checkbox starts clear (O3).
+    static func confirmation(
+        for kind: VaultExportKind, offersHistory: Bool = VaultHistoryOffer.isEnabled
+    ) -> (alert: NSAlert, history: NSButton?) {
         let alert = NSAlert()
-        let history: NSButton?
-        alert.messageText = Self.title(for: kind)
-        if kind == .markdown {
-            let checkbox = NSButton(checkboxWithTitle: Self.historyCheckboxTitle, target: nil, action: nil)
+        alert.messageText = title(for: kind)
+        alert.informativeText = noticeText(for: kind, offersHistory: offersHistory)
+        var history: NSButton?
+        if kind == .markdown, offersHistory {
+            let checkbox = NSButton(checkboxWithTitle: historyCheckboxTitle, target: nil, action: nil)
             checkbox.state = .off
             alert.accessoryView = checkbox
             history = checkbox
-        } else {
-            history = nil
         }
-        alert.informativeText = Self.noticeText(for: kind)
         alert.addButton(withTitle: "Choose Destination…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        return (alert, history)
+    }
+
+    private func confirm(_ kind: VaultExportKind, in window: NSWindow) async -> VaultExportSelection? {
+        let (alert, history) = Self.confirmation(for: kind)
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
         return kind == .markdown ? .obsidian(includeHistory: history?.state == .on) : .everything
     }

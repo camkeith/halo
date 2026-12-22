@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import HaloCore
 import HaloData
 import HaloUI
 import SwiftUI
@@ -10,7 +11,7 @@ import Testing
 
 /// Task 5.1's surfaces: the Sources section, the export previews and the first-Home gate, over synthetic state.
 /// The awake-Mac pass and the rendered PNGs stay with task 5.3; nothing here is inferred from an image.
-@Suite @MainActor struct VaultSurfaceTests {
+@Suite(.serialized) @MainActor struct VaultSurfaceTests {
     /// D9: Sources takes the nonprimary slot, so shipping it leaves every Command digit where it was.
     @Test func sourcesIsNonprimaryAndLeavesTheCommandDigitsAlone() {
         let shipping = LibrarySectionRegistry.shipping
@@ -25,33 +26,63 @@ import Testing
         #expect(shipping.visibleSections(in: .sources) == [.sources])
     }
 
-    /// O3 and O6: the Export Everything preview names what the bundle keeps before the owner picks a folder, and
-    /// the Obsidian preview warns that Git history can carry earlier text. History starts unchecked.
+    /// O3 and O6: the Export Everything preview names what the bundle keeps before the owner picks a folder, and both
+    /// previews carry the same warning about copies Halo cannot recall.
     @Test func exportPreviewsNameTheirPlaintextScope() {
-        let bundle = VaultExportPanel.scopeText(for: .jsonl)
-        #expect(bundle.contains("Canvas and Base files keep their exact bytes in inert files"))
-        #expect(bundle.contains("original names"))
-        #expect(bundle.contains("the dictation text you see, including corrections"))
-        #expect(bundle.contains("stay in Halo"))
-        let vault = VaultExportPanel.scopeText(for: .markdown)
-        #expect(vault.contains("plaintext Markdown notes and supported attachments"))
-        #expect(vault.contains("Git history can also expose earlier text"))
-        #expect(VaultExportPanel.historyCheckboxTitle == "Include history as a git repository")
-        #expect(!VaultExportSelection.obsidian(includeHistory: false).includesHistory)
+        let bundle = VaultExportPanel.confirmation(for: .jsonl)
+        #expect(bundle.alert.messageText == "Export Everything")
+        #expect(bundle.history == nil && bundle.alert.accessoryView == nil)
+        for scope in [
+            "Canvas and Base files keep their exact bytes in inert files", "original names",
+            "the dictation text you see, including corrections", "stay in Halo",
+        ] {
+            #expect(bundle.alert.informativeText.contains(scope))
+        }
+        let vault = VaultExportPanel.confirmation(for: .markdown)
+        #expect(vault.alert.messageText == "Export as Obsidian Vault")
+        #expect(vault.alert.informativeText.contains("plaintext Markdown notes and supported attachments"))
+        for alert in [bundle.alert, vault.alert] {
+            #expect(alert.informativeText.contains("An interruption can leave hidden copies"))
+            #expect(alert.informativeText.contains("Spotlight, backups, and sync services"))
+            #expect(alert.buttons.map(\.title) == ["Choose Destination…", "Cancel"])
+            #expect(alert.buttons.last?.keyEquivalent == "\u{1b}")
+        }
         #expect(VaultExportSelection.obsidian(includeHistory: false).folderName == "Halo Notes")
         #expect(VaultExportSelection.everything.folderName == "Halo Export")
-        for kind in [VaultExportKind.markdown, .jsonl] {
-            // Every preview carries the same warning about copies Halo cannot recall.
-            let notice = VaultExportPanel.noticeText(for: kind)
-            #expect(notice.hasPrefix(VaultExportPanel.scopeText(for: kind)))
-            #expect(notice.contains("An interruption can leave hidden copies"))
-            #expect(notice.contains("Spotlight, backups, and sync services"))
-        }
     }
 
-    /// The recovery sheet stays out of screen captures. Only the Debug snapshot fixture opts its own sheet in, and
-    /// it puts the flag back, so no shipping or test run can present a shareable recovery form.
-    @Test func theRecoverySheetIsNotShareableByDefault() {
+    /// O5: Git history packing has no passing dictation run yet, so the shipping panel offers no checkbox and says
+    /// nothing about history. With the offer on, it starts clear and the preview names the earlier text (O3).
+    @Test func gitHistoryIsNotOfferedUntilItsRunPasses() throws {
+        #expect(!VaultHistoryOffer.isEnabled)
+        let shipping = VaultExportPanel.confirmation(for: .markdown)
+        #expect(shipping.history == nil && shipping.alert.accessoryView == nil)
+        #expect(!shipping.alert.informativeText.contains("Git"))
+
+        let offered = VaultExportPanel.confirmation(for: .markdown, offersHistory: true)
+        let checkbox = try #require(offered.history)
+        #expect(offered.alert.accessoryView === checkbox)
+        #expect(checkbox.title == "Include history as a git repository")
+        #expect(checkbox.state == .off)
+        #expect(offered.alert.informativeText.contains("Git history can also expose earlier text"))
+        #expect(VaultExportPanel.confirmation(for: .jsonl, offersHistory: true).history == nil)
+    }
+
+    /// The recovery sheet stays out of screen captures. Only the snapshot fixture, an empty form over a store that was
+    /// never opened, shows a shareable one, and it puts the flag back when it closes.
+    @Test func onlyTheLockedFixtureShowsAShareableRecoverySheet() async throws {
+        #expect(!VaultRecovery.allowsSnapshotCapture)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let finish = try await LibraryFixtures.openLockedVault(in: window)
+        #expect(window.attachedSheet?.title == "Enter Recovery Key")
+        #expect(window.attachedSheet?.sharingType == .readOnly)
+        finish()
+        try await waitUntil { window.attachedSheet == nil }
         #expect(!VaultRecovery.allowsSnapshotCapture)
     }
 
@@ -138,6 +169,64 @@ import Testing
         await store.close()
     }
 
+    /// D5 and O1: the first Home offer can be skipped and does not come back, and the next Notes write asks for the
+    /// recovery key instead. Declining writes nothing; once the key is confirmed the same write goes through.
+    @Test func skippingTheFirstHomeOfferLeavesTheNextNotesWriteToAsk() async throws {
+        let fixture = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = LocalStore(root: fixture.library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
+        let app = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        app.configureLibrary(
+            service: NoReplies(), tier: .essentials, defaults: LibraryTestStore.defaults(), makeStore: { store })
+        await app.openStore()
+        let home = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        home.representedObject = LibrarySection.home.rawValue
+        app.showLibrarySection(home)
+        let window = try #require(app.mainWindowController?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+
+        // The offer waits for the key window, which another suite's window may take in between.
+        try await waitUntil {
+            if window.attachedSheet == nil, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+            return window.attachedSheet != nil
+        }
+        let offer = try #require(window.attachedSheet)
+        let titles = Self.buttons(in: offer.contentView).map(\.title)
+        for title in ["Verify Recovery Key…", "Import Markdown Notes…", "Bring in Apple Notes…", "Not Now"] {
+            #expect(titles.contains(title))
+        }
+        try #require(Self.buttons(in: offer.contentView).first { $0.title == "Not Now" }).performClick(nil)
+        try await waitUntil { window.attachedSheet == nil }
+        let dictations = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        dictations.representedObject = LibrarySection.dictations.rawValue
+        app.showLibrarySection(dictations)
+        try await Task.sleep(for: .milliseconds(100))
+        app.showLibrarySection(home)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.attachedSheet == nil)
+
+        let notes = try #require(app.notesCoordinator)
+        let refused = Task { try await notes.newNote(folderID: nil) }
+        try await waitUntil { window.attachedSheet != nil }
+        let recovery = try #require(window.attachedSheet)
+        #expect(recovery.title == "Verify Recovery Key")
+        #expect(recovery.sharingType == .none)
+        window.endSheet(recovery, returnCode: .cancel)
+        await #expect(throws: StoreError.recoveryRequired) { try await refused.value }
+        #expect(try await store.libraryRows(.note).isEmpty)
+
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        try await store.confirmVaultRecovery(key: key)
+        let written = try await notes.newNote(folderID: nil)
+        #expect(window.attachedSheet == nil)
+        #expect(try await store.libraryRows(.note).map(\.id) == [written])
+        await store.close()
+    }
+
     /// D9 and O7: the help is a labelled action. Rendering Sources never calls it, and nothing in the section
     /// launches an app or asks for a folder on its own.
     @Test func renderingSourcesLaunchesNothingAndLabelsItsHelp() async throws {
@@ -167,6 +256,22 @@ import Testing
         #expect(forgets.isEmpty)
         #expect(VaultAppleNotesHelp.title == "Bring in Apple Notes")
         await store.close()
+    }
+
+    private static func buttons(in view: NSView?) -> [NSButton] {
+        guard let view else { return [] }
+        return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+    }
+
+    /// No Ask model: the app under test never asks for a reply.
+    private actor NoReplies: AskStreamingService {
+        func streamAsk(
+            _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+        ) async throws -> LLMResult {
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
     }
 
     struct Scratch {

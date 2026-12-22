@@ -51,10 +51,10 @@ final class VaultRecovery {
         sheet.titlebarAppearsTransparent = true
         sheet.isRestorable = false
         sheet.isReleasedWhenClosed = false
-        // A recovery key is never in a screen capture, so the live sheet is not shareable. ScreenCaptureKit lists
-        // the process's own window all the same and then returns no image for it, which is why the snapshot run
-        // failed this entry with `SCStreamErrorInternalError` (-3811). The Debug fixture, which shows an empty form
-        // over a store that was never opened, opts its own sheet back in, as the floating bar and notch do.
+        // A recovery key is never in a screen capture, so the live sheet is not shareable. ScreenCaptureKit still
+        // lists such a window for its own process and then leaves it out of the image without an error, so a snapshot
+        // would show the library with no sheet. The Debug fixture's sheet, an empty form over a store that was never
+        // opened, is shareable instead, as the floating bar's and the notch's fixtures are.
         #if DEBUG
             sheet.sharingType = Self.allowsSnapshotCapture ? .readOnly : .none
         #else

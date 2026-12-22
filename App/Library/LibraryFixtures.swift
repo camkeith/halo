@@ -181,9 +181,9 @@
             }
         }
 
-        /// The locked Enter Recovery Key sheet over a store that was never opened, so the form is empty. The live
-        /// sheet is not shareable, so the capture asks for a window the window server will not draw; the fixture
-        /// opts its own sheet in for the Debug run and puts the flag back when the entry is done.
+        /// The locked Enter Recovery Key sheet over a store that was never opened, so the form is empty. A live sheet
+        /// is left out of every screen capture; the fixture makes its own sheet shareable for the Debug run and puts
+        /// the flag back when the entry is done.
         @MainActor static func openLockedVault(in parent: NSWindow) async throws -> @MainActor () -> Void {
             let recovery = VaultRecovery(store: vaultStore())
             VaultRecovery.allowsSnapshotCapture = true
