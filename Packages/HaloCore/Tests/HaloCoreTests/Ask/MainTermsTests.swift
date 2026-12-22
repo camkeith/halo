@@ -12,8 +12,8 @@ import Testing
         return calendar
     }()
 
-    private func main(_ text: String) -> (words: [String], dates: [String]) {
-        let main = AskQueryTerms.mainTerms(text, calendar: calendar)
+    private func main(_ text: String, joined: Bool = false) -> (words: [String], dates: [String]) {
+        let main = AskQueryTerms.mainTerms(text, calendar: calendar, joinsApostrophes: joined)
         return (main.words.map(\.text), main.dates.map(\.text))
     }
 
@@ -26,6 +26,14 @@ import Testing
         ("My PIN from Monday is 4471", ["pin", "4471"], ["monday"]),
         ("Jon's lease ends at the end of the month", ["jon", "lease", "ends"], ["end", "month"]),
         ("It was the what and why", [], []),
+        ("My scan is tomorrow", ["scan"], ["tomorrow"]),
+        ("My scan is on Tue at 10am", ["scan"], ["tue", "10am"]),
+        ("My scan is at 5 o'clock", ["scan"], ["clock"]),
+        // Some names of months and weekdays are also words.
+        ("My scan is on Sat", ["scan"], ["sat"]),
+        ("Jon sat in the sun", ["jon", "sat", "sun"], []),
+        ("Cameron got engaged in April", ["cameron", "engaged"], ["april"]),
+        ("Cameron is dating April", ["cameron", "dating", "april"], []),
     ])
     func datesAreKeptApart(_ text: String, _ words: [String], _ dates: [String]) {
         #expect(main(text).words == words)
@@ -39,6 +47,37 @@ import Testing
             main.words == [AskQuery.Term(text: "promised", prefix: "promis"), AskQuery.Term(text: "dev", prefix: nil)])
     }
 
+    /// Texts are split at an apostrophe. Some were typed without it.
+    @Test(arguments: [
+        ("I've been sober", ["sober"], ["ive", "sober"]),
+        ("I\u{2019}ll be sober, and we\u{2018}re glad", ["sober", "glad"], ["ill", "sober", "glad"]),
+        ("I haven't smoked and couldn't've slept", ["smoked", "slept"], ["havent", "smoked", "couldntve", "slept"]),
+        ("I cannot sleep and dont drink", ["sleep", "drink"], ["cannot", "sleep", "dont", "drink"]),
+        ("Jon's doctor is O'Brien", ["jon", "doctor", "brien"], ["jon", "doctor", "obrien"]),
+        ("N'Dour sings", ["dour", "sings"], ["ndour", "sings"]),
+    ])
+    func contractionsAreNoMainWords(_ text: String, _ words: [String], _ joined: [String]) {
+        #expect(main(text).words == words)
+        #expect(main(text, joined: true).words == joined)
+    }
+
+    /// Each word of such a name is too short or too common to count alone.
+    @Test(arguments: [
+        ("My nickname is \"Al\"", ["nickname", "al"]), ("My band is \u{201C}The Who\u{201D}", ["band", "the who"]),
+        ("My locker is \"42\"", ["locker", "42"]), ("My song is \"Don't\"", ["song", "don't"]),
+        ("My band is \"The Cure\"", ["band", "cure"]), ("My band is \"!!!\"", ["band"]),
+    ])
+    func aShortQuotedNameIsOneMainWord(_ text: String, _ words: [String]) {
+        #expect(main(text).words == words)
+    }
+
+    @Test func namesOfMonthsAndWeekdaysHaveTheirNumber() {
+        let names = AskQueryTerms.dateNames(calendar)
+        #expect(names.months["march"] == 3 && names.months["mar"] == 3)
+        let days = ["sun", "mon", "tues", "weds", "thurs", "fri", "saturday"]
+        #expect(days.compactMap { names.weekdays[$0] } == Array(1...7))
+    }
+
     @Test func monthsAreAlsoReadInTheLanguageOfTheCalendar() {
         var french = calendar
         french.locale = Locale(identifier: "fr_FR")
@@ -46,18 +85,24 @@ import Testing
         #expect(main.dates.map(\.text) == ["mars", "2025"])
     }
 
-    /// Whatever day it is read, the question parser finds no word of a stored sentence that is missing here.
+    /// Whatever day it is read, the question parser finds no word of a stored sentence that is missing here. A quoted name
+    /// is one term there, and here its main words are enough.
     @Test func noWordOfTheQuestionParserIsMissing() {
         for text in [
             "I have been sober since March 2025", "I got sober on Tuesday", "Cameron was diagnosed on 14 March 2025",
             "The funeral is on Friday, March 14", "I quit smoking last week", "Jon runs R&D from Lisbon",
+            "My nickname is \"Al\"", "My band is \"The Who\"", "My locker is \"42\"", "My band is \"The Cure\"",
         ] {
             let main = main(text)
             let all = Set(main.words + main.dates)
             for day in 0..<7 {
                 let now = Date(timeIntervalSince1970: 1_766_000_000 + Double(day) * 86_400)
-                let terms = AskQueryTerms.parse(text, now: now, calendar: calendar).terms.map(\.text)
-                #expect(all.isSuperset(of: terms))
+                let terms = AskQueryTerms.parse(text, now: now, calendar: calendar).terms
+                #expect(
+                    terms.allSatisfy { term in
+                        all.contains(term.text.lowercased())
+                            || term.isPhrase && !all.isDisjoint(with: AskQueryTerms.tokens(term.text))
+                    })
             }
         }
     }

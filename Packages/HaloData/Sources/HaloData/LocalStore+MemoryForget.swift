@@ -516,31 +516,44 @@ private struct ForgetScope {
 /// Finds what else says a memory: the same words, or its main words near each other. Reworded text can be missed.
 struct MemoryMentions {
     private typealias Needle = (text: String, prefix: String?)
+    /// One word, or the words of a short quoted name in their order.
+    private typealias Term = (words: [String], prefix: String?)
 
     /// Main words that say a memory when a text has all of them near each other.
     private struct Way {
         /// Numbers are not here: "1,200" and "twelve hundred" are the same one.
-        let terms: [Needle]
+        let terms: [Term]
         /// The numbers of the memory, with the words beside them.
         let numbers: [(number: String, before: String?, after: String?)]
         /// The words of the memory that only say when, without its numbers.
         let dates: Set<String>
+        /// The memory has one main word or none, so its date must tell the fact.
+        let needsItsDate: Bool
     }
 
     private let words: [String]
     private let phrases: MemoryPhrases
     private let ways: [Way]
+    /// The months, and then the weekdays, as `MemoryPhrases.tokens` gives them.
+    private let dateNames: [[String: Int]]
     private let needles: [Needle]
     private let sets: [Set<Int>]
     /// As the search index counts them.
     private static let near = 60
 
-    init(_ words: [String]) {
+    init(_ words: [String], calendar: Calendar = .current) {
         self.words = words
         phrases = MemoryPhrases(words)
-        ways = words.flatMap(Self.ways)
+        ways = words.flatMap { Self.ways($0, calendar) }
+        let names = AskQueryTerms.dateNames(calendar)
+        dateNames = [names.months, names.weekdays].map { names in
+            Dictionary(names.map { (MemoryPhrases.folded($0), $1) }, uniquingKeysWith: { first, _ in first })
+        }
         var needles: [Needle] = []
-        sets = (words.map { MemoryPhrases.tokens($0).map { ($0, nil) } } + ways.map(\.terms)).filter { !$0.isEmpty }
+        let sets: [[Needle]] =
+            words.map { MemoryPhrases.tokens($0).map { ($0, nil) } }
+            + ways.map { $0.terms.flatMap { term in term.words.map { ($0, term.prefix) } } }
+        self.sets = sets.filter { !$0.isEmpty }
             .map { set in
                 needles += set
                 return Set(needles.count - set.count..<needles.count)
@@ -553,28 +566,32 @@ struct MemoryMentions {
     /// so then it counts beside any one of the memory's date words, because another text can tell the same day with only
     /// a part of it: "on Tuesday", "in March". It also counts beside the memory's numbers, when one has three characters or
     /// more. A memory with one main word and none of these has no way here, and is found by its exact words alone.
-    private static func ways(_ words: String) -> [Way] {
-        let main = AskQueryTerms.mainTerms(words, calendar: .current)
+    private static func ways(_ words: String, _ calendar: Calendar) -> [Way] {
+        let main = AskQueryTerms.mainTerms(words, calendar: calendar)
+        // Another text can have "dont" or "OBrien" for the memory's "don't" or "O'Brien".
+        let joined = AskQueryTerms.mainTerms(words, calendar: calendar, joinsApostrophes: true)
+        // Texts are read without accents, so "café" is looked for as "cafe".
+        let dates = Set(main.dates.map { MemoryPhrases.folded($0.text) }.filter { !isNumber($0) })
+        let numbers = numbers(in: words, dates: dates)
+        let needsItsDate = main.words.count { !isNumber($0.text) } < 2
+        return (main == joined ? [main] : [main, joined]).flatMap(sets).compactMap { set in
+            let terms: [Term] = set.map { term in
+                let words = MemoryPhrases.tokens(term.text)
+                return (words, words.count == 1 ? term.prefix.map(MemoryPhrases.folded) : nil)
+            }
+            // No text can have a word of signs alone.
+            guard terms.allSatisfy({ !$0.words.isEmpty }) else { return nil }
+            return Way(terms: terms, numbers: numbers, dates: dates, needsItsDate: needsItsDate)
+        }
+    }
+
+    private static func sets(_ main: (words: [AskQuery.Term], dates: [AskQuery.Term])) -> [[AskQuery.Term]] {
         let all = main.words + main.dates
         let named = main.words.filter { !isNumber($0.text) }
         let times = main.dates.filter { !isNumber($0.text) }
-        var sets: [[AskQuery.Term]] = []
-        if named.count > 1 {
-            sets = [named]
-        } else if let word = named.first {
-            sets = times.map { [word, $0] }
-            if all.contains(where: { isNumber($0.text) }) { sets.append([word]) }
-        } else if all.count > 1 {
-            sets = [times.isEmpty ? all : times]
-        }
-        // Texts are read without accents, so "café" is looked for as "cafe".
-        let dates = Set(times.map { MemoryPhrases.folded($0.text) })
-        let numbers = numbers(in: words, dates: dates)
-        return sets.map { set in
-            Way(
-                terms: set.map { (MemoryPhrases.folded($0.text), $0.prefix.map(MemoryPhrases.folded)) },
-                numbers: numbers, dates: dates)
-        }
+        if named.count > 1 { return [named] }
+        guard let word = named.first else { return all.count > 1 ? [times.isEmpty ? all : times] : [] }
+        return times.map { [word, $0] } + (all.contains { isNumber($0.text) } ? [[word]] : [])
     }
 
     /// The year of "March 14 2025" stands beside "March", as the day does.
@@ -602,16 +619,47 @@ struct MemoryMentions {
     func isSaid(inNote body: String) -> Bool { phrases.isSaid(inNote: body) }
     func isNear(in text: String?) -> Bool { text.map { isNear(in: MemoryPhrases.tokens($0)) } ?? false }
     func isNear(in tokens: [String]) -> Bool {
-        ways.contains { Self.areNear($0.terms, in: tokens) && !Self.hasAnotherNumber($0, in: tokens) }
+        ways.contains { Self.areNear($0.terms, in: tokens) && !isAnother($0, in: tokens) }
+    }
+
+    /// The words of the way, in a text that tells another fact with them.
+    private func isAnother(_ way: Way, in text: [String]) -> Bool {
+        let tokens = Self.wholeNumbers(text)
+        return Self.hasAnotherNumber(way, in: tokens, of: text) || way.needsItsDate && hasAnotherDate(way, in: tokens)
+    }
+
+    /// "June 2025" is not March 2025, "Tuesday, April 4" is not Tuesday, March 14, and "Friday morning" is not Tuesday
+    /// morning: the text never has the memory's month, or its weekday, and has another one right beside each part of the
+    /// date that both have. With less than that it stays named, because one text too many is safer than one too few. The
+    /// weekday is not compared when the month is the same, nor a month that is told as a number.
+    private func hasAnotherDate(_ way: Way, in tokens: [String]) -> Bool {
+        let shared = tokens.indices.filter { place in
+            way.dates.contains(tokens[place]) || way.numbers.contains { $0.number == tokens[place] }
+        }
+        guard !shared.isEmpty else { return false }
+        func isPartOfDate(_ token: String) -> Bool {
+            Self.isNumber(token) || ["of", "the"].contains(token) || dateNames.contains { $0[token] != nil }
+        }
+        for names in dateNames {
+            let own = Set(way.dates.compactMap { names[$0] })
+            guard !own.isEmpty else { continue }
+            if tokens.contains(where: { names[$0].map(own.contains) == true }) { return false }
+            let isAnother = shared.allSatisfy { place in
+                // A month after a year starts another sentence: "… in 2025. June was …"
+                let after = Self.isYear(tokens[place]) ? [] : tokens[(place + 1)...].prefix(while: isPartOfDate)
+                return (tokens[..<place].reversed().prefix(while: isPartOfDate) + after).contains { names[$0] != nil }
+            }
+            if isAnother { return true }
+        }
+        return false
     }
 
     /// Floor 4 is not close to floor 2, but "floor two" is: what is spoken has numbers as words. A word beside the number
     /// must have another number there each time, and the text must not have the number of the memory at all. Beside only
     /// one main word, the text must have it. In a date the day and the year are two numbers, so "March 2025" is not
     /// another day than March 14, and "March 14" not another year than 2025.
-    private static func hasAnotherNumber(_ way: Way, in text: [String]) -> Bool {
-        let tokens = wholeNumbers(text)
-        return way.numbers.contains { number, before, after in
+    private static func hasAnotherNumber(_ way: Way, in tokens: [String], of text: [String]) -> Bool {
+        way.numbers.contains { number, before, after in
             guard !tokens.contains(number), !text.contains(number) else { return false }
             guard way.terms.count != 1 else { return true }
             return [(before, 1), (after, -1)].contains { word, step in
@@ -638,6 +686,12 @@ struct MemoryMentions {
         var whole: [String] = []
         var isOpen = false
         for token in tokens {
+            // Most words of a long text have no number, and the rest of the loop is slow.
+            guard token.first?.isNumber == true else {
+                isOpen = false
+                whole.append(token)
+                continue
+            }
             let isDigits = token.allSatisfy(\.isNumber)
             if isOpen, isDigits, token.count == 3 {
                 whole[whole.count - 1] += token
@@ -667,13 +721,15 @@ struct MemoryMentions {
 
     func canMatch(_ wanted: Set<Int>) -> Bool { sets.contains { $0.isSubset(of: wanted) } }
 
-    private static func areNear(_ terms: [(text: String, prefix: String?)], in tokens: [String]) -> Bool {
+    private static func areNear(_ terms: [Term], in tokens: [String]) -> Bool {
         guard !terms.isEmpty else { return false }
         var last = [Int?](repeating: nil, count: terms.count)
         for (place, token) in tokens.enumerated() {
             var isTerm = false
             for (index, term) in terms.enumerated()
-            where token == term.text || term.prefix.map(token.hasPrefix) == true {
+            where token == term.words[0] && tokens[place...].starts(with: term.words)
+                || term.prefix.map(token.hasPrefix) == true
+            {
                 last[index] = place
                 isTerm = true
             }
@@ -752,11 +808,11 @@ struct MemoryMentions {
             for words in words { add(try search(Self.quoted(words)), index.kind) }
             for way in ways {
                 let near = way.terms.map { term in
-                    term.prefix.map { "\(Self.quoted($0)) *" } ?? Self.quoted(term.text)
+                    term.prefix.map { "\(Self.quoted($0)) *" } ?? Self.quoted(term.words.joined(separator: " "))
                 }
                 var rows = try search("NEAR(\(near.joined(separator: " ")), \(Self.near))")
-                if !way.numbers.isEmpty {
-                    rows.removeAll { Self.hasAnotherNumber(way, in: MemoryPhrases.tokens($0["said"])) }
+                if !way.numbers.isEmpty || way.needsItsDate {
+                    rows.removeAll { isAnother(way, in: MemoryPhrases.tokens($0["said"])) }
                 }
                 add(rows, index.kind)
                 // NEAR looks at the title or at the body, and a note can say it with both.

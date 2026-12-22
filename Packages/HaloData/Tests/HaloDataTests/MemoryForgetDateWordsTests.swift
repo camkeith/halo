@@ -49,6 +49,13 @@ import Testing
         // Another text tells the same day with only a part of it.
         ("I got sober on Tuesday morning", "Cameron got sober on Tuesday."),
         ("My surgery is on Friday, March 14 2025", "The surgery is on Friday."),
+        // Texts are split at an apostrophe, so what is left of a contraction is no main word.
+        ("I've been sober since March 2025", "Cameron got sober in March 2025."),
+        ("I've been sober since Tuesday", "Cameron got sober on Tuesday."),
+        ("I\u{2019}ve been sober since Tuesday", "He said I\u{2019}ve been so happy and sober since Tuesday."),
+        ("I haven't smoked since Monday", "On Monday Cameron stopped, and he has not smoked."),
+        ("I'll be sober by Friday", "Cameron is sober on Friday."),
+        ("Dr O'Brien is sober since Tuesday", "O'Brien got sober on Tuesday."),
     ])
     func forgetNamesWhatTellsItWithItsDate(_ words: String, _ told: String) async throws {
         let named = try await names(
@@ -72,19 +79,32 @@ import Testing
         #expect(try await names(words, told).all)
     }
 
+    /// A quoted name of short or common words is one main word, and only the whole name counts.
+    @Test(arguments: [
+        ("My nickname is \"Al\"", "Al is the nickname they gave me.", "The nickname they gave me is Bo."),
+        ("My band is \"The Who\"", "Jon says The Who is his band.", "Who is in the band?"),
+        ("My locker is \"42\"", "Locker number 42 is mine.", "Locker number 43 is mine."),
+    ])
+    func forgetNamesWhatTellsItWithAShortName(_ words: String, _ told: String, _ other: String) async throws {
+        let named = try await names(words, told, beside: [other])
+        #expect(named.all && named.nothingElse)
+    }
+
     /// The words of a memory are looked for as its texts are read, without accents.
     @Test(arguments: [
         ("Jon's café is in Málaga", "The cafe Jon has is in Malaga."),
         ("Jon's café is in Málaga", "In Málaga is the café that Jon has."),
         ("Jon's cafe is in Malaga", "In Málaga is the café that Jon has."),
         ("Cameron plays the naïve hero", "The naïve hero is played by Cameron."),
+        ("Jon loves cafés", "The cafe Jon loves."),
     ])
     func forgetNamesWhatTellsItWithAccents(_ words: String, _ told: String) async throws {
         let named = try await names(words, told, beside: ["The café is open.", "Jon was in Málaga."])
         #expect(named.all && named.nothingElse)
     }
 
-    /// Another day, month or year in its place is not close, and in a date the day and the year are two numbers.
+    /// When the date must tell the fact, another day, month or year in its place is not close, and in a date the day and
+    /// the year are two numbers. `MemoryMentionsTests` has the texts with another date that stay named.
     @Test(arguments: [
         ("I got sober on March 14 2025", "Jon got sober on March 8 2025."),
         ("I got sober on March 14 2025", "Jon got sober on 8 March 2025."),
@@ -93,6 +113,11 @@ import Testing
         ("I got sober on March 14 2025", "Jon got sober in April."),
         ("I have been sober since March 2025", "Jon got sober on March 14, 2024."),
         ("I got sober on Tuesday", "Jon got sober on Friday."),
+        ("I have been sober since March 2025", "Jon got sober in June 2025."),
+        ("I've been sober since March 2025", "Jon got sober on 8 June 2025."),
+        ("I got sober on March 14 2025", "Jon got sober on April 14 2025."),
+        ("I got sober on Tuesday, March 14", "Jon got sober on Tuesday, April 4."),
+        ("I got sober on Tuesday morning", "Jon got sober on Friday morning."),
     ])
     func anotherDateIsNotClose(_ words: String, _ told: String) async throws {
         try await withAskStore { store, _ in
@@ -169,12 +194,31 @@ import Testing
         ("Payday is Thursday", "Payday is Friday", true),
         ("My scan is on Tuesday", "Dinner is on Tuesday", false),
         ("My scan is on March 14 2025", "Dinner is on March 14 2025", false),
+        ("My scan is on Tue at 10am", "Dinner is on Tue at 10am", false),
+        ("I've been sober since March 2025", "I got sober in March 2025", true),
+        ("I've been sober since March 2025", "I've been married since March 2025", false),
+        ("My brother is allergic", "My nickname is \"Al\"", false),
     ])
     func replaceIsOfferedForTheSameFact(_ old: String, _ new: String, _ isClose: Bool) async throws {
         try await withAskStore { store, _ in
             let first = try await store.tell(old)
             let second = try await store.tell(new, at: askEpoch.addingTimeInterval(60))
             #expect(try await store.closestMemory(to: second)?.memoryID == (isClose ? first : nil))
+        }
+    }
+
+    /// Of two close memories the one that shares its date too is offered, whichever was told first.
+    @Test(arguments: [
+        ["I was diagnosed on Tuesday", "I was diagnosed on Friday"],
+        ["I was diagnosed on Friday", "I was diagnosed on Tuesday"],
+    ])
+    func theClosestMemorySharesTheDate(_ told: [String]) async throws {
+        try await withAskStore { store, _ in
+            for (place, words) in told.enumerated() {
+                try await store.tell(words, at: askEpoch.addingTimeInterval(Double(place) * 60))
+            }
+            let new = try await store.tell("On Tuesday I got diagnosed", at: askEpoch.addingTimeInterval(180))
+            #expect(try await store.closestMemory(to: new)?.words == "I was diagnosed on Tuesday")
         }
     }
 }

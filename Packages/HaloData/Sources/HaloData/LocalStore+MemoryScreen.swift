@@ -118,7 +118,9 @@ extension MemoryStore {
         let new = AskQueryTerms.mainTerms(new, calendar: .current)
         let old = AskQueryTerms.mainTerms(old, calendar: .current)
         func shared(_ terms: [AskQuery.Term], _ others: [AskQuery.Term]) -> Int {
-            terms.count { term in others.contains { $0.text.hasPrefix(term.prefix ?? term.text) } }
+            terms.count { term in
+                others.contains { term.isPhrase ? $0.text == term.text : $0.text.hasPrefix(term.prefix ?? term.text) }
+            }
         }
         let words = shared(new.words, old.words)
         let all = words + shared(new.dates, old.dates)
