@@ -453,7 +453,50 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         _ = try await client.generate(Self.ask)
         await client.textRemoved(count: 2)
         #expect(delegate.accepted == 1)
-        #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate, .textRemoved(2)])
+        #expect(
+            delegate.events(0) == [
+                .guardState(held: false, sequence: 0), .textRemoved(1), .generate, .textRemoved(2),
+            ])
+    }
+
+    /// The service ended, text was removed, and a question that had read the library before that starts the service
+    /// again. It knows no count of its own, so without this message it would take the question's old one and keep the
+    /// removed text for the next five minutes.
+    @Test func aServiceThatStartsAfterARemovalHearsOfItBeforeAnyQuestion() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        var ending = Self.ask
+        ending.messages = [LLMMessage(role: .user, content: RecordingLLMResponder.hang)]
+        #expect(try await client.generate(ending).finish == .cancelled)
+        #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate])
+        #expect(await eventually { await !client.hasLiveConnection })
+
+        await client.textRemoved(count: 7)
+        // A late signal of an earlier removal does not set the count back.
+        await client.textRemoved(count: 6)
+        #expect(delegate.accepted == 1)
+        var question = Self.ask
+        question.removals = 5
+        _ = try await client.generate(question)
+        #expect(delegate.accepted == 2)
+        #expect(delegate.events(1) == [.guardState(held: false, sequence: 0), .textRemoved(7), .generate])
+    }
+
+    /// The connection can end between two tries. Its memory went with it, so the next try must not start the service.
+    @Test func aTryOnAConnectionThatEndedStartsNoService() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        _ = try await client.generate(Self.ask)
+        let id = try #require(await client.connectionIdentity)
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        #expect(await eventually { await !client.hasLiveConnection })
+
+        #expect(await client.confirms(on: id) { $0.textRemoved(count: 1, withReply: $1) })
+        #expect(delegate.accepted == 1)
+        #expect(await !client.hasLiveConnection)
     }
 
     /// Also when the caller has given up: kept text must go.

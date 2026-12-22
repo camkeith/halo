@@ -585,5 +585,6 @@ struct MemoryEvaluation {
         }
 
         func cancel(requestID: UUID) async { await service?.cancel(requestID: requestID) }
+        func textRemoved(count: Int) async { await service?.textRemoved(count: count) }
     }
 }
