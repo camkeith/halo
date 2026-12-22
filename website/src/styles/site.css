@@ -877,7 +877,7 @@ h2 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.04; }
 .node.is-chosen text { font-weight: 600; }
 .node.is-chosen > :not(.node-hit, text) { fill: var(--ink); stroke: var(--ink); stroke-width: 2; }
 .node:focus-visible { outline: none; }
-.node:focus-visible .node-hit { stroke: var(--ink); stroke-width: 2; }
+.node:focus-visible .node-hit { stroke: var(--graphite); stroke-width: 2; }
 .as-of { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-xl); min-height: 64px; padding: 0 var(--space-lg); background: var(--sunken); border-top: 1px solid var(--rule); }
 .as-of-date { font: var(--f-timer); color: var(--ink-2); white-space: nowrap; }
 .as-of-date strong { font-weight: inherit; color: var(--ink); }
