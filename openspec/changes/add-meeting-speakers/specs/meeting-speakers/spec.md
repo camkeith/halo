@@ -75,6 +75,14 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 - **WHEN** the owner undoes a moved line after Redo Final Transcript wrote the lines again
 - **THEN** the transcript stays as it is and Halo says that the change cannot be undone
 
+#### Scenario: A Redo that hears the same
+- **WHEN** Redo Final Transcript finds every line, time and speaker as they were
+- **THEN** no line is written, and Undo of a moved line still puts that line back
+
+#### Scenario: Me is somebody else
+- **WHEN** the owner chooses a person from People for the speaker marked as Me
+- **THEN** the lines read that person's name, nobody is Me, and one Undo brings Me back
+
 #### Scenario: A name that reads as a label
 - **WHEN** the owner types "Me", "Others", "In the room" or "Speaker 2" (in any case) as a speaker's name, or a name with nothing that shows, and chooses Save
 - **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved, also when the label is typed with private-use or unassigned characters, U+FFFC or U+1D159, which may draw nothing ("Me" then U+F850 draws "Me"); a name in any script or with any accent, such as "Mẹ" or "塚本" with the compatibility ideograph U+FA10, is saved with the characters typed, without normalization
@@ -117,6 +125,14 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 #### Scenario: An unnamed speaker takes a task
 - **WHEN** Speaker 2 says "I'll send the plan"
 - **THEN** the suggested task has no owner
+
+#### Scenario: Another voice takes what a person was asked
+- **WHEN** Cameron asks "Jon, could you send the plan?", a speaker is named Jon, and Speaker 2, or a line nobody could place, answers "Sure, I'll send it"
+- **THEN** the suggested task has no owner, and no sentence of the summary says that Jon will send it
+
+#### Scenario: Nobody is called Jon
+- **WHEN** Cameron asks "Jon, could you send the plan?", no speaker has that name, and Speaker 2 answers "Sure, I'll send it"
+- **THEN** the suggested task has the owner Jon
 
 #### Scenario: A name given after the summary
 - **WHEN** a speaker is named, linked, joined or a line is moved after a summary was written

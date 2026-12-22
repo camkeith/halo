@@ -157,11 +157,11 @@ Rules for every slice:
 
 - [ ] 2.3 **Move lines.** Context menu on a transcript line: **Spoken By** with every speaker and **New Speaker**. On the speaker's name it moves the whole turn. Both are also VoiceOver actions ("Spoken By" and "Whole Turn Spoken By"). In a meeting with one speaker found, the menu is there too. Undo name "Change Speaker".
   Verify: hosted test: a line and a turn move, one Command-Z brings them back, Redo Final Transcript keeps them.
-  Built, with the store, turn and menu tests passing locally. The hosted test (`MeetingSpeakerCorrectionPageTests`) runs in CI only; tick this when CI is green on it.
+  Built, with the store, turn and menu tests passing locally. The hosted test (`MeetingSpeakerCorrectionPageTests`) runs in CI only; tick this when CI is green on it. In run 50991088672 the move and its Undo passed and the Redo case failed: its Redo heard every line as before, which writes nothing, so the Undo rightly held. That case and one with other words are now two tests, and `MeetingSpeakerCorrectionTests` has both at the store.
 
-- [ ] 2.4 **Person page.** Opening a linked name goes through the existing `.graphIdentity` route: in the sheet, a button "Open Jon". Nothing is added to the graph.
+- [x] 2.4 **Person page.** Opening a linked name goes through the existing `.graphIdentity` route: in the sheet, a button "Open Jon". Nothing is added to the graph.
   Verify: hosted test.
-  Built; `MeetingSpeakerCorrectionPageTests` checks the route's call in CI only; tick this when CI is green on it.
+  Built; `MeetingSpeakerCorrectionPageTests.aPersonIsAddedAndLinkedInOneStep` checks the route's call and passed in CI run 50991088672.
 
 - [ ] 2.5 **Snapshots:** `meeting-speakers-sheet-person`, `meeting-speakers-sheet-joined`. Privacy Policy: links to People are stored with the meeting.
   Verify: `make snapshots ONLY=meeting-speakers`, guard 12.
@@ -180,11 +180,12 @@ Start after `feature/engine-qwen4` is merged, because it changes the model the c
 
 - [x] 3.2 **Prompt and checks.** `MeetingSummaryPrompt.transcript` and `reviewMessages` print `speakerLabel`. The owner rule becomes: never "Others" and never "Speaker" with a number. In `MeetingCommitments`, `Party.others` becomes `.others(id: String?, name: String?)`, so two unnamed speakers are two people. Add one `MeetingSummaryTurn.party` and use it in every place that reads `track` for a person (lines 191, 241, 278, 309, 595, 757 and 781 and `isSpeakerName`; search for `track ==` again). It is `.me` only for the Me track of a call or a speaker marked as Me. In an in-person meeting with speakers, the Me track is not "Me". `subject` and `agent` (lines 695 and 730) also accept the shown labels. `MeetingSummaryCheck` (line 94) takes the owner from it, and `isSpeakerName` compares with the cited turn's own speaker. An owner "Speaker 2" from the model is dropped.
   Verify: unit tests: two others, each takes a task; Jon asks and Speaker 2 accepts (no owner); Speaker 2 asks and Speaker 3 accepts (no owner, and not read as one person); in a room Jon's promise is Jon's and never Me; without speakers every result is as today; same first name twice.
+  Audit 3 found a task given to the person who was asked although another voice took it; fixed with both of its calls as tests (design, "The name in a request is no proof of who answered").
   `MeetingSummarySpeakerTests` has every case above; the 77 earlier summary tests pass unchanged apart from how they name the call. The run on the installed model moved to 3.5.
 
-- [ ] 3.3 **Ask.** (Citations and the task list moved to task 1.17.) `AskMeetingTranscript` carries the speakers, and `AskRetriever.meetingText` breaks and labels turns by display id. Its taint rule stays. `RetrievalMeetingProjection` stays as it is, because its windows hold no label and changing them would rebuild every index.
+- [x] 3.3 **Ask.** (Citations and the task list moved to task 1.17.) `AskMeetingTranscript` carries the speakers, and `AskRetriever.meetingText` breaks and labels turns by display id. Its taint rule stays. `RetrievalMeetingProjection` stays as it is, because its windows hold no label and changing them would rebuild every index.
   Verify: `AskRetriever` tests: "What did Jon say about the budget?" gets a passage with "Jon:"; a joined speaker has one label.
-  Built as `AskMeetingTranscript.labelledText`. An indexed passage gets the labels too, when it is read (`RetrievalPassage.labelledText`); the index is unchanged. `MeetingSpeakerNamesInUseTests` passes locally; the `AskRetriever` test runs in CI only; tick this when CI is green on it.
+  Built as `AskMeetingTranscript.labelledText`. An indexed passage gets the labels too, when it is read (`RetrievalPassage.labelledText`); the index is unchanged. `MeetingSpeakerNamesInUseTests` passes locally, and `AskRetrieverTests` passed in CI run 50991088672.
 
 - [ ] 3.3a **Removed text** (speed-up-answers D6). Once Ask labels turns with a linked person's name, that name is a label: in `HaloData`'s `RemovedText.tables`, put `entity.display_name` in `hides` as well as `words`, as `meeting_speaker.name` is, so a rename that keeps the old name at its beginning ("Jon" to "Jonas") counts too. Add the same for any new column 3.3 puts in a prompt.
   Verify: `RemovedTextTests.meetings` (or a graph case): renaming the linked person "Jon" to "Jonas" raises the count; `everyWatchedColumnCountsAlone` passes.
