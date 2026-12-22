@@ -151,6 +151,15 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 }
 
+/// The end of a table's header over a scroll bar that always shows: the header's own `ground`, where the system's corner
+/// is a white square.
+final class LedgerTableCorner: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        HaloTokens.Color.ground.nsColor.setFill()
+        dirtyRect.fill()
+    }
+}
+
 /// Paints one table's selection with tokens: it turns the system highlight off and puts an inset, rounded fill
 /// under each selected row, graphite while the table has focus in the key window and the selection token otherwise.
 /// It repaints on a selection, scroll, size, key-window or first-responder change, and whenever a row joins.
@@ -198,6 +207,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         self.table = table
         self.nativeSelection = nativeSelection
         super.init()
+        if table.headerView != nil { table.cornerView = LedgerTableCorner() }
         if nativeSelection {
             table.addTrackingArea(
                 NSTrackingArea(
