@@ -94,4 +94,23 @@ import Testing
         await fixture.section.saveNudge()
         #expect(fixture.backend.writes.isEmpty)
     }
+
+    @Test func aChangeMadeElsewhereKeepsTheEditorAndKeepMineSaves() async throws {
+        let fixture = try await makeFixture()
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.section.editEvent(key)
+        try #require(await eventually { fixture.section.editor?.isLoadingDetail == false })
+        let editor = try #require(fixture.section.editor)
+        editor.draft.title = "Mine"
+        fixture.harness.model.database.update(itemID: "a") { $0.fields.title = "Theirs" }
+
+        fixture.section.saveEditor()
+        try #require(await eventually { editor.conflict != nil })
+        #expect(fixture.backend.writes.isEmpty)
+        #expect(fixture.section.editor === editor)
+
+        fixture.section.resolveConflict(keepingMine: true)
+        try #require(await eventually { fixture.section.editor == nil })
+        #expect(fixture.backend.writes.count == 1)
+    }
 }
