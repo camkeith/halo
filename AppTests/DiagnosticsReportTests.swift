@@ -211,7 +211,8 @@ import Testing
         inputs.listener = .listening
         #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Listening")
         inputs.listener = .off
-        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Off")
+        #expect(Self.row("hotkey", inputs)?.words == "Allowed · Input Monitoring · Not listening")
+        #expect(Self.row("hotkey", inputs)?.status == .pending, "no green check while nothing listens")
         inputs.listener = .failed
         let failed = Self.row("hotkey", inputs)
         #expect(failed?.status == .problem)
@@ -316,7 +317,7 @@ import Testing
                 == "1Password has secure input on. Halo won't type into password fields.")
 
         inputs.listener = .off
-        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Off")
+        #expect(Self.row("hotkey", inputs)?.words == "Allowed · Input Monitoring · Not listening")
         inputs.listener = .failed
         let failed = Self.row("hotkey", inputs)
         #expect(failed?.status == .problem)

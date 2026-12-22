@@ -179,9 +179,10 @@ struct DiagnosticsInputs: Equatable {
                     id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Listening",
                     consequence: shortcutConflict)
             case .off:
+                // Allowed, but nothing listens: never a green check.
                 return Row(
-                    id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Off",
-                    consequence: shortcutConflict)
+                    id: "hotkey", name: hotkeyName, status: key == nil ? .attention : .pending,
+                    words: "Allowed · \(source) · Not listening", consequence: shortcutConflict)
             case .failed:
                 return Row(
                     id: "hotkey", name: hotkeyName, status: .problem, words: "Ready · \(source)",
