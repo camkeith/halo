@@ -221,7 +221,7 @@ Requires Xcode 27.3 (see `.xcode-version`). Every action has a Makefile target; 
 | `make site` | website: `npm ci` when the lock is newer than `node_modules`, then `astro dev` on 127.0.0.1:8787 |
 | `make site-build` | website: `npm ci`, then `astro build` into `website/dist/` (gitignored) with `SITE_URL` (default `http://127.0.0.1:8787/`) |
 | `make site-preview` | website: `make site-build`, then `astro preview` on 127.0.0.1:8787 with the production CSP header; visual QA uses it |
-| `make site-check` | website: `gen-design.py --check`, `make site-build`, `astro check` (hints fail too) and `Scripts/site-check.py` over `dist/`; every step runs, the target fails if any did |
+| `make site-check` | website: `gen-design.py --check`, `make site-build`, `astro check` (hints fail too), the Node tests in `website/tests/` and `Scripts/site-check.py` over `dist/`; every step runs, the target fails if any did |
 | `make infra-check` | `terraform fmt -check`, `init -backend=false` and `validate` in `infra/website/` with the pinned Terraform 1.17.2 (installed by `Scripts/install-terraform.sh` with its SHA-256); no AWS call |
 | `make release-fixtures` | `SUITE=<suite>`: one headless release fixture suite (synthetic inputs only; `peers`, `location`, `relocation`, `models` and `update-policy` run Swift tests); unknown suites and absent, skipped or failed cases fail |
 | `make release-fixtures-ci` | the credential-free suites CI runs: `harness`, `distribution-graph`, `lane-policy`, `location-confinement`, `keychain` (a throwaway self-signed identity in a temporary keychain, never the login keychain) |
