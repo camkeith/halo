@@ -19,7 +19,7 @@ Implements add-asr-benchmarks design.md D11 ("Dictionary recall with 1,000 saved
 ## 3. Results and website
 
 - [x] 3.1 Add `bench.py publish --terms` and its selftest cases (accepted report, wrong dictionary size, wrong clip count). Verify: `make bench-check` prints `ok bench-check`.
-  Done 2026-12-21: `--terms`, `terms_refusal`, `terms_block`, `make bench-publish TERMS=<file>` and 23 refusal cases plus the accepted report and the busy-run case. `make bench-check` prints `ok bench-check` and `ok dictionary-check`.
+  Done 2026-12-21: `--terms`, `terms_refusal`, `terms_block`, `make bench-publish TERMS=<file>` and 32 refusal cases plus the accepted, half-rounding, `--wer-only` and busy-run cases. `make bench-check` prints `ok bench-check` and `ok dictionary-check`.
 - [ ] 3.2 Run both stages on the Mac, publish, and show the `terms` block on How Halo is measured with "similar protocol, not the same terms". Verify: `make site-check` and `make infra-check` pass.
   Deferred (2026-12-21): the run needs `make test` with Parakeet Ultra and Parakeet CTC 110M installed on the owner's Mac; lead-scheduled. The page, the label and the publish path are built and were checked offline with a sample `terms` block in `HALO_BENCH_RESULTS` (`astro build`, `astro check` and `Scripts/site-check.py`, whose only failure was the expected "differs from docs/benchmarks/results.json"); until the run, no table is drawn and no figure is published.
 

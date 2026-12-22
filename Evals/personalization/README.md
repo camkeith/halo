@@ -86,7 +86,7 @@ rebuild other terms are refused.
 The dev split has 9 calls and 100 distinct names in all, so the dictionary is **100 real names and 900 drawn terms**:
 two-word terms that join words of two different names, drawn with `random.Random(0)`, never folding to a name or to
 each other and never appearing in a clip's reference text. The drawn terms make the dictionary a thousand terms long,
-which is what the 50-term boost cap, snap's cost and the risk to everyday words depend on; they are not real names,
+which is what the 50-term boost cap, snap's cost and the risk to everyday words depend on; none is one of those names,
 and every published figure names both counts (design.md D1 and D7).
 
 Both stages then score two use histories of that one dictionary:
@@ -104,8 +104,8 @@ in the report's `terms` section, beside the run's Mac, loads and model pins from
 make bench-publish RUN=<run> TERMS=build/eval/personalization-report.json
 ```
 
-`bench.py publish --terms` refuses anything but a whole dev-split run of 100 clips against 1,000 terms, and How Halo
-is measured draws the table only once the block exists.
+`bench.py publish --terms` refuses anything but a whole dev-split run of 100 clips against the committed 1,000-term
+drawing, and How Halo is measured draws the table only once the block exists.
 
 ## Learned spellings (add-word-calibration D16)
 

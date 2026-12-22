@@ -1,6 +1,6 @@
 ---
 title: How Halo is measured
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 ## What is measured
@@ -68,10 +68,11 @@ by Argmax).
 
 One dictionary of exactly 1,000 saved terms is built once from that split and its drawing is fixed, so the test can
 be run again: the 100 real names these nine calls use, and then terms drawn from the words of those names, two words
-each, which never make a real name and never appear in what anyone said. The drawn terms are there to make the
+each from two different names. A drawn term is never one of the listed names and never appears in what anyone said,
+though a pair of words can still happen to be somebody's name. The drawn terms are there to make the
 dictionary a thousand terms long, because length is what matters to the parts being measured: Halo sends at most 50
-saved terms to the speech model per dictation, and the rest of the dictionary is matched afterwards. The published
-table names both counts, and the drawn terms are never counted as a name anyone said.
+saved terms to the speech model per dictation, and the rest of the dictionary is matched afterwards. When the table
+is published, the page names both counts beside it. The drawn terms are never counted as a name anyone said.
 
 Each spoken name is called hard when the speech model alone did not write it and easy when it did, so the table
 reads: names the model missed that the dictionary recovers, and names it already wrote that survive. A wrong name is
@@ -93,7 +94,7 @@ On a Mac with the Xcode version the repository names, `uv` installed, and Parake
 - Run `make build` once to prepare the guarded package cache. Use the same Xcode and `DERIVED` setting for the benchmark.
 - `make bench-data` downloads the four sets from huggingface.co, about 4 GB into the shared Hugging Face cache, checks each file, and prepares about 2 GB of clips under `build/bench/`. It announces the download before starting.
 - `make bench BENCH_SETS=voxpopuli-cleaned BENCH_RUN=base` transcribes and cleans one set and scores the run so far; run it once for each of `ami-cleaned`, `earnings22-chunked`, `monsoon-en-in` and `voxpopuli-cleaned` with the same run name.
-- `make bench-publish RUN=base` writes the results file this page is built from. It refuses a run that is missing a set, was capped, mixes versions, or uses a set whose license does not allow publishing. `TERMS=<report>` adds the dictionary figures from the term-recall harness in `Evals/personalization`, and refuses anything but a whole run of 100 clips against 1,000 terms.
+- `make bench-publish RUN=base` writes the results file this page is built from. It refuses a run that is missing a set, was capped, mixes versions, or uses a set whose license does not allow publishing. `TERMS=<report>` adds the dictionary figures from the term-recall harness in `Evals/personalization`, and refuses anything but a whole run of 100 clips against the committed 1,000-term drawing.
 - `make bench-check` runs the scorer's own tests offline.
 
 The full guide is `Evals/asr-bench/README.md` in the repository.
@@ -108,7 +109,7 @@ The leaderboard publishes a row for Parakeet Ultra, the model Halo runs, and the
 - Scores on private recordings of real users' dictations, or figures drawn from usage data. They cannot be repeated by anyone else.
 - Languages other than English.
 - Long recordings such as whole meetings, and speaker labels.
-- How much a personal dictionary helps one person over weeks of their own dictation. The dictionary figure above is measured on other people's earnings calls, with their names.
+- How much a personal dictionary helps one person over weeks of their own dictation. When it is published, the dictionary figure is measured on other people's earnings calls, with their names.
 - In the latency figure, the microphone's buffering and Halo's capture path.
 
 ## Raw results

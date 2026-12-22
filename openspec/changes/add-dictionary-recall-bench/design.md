@@ -147,9 +147,9 @@ the measured numbers.
 
 ## D7. What the figure does not show
 
-- The 900 drawn terms are not real names. They make the dictionary a thousand terms long, which is what the 50-term
-  cap, snap's cost over 1,000 entries and the risk to everyday words depend on, but a two-word term competes less for
-  a spoken name than a real one-word name would. The false-alarm figure is therefore counted on the 100 real names
+- The 900 drawn terms are none of the split's listed names (a drawn pair can still be somebody's name). They make the
+  dictionary a thousand terms long, which is what the 50-term cap, snap's cost over 1,000 entries and the risk to
+  everyday words depend on, but a two-word term competes less for a spoken name than a real one-word name would. The false-alarm figure is therefore counted on the 100 real names
   and reported per 1,000 reference words; `drawnFalseAlarms` is reported beside it.
 - The clips are nine spontaneous earnings calls, not one person's dictation, and the names are their names, not a
   person's own words.

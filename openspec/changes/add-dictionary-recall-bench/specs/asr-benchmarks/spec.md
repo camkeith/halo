@@ -29,7 +29,7 @@ The harness SHALL split each clip's spoken names into hard terms (not written by
 - **THEN** that name counts as an easy term, and otherwise as a hard term
 
 ### Requirement: Published term figures
-`bench.py publish --terms <report>` SHALL add a `terms` block to `docs/benchmarks/results.json` with the metrics, counts, model revisions, date, Mac and load, and SHALL refuse a report whose dictionary size is not 1,000 or whose clip count is not 100.
+`bench.py publish --terms <report>` SHALL add a `terms` block to `docs/benchmarks/results.json` with the metrics, counts, model revisions, date, Mac and load, and SHALL refuse a report whose dictionary is not the committed 1,000-term drawing or whose clip count is not 100.
 
 #### Scenario: Wrong dictionary size refused
 - **WHEN** `bench.py publish --terms` reads a report with a dictionary size of 500
@@ -38,6 +38,10 @@ The harness SHALL split each clip's spoken names into hard terms (not written by
 #### Scenario: Real and drawn terms are named
 - **WHEN** the `terms` block is published
 - **THEN** it holds the dictionary's name count beside its drawn count, and the page states both, so the figure is never read as a thousand real names
+
+#### Scenario: The table carries its own run
+- **WHEN** the `terms` block is published beside a word error run of another date or Mac
+- **THEN** the page shows the terms run's date, Mac and both model revisions, and `site-check` fails a build that does not
 
 #### Scenario: Nothing is shown before it is measured
 - **WHEN** the results file holds no `terms` block
