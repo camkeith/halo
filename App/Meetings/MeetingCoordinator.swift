@@ -444,6 +444,7 @@ enum MeetingStartSource: Sendable, Equatable {
         try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
         guard let live, live.id == id else { return }
         await live.captions.reopen(in: language)
+        live.heldCaptions = []
         onLanguageChanged?()
     }
 
@@ -864,17 +865,24 @@ enum MeetingStartSource: Sendable, Equatable {
         guard let onCaption, self.live === live else { return }
         let mayEcho = track == .me && !live.inPerson && live.speakersSince != nil
         let now = live.milliseconds
-        if mayEcho {
-            live.heldCaptions += confirmed.map { (segment: $0, at: now) }
-        } else {
-            onCaption(
-                track, LiveTranscriptUpdate(confirmed: confirmed, volatile: update.volatile, speech: update.speech))
-        }
-        let due = live.heldCaptions.prefix { now - $0.at >= Self.captionHoldMilliseconds }
+        if mayEcho { live.heldCaptions += confirmed.map { (segment: $0, at: now) } }
+        // Off the speakers nothing waits any more: the words that did go before Me's new ones, in the order said.
+        let due =
+            track == .me && !mayEcho
+            ? live.heldCaptions[...] : live.heldCaptions.prefix { now - $0.at >= Self.captionHoldMilliseconds }
         live.heldCaptions.removeFirst(due.count)
-        let words = due.map { $0.segment }.filter { !live.bleed.repeatsCall($0) }
-        guard mayEcho || !words.isEmpty else { return }
-        onCaption(.me, LiveTranscriptUpdate(confirmed: words, volatile: "", speech: update.speech))
+        let waited = due.map { $0.segment }.filter { !live.bleed.repeatsCall($0) }
+        if track == .others {
+            onCaption(
+                .others, LiveTranscriptUpdate(confirmed: confirmed, volatile: update.volatile, speech: update.speech))
+            guard !waited.isEmpty else { return }
+        }
+        let direct = track == .me && !mayEcho
+        onCaption(
+            .me,
+            LiveTranscriptUpdate(
+                confirmed: waited + (direct ? confirmed : []), volatile: direct ? update.volatile : "",
+                speech: update.speech))
     }
 
     /// Ends the open speakers and bleed-gate spans at `end`.

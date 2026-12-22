@@ -1346,6 +1346,13 @@ import Testing
         }
     }
 
+    /// Ticks until `condition` holds. The card's words wait on the recording's clock, so a caption that a slow Mac
+    /// hands over a few ticks late needs later ticks, not only time.
+    private func tick(_ rig: MeetingRig, until condition: () -> Bool) async -> Bool {
+        for _ in 0..<60 where !condition() { await rig.tick() }
+        return condition()
+    }
+
     enum Echo: CaseIterable { case afterTheCall, beforeTheCall }
 
     /// The captions card never shows the call as the person's own words (add-notch-meetings D13), also when the
@@ -1370,8 +1377,7 @@ import Testing
         let captions = Captions()
         rig.coordinator.onCaption = { captions.hear($0, $1) }
         let id = try await startCall(rig)
-        await rig.tick(12)
-        #expect(await rig.until { captions.confirmed[.me] == ["fine by me"] })
+        #expect(await tick(rig) { captions.confirmed[.me] == ["fine by me"] })
         #expect(captions.confirmed[.others] == [call])
         #expect(captions.tentative == [.others: ["so what about"]], "nothing checks Me's tentative words")
         await stopAndSettle(rig, id)
@@ -1425,12 +1431,67 @@ import Testing
         let captions = Captions()
         rig.coordinator.onCaption = { captions.hear($0, $1) }
         let id = try await startCall(rig)
-        await rig.tick(2)
-        #expect(await rig.until { (try? await rig.temporary.store.meetingSegments(id: id))?.isEmpty == false })
+        try await untilMyWordsWait(rig, id)
         rig.coordinator.onCaption = nil
         rig.coordinator.onCaption = { captions.hear($0, $1) }
         await rig.tick(6)
         #expect(captions.confirmed[.me] ?? [] == [])
+        await stopAndSettle(rig, id)
+    }
+
+    /// Three ticks bring a session's second update, a recorded second each and half a second behind. The words are in
+    /// the store from the moment they wait.
+    private func untilMyWordsWait(_ rig: MeetingRig, _ id: String) async throws {
+        await rig.tick(3)
+        try #require(await rig.until { (try? await rig.temporary.store.meetingSegments(id: id))?.isEmpty == false })
+    }
+
+    /// A new language drops them too: the card starts again without words of the old one.
+    @Test func aNewLanguageForgetsTheWaitingWords() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("fine by me")]]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        try await untilMyWordsWait(rig, id)
+        rig.speech.script { $0.live = [:] }
+        await rig.coordinator.setLanguage(.de, meetingID: id)
+        await rig.tick(6)
+        #expect(captions.confirmed[.me] ?? [] == [])
+        await stopAndSettle(rig, id)
+    }
+
+    /// Off the speakers nothing waits any more: the words that did come first, and Me's tentative words stay on.
+    @Test func captionsAfterTheSpeakersKeepTheirOrder() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("fine by me")]]
+        }
+        let captions = Captions()
+        var last: [MeetingTrack: String] = [:]
+        rig.coordinator.onCaption = {
+            captions.hear($0, $1)
+            last[$0] = $1.volatile
+        }
+        let id = try await startCall(rig)
+        try await untilMyWordsWait(rig, id)
+        #expect(captions.confirmed[.me] ?? [] == [])
+        rig.speech.script { state in
+            state.live[.me] = [
+                3: [LiveTranscriptSegment(startMilliseconds: 2_000, endMilliseconds: 2_800, text: "let us start")]
+            ]
+            state.volatile = [.me: "and then"]
+        }
+        rig.coordinator.routeChanged(.headphones)
+        #expect(await tick(rig) { captions.confirmed[.me]?.contains("let us start") == true })
+        #expect(captions.confirmed[.me] == ["fine by me", "let us start"])
+        #expect(last[.me] == "and then")
         await stopAndSettle(rig, id)
     }
 
