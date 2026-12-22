@@ -163,6 +163,28 @@ Without it, MLX checks every pointer of a command buffer at every operation. Wit
 ### D13. No setting
 Nobody needs to choose any of this, and turning it off would only make Halo slower.
 
+## Build notes (slices 3 and 4)
+
+Written on 2026-12-21 on `feature/engine-gate`, cut from `feature/ask-engine` at 7a9539692. Slice 3 is built. Slice 4 is not started: it needs `model-browser`'s slices 3 and 4 and the catalog run on an idle Mac. Nothing in slice 3 was measured on this branch; the numbers in D8 and D9 come from the older branches named above, and 3.6 and 3.7 are open.
+
+**Decode-ahead (3.1).** As in the reference patch, applied by hand beside `checkpoint()` and `restore(_:)`, which the patch did not know.
+
+- `restore(_:)` drops the step built ahead. `checkpoint()` returns nil while one is pending: the cache already counts that step, and evaluating a copy of it would submit the step before its boundary. `Generator` copies only after prefill steps, so nothing is lost today.
+- It is on for every model that reads no lookup tables: Qwen3.5-4B, Qwen3.5-9B and Qwen3.6-35B-A3B. There is no switch per model. If 3.6 finds other tokens, slower decode or a step more than 5% longer, it goes off for all of them; it is its own commit for that reason.
+- D8's reason for leaving Qwen4 out is too strong. A prompt step does read its rows while the graph is built, but a one-token step does not: `FileBackedEmbedding` pages rows in only for more than one index. Qwen4 stays out because nobody has measured it on this engine, not because it cannot work.
+- `MLXStepRunnerTests.noStepIsSubmittedBeforeItsBoundary` proves the rule of D8 on MLX itself: a model whose every pass reads a buffer that MLX frees when the pass has run shows, at each boundary, one pass more built than run.
+- Building a step ahead submits nothing only while the model's code evaluates nothing that depends on the token. In the pinned mlx-swift-lm that holds for Qwen3.5 and Qwen3.6 (read on 2026-12-21; the one `eval` on their path joins projections while the model loads, on the CPU). Look again when the engine is updated.
+
+**Short GPU buffers (3.2).** The pinned MLX (mlx-swift 0.33.1) reads `MLX_MAX_OPS_PER_BUFFER` on its first GPU operation and keeps the value for the process (`mlx/config.cpp`), so `MemoryPolicy.apply` sets it before anything else and stays the first MLX call of the service. A value that is already in the environment wins. The bench applies the policy of the model's tier before its first GPU work, so a 4B run on a large Mac has the small Mac's buffer length. That emulates neither the smaller chip's own default (40 instead of 50) nor its memory. Every bench line names the value in effect.
+
+**Weight mapping (3.3).** Only language models map; the embedding model loads as before. The mapping is GPU work outside `Generator`, so `longestStepMs` does not see it: the bench's `load` line has `longestMapMs`. Each loader thread checks the guard before its own tensor, so a key press waits for at most the mappings already submitted, one per thread (4 for a load the owner started, 2 otherwise). Lookup tables leave the plan before the loader's threads see it, and `FileBackedEmbeddingTests.neverMapsATableForTheGPU` keeps it so.
+
+**NDEBUG (3.4).** `Scripts/prepare-mlx-build.py` requires exactly `GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1` on the Release and Distribution lanes, on `make build CONFIG=Release` and on `make store-archive`, and refuses it on the Debug lanes. The catalog's build string names it, so a catalog says how its speeds were taken.
+
+**The flag and llama.cpp (3.5).** Nothing to run. The vendored llama.cpp defines `NDEBUG` in every configuration (`Packages/HaloML/Vendor/LlamaCPU/Package.swift`), as SQLCipher and GRDB do, so the setting changes neither of them. D9's sentence that Debug keeps the checks is true of MLX only.
+
+**D12 is out of date.** The 32 GB tier has recommended Qwen3.5-9B since `41bafb8dc`. `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` can still be installed by hand, but no tier depends on it, and the date in Risks has passed. Whether Halo hosts a copy stays with the owner (5.1).
+
 ## Risks
 
 - Reuse could give different tokens if a copied state were wrong, or by rounding at other step boundaries (D3). Guard: exact comparison of tokens in a unit test on a tiny model, in the bench on real models, and equal gate counts.

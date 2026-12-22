@@ -120,9 +120,24 @@ The service SHALL not submit a step's GPU work before cancellation, the dictatio
 - **WHEN** the dictation key goes down while the last prefill step runs
 - **THEN** that step ends with its copy of the state, and no further step starts until the guard opens
 
-### Requirement: Shipped builds omit the engine's debug checks
-Every Release and Distribution build SHALL define `NDEBUG` for C and C++ targets. Ordinary Debug builds SHALL not.
+### Requirement: Dictation comes before mapping weights
+While a language model loads, the service MAY use each tensor it has read once on the GPU, so that macOS maps it before the first step. It SHALL check the dictation guard before each such use. A lookup table that stays in its file SHALL never be used on the GPU.
 
-#### Scenario: The archive
-- **WHEN** the Distribution app is built
+#### Scenario: Key press during a load
+- **WHEN** the dictation key goes down while weights are read
+- **THEN** each loader thread finishes at most the chunk or the use it had started, and waits until the guard opens
+
+#### Scenario: A model with lookup tables
+- **WHEN** a Qwen4 build loads
+- **THEN** its n-gram tables are neither read nor used on the GPU
+
+### Requirement: Shipped builds omit the engine's debug checks
+Every build that ships (the Release, Distribution and App Store configurations) SHALL define `NDEBUG` for C and C++ targets, and the build script SHALL refuse one that does not. In Debug, MLX's C and C++ targets SHALL keep their checks, except in a build made to measure (`make catalog`, `make llm-latency`).
+
+#### Scenario: The archives
+- **WHEN** the Distribution app or the App Store edition is archived
 - **THEN** its compile commands for MLX contain `NDEBUG`
+
+#### Scenario: A flag that is missing or different
+- **WHEN** a shipping build is started without the definition, twice with it or with another value
+- **THEN** it stops before the compiler runs
