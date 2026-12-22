@@ -54,7 +54,6 @@
         ) async throws {
             let process = ProcessInfo.processInfo
             let device = try #require(MTLCreateSystemDefaultDevice())
-            let start = range.start
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .gmt
             let registry = LibrarySectionRegistry(
