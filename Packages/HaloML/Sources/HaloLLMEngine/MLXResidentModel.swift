@@ -247,6 +247,32 @@ final class MLXStepRunner: StepRunner {
         state = model(input, cache: cache.isEmpty ? nil : cache, state: state).state
     }
 
+    private final class Checkpoint: RunnerCheckpoint {
+        let cache: [KVCache]
+        let state: LMOutput.State?
+
+        init(cache: [KVCache], state: LMOutput.State?) {
+            self.cache = cache
+            self.state = state
+        }
+    }
+
+    /// The copy shares its arrays with the cache until the cache writes to them, which copies them; evaluating it only
+    /// makes views.
+    func checkpoint() throws -> (any RunnerCheckpoint)? {
+        try withError {
+            let copy = cache.map { $0.copy() }
+            eval(copy)
+            return Checkpoint(cache: copy, state: state)
+        }
+    }
+
+    func restore(_ checkpoint: any RunnerCheckpoint) throws {
+        guard let checkpoint = checkpoint as? Checkpoint else { throw LLMServiceError.loadFailed("checkpoint") }
+        try withError { cache = checkpoint.cache.map { $0.copy() } }
+        state = checkpoint.state
+    }
+
     func decode(after token: Int) throws -> Int {
         try withError {
             let input = LMInput.Text(tokens: MLXArray([Int32(token)])[.newAxis])

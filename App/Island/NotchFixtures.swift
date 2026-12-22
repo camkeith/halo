@@ -54,6 +54,7 @@
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
             "dial-cue", "dial-quick-ask", "membrane-near", "membrane-close", "membrane-side", "membrane-contrast",
+            "command-listening",
         ]
 
         /// The membrane states' pointer, shape-local (add-notch-membrane M18): 36 pt below the housing centre (c 0.5,
@@ -196,6 +197,10 @@
                 return capture(wing(.listening(labeled: false), fill: 0.25), field)
             case "capture-listening-high":
                 return capture(wing(.listening(labeled: false), fill: 0.8), .text(TimerFormat.dictation(12)))
+            case "command-listening":
+                var command = capture(wing(.listening(labeled: false), fill: 0.4), .text("Command"))
+                command.shape = .compactCapture(hovered: false, command: true)
+                return command
             case "capture-no-input":
                 return capture(wing(.listening(labeled: false), fill: 0), .symbol("mic.slash"))
             case "capture-paused":

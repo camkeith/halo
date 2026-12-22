@@ -419,13 +419,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Copy Report's confirmation is showing (tests read it).
     var reportCopied: Bool { live.reportCopied }
 
+    /// General's "Open Halo at login": registers or unregisters, keeps the status macOS reports, and records a
+    /// refusal, which `windowDidBecomeKey` clears (add-startup-setting D4).
+    func setOpenAtLogin(_ on: Bool) {
+        live.loginItemFailed = !sources.loginItem.set(on)
+        live.loginItem = sources.loginItem.status()
+    }
+
+    /// The General pane's login item row, as the pane draws it (tests read it).
+    var loginItemRow: (item: GeneralSettingsViewState.LoginItem, failed: Bool) {
+        (live.loginItem, live.loginItemFailed)
+    }
+
     private var generalActions: GeneralSettingsActions {
         GeneralSettingsActions(
-            setOpenAtLogin: { [weak self] on in
-                guard let self else { return }
-                live.loginItemFailed = !sources.loginItem.set(on)
-                live.loginItem = sources.loginItem.status()
-            },
+            setOpenAtLogin: { [weak self] on in self?.setOpenAtLogin(on) },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
             rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
             setAutomaticUpdates: { [weak self] on in self?.sources.updates?.choose(on ? .automatic : .manual) },
@@ -458,6 +466,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             setControlOption: { settings.controlOption = $0 },
             setKeySpace: { settings.keySpace = $0 },
+            setCommands: { settings.commands = $0 },
+            openModels: { [weak self] in self?.show(tab: "Models") },
             setLanguage: { id in
                 if let language = DictationLanguage(rawValue: id) { settings.language = language }
             },
@@ -794,6 +804,7 @@ private struct DictationHost: View {
         }
         // Read again when VoiceOver changes: that observation bumps `shortcutsRevision` (issue #134).
         inputs.voiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
+        inputs.commandsNeedModel = sources.languageModels?.commandModel == .missing
         let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday

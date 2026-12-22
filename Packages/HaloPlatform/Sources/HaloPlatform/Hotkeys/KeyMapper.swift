@@ -57,9 +57,16 @@ public struct KeyMapper: Sendable {
     public var controlOption: Bool
     /// VoiceOver runs: Control and Option are its modifier, so the chord is ignored.
     public var voiceOverRunning: Bool
+    /// Voice commands are on (add-voice-commands D13).
+    public var commandsEnabled = false
 
     public private(set) var keyHeld = false
     public private(set) var chordHeld = false
+    /// The command key joined this hold (add-voice-commands D1): Control, or Command when the chord started the hold.
+    /// It stays true until the hold ends, so letting the command key go first changes nothing.
+    public private(set) var commandHeld = false
+    /// The chord started this hold, so Control is already down.
+    private var chordStarted = false
 
     /// The dictation key or the chord is believed held.
     public var isHeld: Bool { keyHeld || chordHeld }
@@ -84,14 +91,19 @@ public struct KeyMapper: Sendable {
                 keyHeld = false
             }
             chordHeld = chordAllowed && flags.contains(.maskControl) && flags.contains(.maskAlternate)
+            if !wasHeld { chordStarted = !keyHeld }
+            let hadCommand = commandHeld
+            commandHeld =
+                isHeld && (commandHeld || commandAllowed && flags.contains(chordStarted ? .maskCommand : .maskControl))
             switch (wasHeld, isHeld) {
+            // With `commandHeld` already true the controller feeds `commandJoined` right after the key-down.
             case (false, true): return .input(.keyDown(at: machTime, chord: !keyHeld))
             case (true, false): return .input(.keyUp(at: machTime))
-            default: return .none
+            default: return commandHeld && !hadCommand ? .input(.commandJoined(at: machTime)) : .none
             }
         case .keyDown(let keyCode, _, let isRepeat, let machTime):
             guard isHeld, !isRepeat else { return .none }
-            if keyHeld, key == .fn, keyCode == CGKeyCode(kVK_Space) { return .none }
+            if keyHeld, key == .fn, keyCode == CGKeyCode(kVK_Space), !commandHeld { return .none }
             return .input(.otherKey(at: machTime))
         case .keyUp:
             return .none
@@ -109,12 +121,19 @@ public struct KeyMapper: Sendable {
         guard isHeld else { return [] }
         if keyHeld && !flags.contains(Self.independentFlag(for: key)) { keyHeld = false }
         if chordHeld && !(flags.contains(.maskControl) && flags.contains(.maskAlternate)) { chordHeld = false }
-        return isHeld ? [] : [.keyUp(at: machTime)]
+        guard !isHeld else { return [] }
+        commandHeld = false
+        return [.keyUp(at: machTime)]
     }
 
     /// The chord counts when the fallback is on or Control and Option is the key itself, and
     /// never while VoiceOver runs.
     private var chordAllowed: Bool { (controlOption || key == .controlOption) && !voiceOverRunning }
+
+    /// Right Option and Control together are VoiceOver's modifier too, so that pair stays VoiceOver's.
+    private var commandAllowed: Bool {
+        commandsEnabled && !(voiceOverRunning && key == .rightOption && !chordStarted)
+    }
 
     /// The key's own key code; nil for Control and Option, so `keyHeld` never becomes true for it.
     static func keyCode(for key: DictationKey) -> CGKeyCode? {
