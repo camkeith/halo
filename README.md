@@ -34,7 +34,7 @@ Press Option-Command-R to record a call or a conversation. Halo records your mic
 
 Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. With an optional 347 MB download, search also finds what you meant when the words differ. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
 
-In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. In another app, do the same with the text you selected, or with nothing selected for new text at the cursor. Halo shows the result first, and your text changes only when you press Return. A question opens in Quick Ask.
+In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. In another app, do the same with the text you selected. Halo shows the result first, and your text changes only when you press Return.
 
 <!-- Task 8.3: screenshots, shots 4 and 5. -->
 

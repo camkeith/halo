@@ -1066,6 +1066,7 @@
                 "notification-toast-command-draft-undo-failed",
                 { featureToastWindow(CommandController.undoFailedToast("Mail", copy: nil)) }
             ),
+            ("notification-toast-command-empty", { commandNoticeWindow(CommandController.emptyNotice) }),
             ("notification-toast-command-no-field", { commandNoticeWindow(CommandController.noFieldNotice) }),
             ("notification-toast-command-elsewhere", { commandNoticeWindow(CommandController.elsewhereNotice) }),
             ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
