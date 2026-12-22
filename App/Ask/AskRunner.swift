@@ -9,6 +9,8 @@ nonisolated protocol AskStreamingService: Sendable {
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult
     func cancel(requestID: UUID) async
+    /// Text Ask may have read was removed, for the `count`th time: what is kept of earlier prompts goes at once.
+    func textRemoved(count: Int) async
 }
 
 extension LLMServiceClient: AskStreamingService {
@@ -133,6 +135,9 @@ actor AskRunner: AskQuitWork {
         var webWork: WebWork?
         var liveWeb: LiveWeb?
         let excerpts: [Int: String]
+        /// How often text had been removed before anything was read for this reply (speed-up-answers D6). Its requests
+        /// carry it, so one that is out of date uses no kept prompt and leaves none.
+        let removedTexts: Int
         var cancelGroundedStream: (@Sendable () -> Void)?
         var guardedWebFinish = false
         var title: String?
@@ -192,6 +197,7 @@ actor AskRunner: AskQuitWork {
     private var recovery: Task<Int, Error>?
     private var meetingErasureWatch: Task<Void, Never>?
     private var meetingErasureWatchID: UUID?
+    private let removedTextWatch: Task<Void, Never>
     private var erasedMeetingReplies: Set<String> = []
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
@@ -221,9 +227,16 @@ actor AskRunner: AskQuitWork {
                     conversationID: chat, parentVersionID: parent, version: version, attachments: attachments,
                     startsReply: true)
             }
+        // Only this actor's requests leave a prompt in the service, so it also says when one has to go.
+        removedTextWatch = Task { [counts = store.removedText.counts] in
+            for await count in counts { await service.textRemoved(count: count) }
+        }
     }
 
-    deinit { meetingErasureWatch?.cancel() }
+    deinit {
+        meetingErasureWatch?.cancel()
+        removedTextWatch.cancel()
+    }
 
     /// Recover old partial replies once, before accepting any new live work.
     @discardableResult
@@ -314,6 +327,7 @@ actor AskRunner: AskQuitWork {
             runs[chatID]?.preview.webSources = []
             publishPreview(in: chatID)
         }
+        if run.liveWeb != nil { store.removedText.raise() }
     }
 
     func retireLiveWebResults() {
@@ -322,6 +336,8 @@ actor AskRunner: AskQuitWork {
         let liveRuns = runs.compactMap { id, run in run.liveWeb == nil ? nil : (id, run.versionID) }
         for (id, versionID) in liveRuns { cancelWebSearch(in: id, versionID: versionID) }
         for id in visibleChats { publishPreview(in: id) }
+        // The prompt of an answer that already ended may hold excerpts too.
+        store.removedText.raise()
     }
 
     func preview(in chatID: String) -> Preview? { unwrittenReplies[chatID]?.preview ?? runs[chatID]?.preview }
@@ -758,7 +774,7 @@ actor AskRunner: AskQuitWork {
     ) {
         let run = Run(
             versionID: versionID, model: model, preview: Preview(versionID: versionID), webApproval: webApproval,
-            liveWeb: liveWeb, excerpts: excerpts)
+            liveWeb: liveWeb, excerpts: excerpts, removedTexts: store.removedText.count)
         runs[chatID] = run
         runs[chatID]?.task = Task { await execute(chatID: chatID, run: run) }
     }
@@ -1088,6 +1104,7 @@ actor AskRunner: AskQuitWork {
                             var request = LLMRequest(
                                 id: requestID ?? run.requestID, role: .agent, messages: webEvidence.messages,
                                 maxTokens: AskPrompt.replyTokens)
+                            request.removals = run.removedTexts
                             request.expectedModelID = model.id
                             if let liveWeb, !webEvidence.admittedIndices.isEmpty {
                                 let output = try await groundedResult(request, liveWeb: liveWeb, in: chatID)
