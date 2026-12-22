@@ -255,4 +255,28 @@ import Testing
         #expect(HomeFigures.figure(.note, [note], calendar: calendar) == "1 note")
         #expect(HomeFigures.figure(.note, [], calendar: calendar) == nil)
     }
+
+    // MARK: The seam for later work
+
+    /// Today's library tracks neither organize work nor listening, so neither part claims anything (D8).
+    @Test func untrackedWorkDrawsNoLineAndNoZero() {
+        let state = make(
+            LibrarySnapshot(dictations: [dictation("d1", at: morning.addingTimeInterval(-86_400))]), now: morning)
+        #expect(state.yesterday?.changes == [])
+        #expect(state.listening.isEmpty && !state.showsNow)
+    }
+
+    @Test func aSourceThatTracksItsWorkFillsNowAndSinceYesterday() {
+        struct Tracking: HomeOverviewSource {
+            func recovered(in items: [LibraryItem], during interval: DateInterval) -> [LibraryItem] { [] }
+            func unattendedChanges(during interval: DateInterval) -> HomeReport { .lines(["Filed 2 notes"]) }
+            func listening(now: Date) -> HomeReport { .lines(["Always-on is paused"]) }
+        }
+        let state = HomeOverviewState.make(
+            snapshot: .empty, registry: registry, header: header(), now: morning, calendar: calendar,
+            source: Tracking())
+        #expect(state.yesterday?.changes == ["Filed 2 notes"])
+        #expect(state.listening == ["Always-on is paused"] && state.showsNow)
+    }
+
 }

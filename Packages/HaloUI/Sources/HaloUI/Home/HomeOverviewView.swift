@@ -65,8 +65,8 @@ public struct HomeOverviewView: View {
                 if overview.offersTeachWords { TeachWordsOfferRow(actions: actions) }
                 if overview.isFirstRun { firstRun }
                 if let quiet = overview.quiet { quietLine(quiet) }
-                if !overview.attention.isEmpty { attention }
                 if overview.showsNow { now }
+                if !overview.attention.isEmpty { attention }
                 if !overview.due.isEmpty { due }
                 if let yesterday = overview.yesterday, !yesterday.isEmpty { since(yesterday) }
                 if let today = overview.today { self.today(today) }
@@ -145,6 +145,7 @@ public struct HomeOverviewView: View {
                     perform.openMeeting(live.id)
                 }
             }
+            ForEach(overview.listening, id: \.self) { figures($0) }
             if let calendarLine {
                 calendarLine
                     .padding(.vertical, HaloTokens.Spacing.xs)
@@ -199,6 +200,7 @@ public struct HomeOverviewView: View {
     @ViewBuilder private func since(_ yesterday: HomeOverviewState.Yesterday) -> some View {
         part("Since yesterday", value: nil, hide: perform.hideYesterday) {
             if !yesterday.figures.isEmpty { figures(yesterday.figures) }
+            ForEach(yesterday.changes, id: \.self) { figures($0) }
             ForEach(yesterday.recovered) { item in
                 itemRow(item, caption: Self.recoveredCaption)
             }

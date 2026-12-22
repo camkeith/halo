@@ -76,13 +76,16 @@ public struct HomeOverviewState: Equatable, Sendable {
         public var figures: String
         /// Dictations Halo recovered yesterday, newest first, at most five.
         public var recovered: [LibraryItem]
+        /// What Halo changed without being asked; empty until the organize work ships (`HomeOverviewSource`).
+        public var changes: [String]
 
-        public init(figures: String, recovered: [LibraryItem]) {
+        public init(figures: String, recovered: [LibraryItem], changes: [String] = []) {
             self.figures = figures
             self.recovered = recovered
+            self.changes = changes
         }
 
-        public var isEmpty: Bool { figures.isEmpty && recovered.isEmpty }
+        public var isEmpty: Bool { figures.isEmpty && recovered.isEmpty && changes.isEmpty }
     }
 
     /// Today's own figures and the newest things made today.
@@ -110,6 +113,8 @@ public struct HomeOverviewState: Equatable, Sendable {
     public var offersTeachWords: Bool
     public var attention: [AttentionRow]
     public var liveMeeting: LiveMeeting?
+    /// Always-on listening's lines in Now; empty until it ships (`HomeOverviewSource`).
+    public var listening: [String]
     /// Halo has full calendar access and a now and next line to draw. The App passes the line itself to the view,
     /// because the events' keys are its own (D4).
     public var hasCalendarLine: Bool
@@ -126,8 +131,10 @@ public struct HomeOverviewState: Equatable, Sendable {
     public init(
         header: HomeHeader, offersTeachWords: Bool = false, attention: [AttentionRow] = [],
         liveMeeting: LiveMeeting? = nil, hasCalendarLine: Bool = false, due: [DueItem] = [], dueRemaining: Int = 0,
-        yesterday: Yesterday? = nil, today: Today? = nil, isFirstRun: Bool = false, quiet: String? = nil
+        yesterday: Yesterday? = nil, today: Today? = nil, isFirstRun: Bool = false, quiet: String? = nil,
+        listening: [String] = []
     ) {
+        self.listening = listening
         self.header = header
         self.offersTeachWords = offersTeachWords
         self.attention = attention
@@ -141,8 +148,8 @@ public struct HomeOverviewState: Equatable, Sendable {
         self.quiet = quiet
     }
 
-    /// Now is drawn when a meeting records or the calendar has a line.
-    public var showsNow: Bool { liveMeeting != nil || hasCalendarLine }
+    /// Now is drawn when a meeting records, listening has a line or the calendar has one.
+    public var showsNow: Bool { liveMeeting != nil || hasCalendarLine || !listening.isEmpty }
 
     /// Builds the page from what the window already holds. `now` and `calendar` are the window's stored clock and
     /// civil calendar, so midnight and noon move with them and no timer is added (D4).
@@ -150,7 +157,7 @@ public struct HomeOverviewState: Equatable, Sendable {
         snapshot: LibrarySnapshot, registry: LibrarySectionRegistry, header: HomeHeader,
         offersTeachWords: Bool = false, attention: [AttentionRow] = [], liveMeeting: LiveMeeting? = nil,
         hasCalendarLine: Bool = false, actions: [ActionItemsViewState.Row] = [], yesterdayHidden: Bool = false,
-        now: Date, calendar: Calendar
+        now: Date, calendar: Calendar, source: any HomeOverviewSource = LibraryHomeSource()
     ) -> HomeOverviewState {
         let kinds = registry.kinds(in: .home)
         let items = snapshot.items(of: kinds).filter { $0.id != liveMeeting?.id || $0.kind != .meeting }
@@ -170,25 +177,26 @@ public struct HomeOverviewState: Equatable, Sendable {
         let morning = calendar.component(.hour, from: now) < morningEndsAtHour
         var yesterday: Yesterday?
         if morning, !yesterdayHidden {
-            let items = items.filter { $0.createdAt >= startOfYesterday && $0.createdAt < startOfToday }
+            let interval = DateInterval(start: startOfYesterday, end: startOfToday)
+            let made = items.filter { $0.createdAt >= startOfYesterday && $0.createdAt < startOfToday }
             let part = Yesterday(
-                figures: HomeFigures.line(items, kinds: order, calendar: calendar),
-                recovered: Array(
-                    items.filter { $0.kind == .dictation && $0.recovered }
-                        .sorted(by: LibraryViewState.newestFirst).prefix(rowCap)))
+                figures: HomeFigures.line(made, kinds: order, calendar: calendar),
+                recovered: Array(source.recovered(in: items, during: interval).prefix(rowCap)),
+                changes: source.unattendedChanges(during: interval).lines)
             yesterday = part.isEmpty ? nil : part
         }
 
         let dated = dueToday(actions, now: now, calendar: calendar)
+        let listening = source.listening(now: now).lines
         let silent =
             today == nil && yesterday == nil && dated.isEmpty && attention.isEmpty && liveMeeting == nil
-            && !hasCalendarLine
+            && !hasCalendarLine && listening.isEmpty
         return HomeOverviewState(
             header: header, offersTeachWords: offersTeachWords, attention: attention, liveMeeting: liveMeeting,
             hasCalendarLine: hasCalendarLine, due: Array(dated.prefix(rowCap)),
             dueRemaining: max(0, dated.count - rowCap), yesterday: yesterday, today: today,
             isFirstRun: items.isEmpty && liveMeeting == nil,
-            quiet: silent ? quietLine(items, now: now, calendar: calendar) : nil)
+            quiet: silent ? quietLine(items, now: now, calendar: calendar) : nil, listening: listening)
     }
 
     /// Open and waiting action items whose due day is today or earlier, the oldest due day first, then the newest

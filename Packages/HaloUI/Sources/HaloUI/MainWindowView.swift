@@ -397,7 +397,7 @@ private struct LibraryDetailRoot: View {
             if let overview = ownerView(.homeOverview) {
                 overview
             } else {
-                HomeOverviewView(state: $state, overview: state.homeOverview, actions: actions)
+                HomeOverviewView(state: $state, overview: state.homeOverview(), actions: actions)
             }
         } else if let owned, state.section == .ask || state.section == .actionItems {
             owned

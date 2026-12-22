@@ -936,6 +936,26 @@ import struct SwiftUI.Binding
     // MARK: Timeline rail (improve-timeline D2, D3, D9)
 
     /// `count` dictations one hour apart, the newest an hour before `now`.
+    /// Home opens on its Overview, which lists nothing for the menus to act on and stays the root under an item
+    /// opened from it, so the Timeline is never mounted behind that item (add-home-dashboard D3, D4).
+    @Test func theOverviewStaysTheRootUnderAnOpenedItem() {
+        var state = state()
+        state.selection = ["dictation:d1"]
+        #expect(state.mode == .overview && state.showsHomeOverview)
+        #expect(state.visibleRowIDs.isEmpty && state.selectedDictationIDs.isEmpty)
+        #expect(state.selectedDeletableRowIDs.isEmpty)
+        #expect(state.subtitle == LibraryFormat.dayLabel(now, calendar: calendar))
+        state.openRow(.item(.dictation, "d1"))
+        #expect(state.path == [.item(.dictation, "d1")] && state.section == .home)
+        #expect(state.showsHomeOverview)
+        state.path = []
+        state.lens.query = "Send"
+        #expect(!state.showsHomeOverview && state.resultsAsTimeline)
+        state.lens.query = ""
+        state.setMode(.timeline)
+        #expect(!state.showsHomeOverview && !state.visibleRowIDs.isEmpty)
+    }
+
     private func hourly(_ count: Int) -> LibrarySnapshot {
         LibrarySnapshot(
             dictations: (1...count).map { index in

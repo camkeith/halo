@@ -349,6 +349,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var askWorkingCount = 0
     /// Names in notes and meetings that could mean two people and wait in the Inbox, supplied by its owner.
     public var inboxCount = 0
+    /// What needs attention, from the one list the status menu reads, supplied by the App (add-home-dashboard D10).
+    public var attention: [HomeOverviewState.AttentionRow] = []
+    /// Since yesterday was hidden for today (add-home-dashboard D3).
+    public var hidesYesterday = false
     public var load: LibraryLoadState
     /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
     public var outOfSpace = false
@@ -843,10 +847,12 @@ public struct LibraryWindowState: Equatable, Sendable {
             && timelineRail.containsNow
     }
 
-    /// Home draws its Overview: the mode is chosen, nothing is pushed, no query is active and the library could be
-    /// read. The detail root draws it before the collection, so a Lens range left on the Timeline never hides it.
+    /// Home's root is its Overview: the mode is chosen, no query is active and the library could be read. The
+    /// detail root draws it before the collection, so a Lens range left on the Timeline never hides it. A pushed
+    /// item does not change the answer: the Overview stays the root under it, so Back returns to it and the Timeline
+    /// is never mounted behind a meeting opened from here.
     public var showsHomeOverview: Bool {
-        section == .home && mode == .overview && path.isEmpty && !showsSearchResults && load == .ready
+        section == .home && mode == .overview && !showsSearchResults && load == .ready
     }
 
     public var listRows: [ListRow] {
@@ -919,13 +925,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             keyName: dictationKeyName, dictations: snapshot.items(of: [.dictation]), calendar: calendar, now: now)
     }
 
-    /// Home's Overview from what the window itself holds: the keycap line, today's and yesterday's figures and the
-    /// latest items. The App's owner view starts from this and adds what only it knows, the attention list, the live
-    /// meeting, the calendar line and the action items it streams (add-home-dashboard D4).
-    public var homeOverview: HomeOverviewState {
+    /// Home's Overview from what the window holds: the keycap line, the attention list, today's and yesterday's
+    /// figures and the latest items. The App's owner view passes what only it knows, the live meeting, the action
+    /// items it streams and whether the calendar has a line (add-home-dashboard D4).
+    public func homeOverview(
+        liveMeeting: HomeOverviewState.LiveMeeting? = nil, actions: [ActionItemsViewState.Row] = [],
+        hasCalendarLine: Bool = false
+    ) -> HomeOverviewState {
         HomeOverviewState.make(
             snapshot: snapshot, registry: registry, header: homeOverviewHeader,
-            offersTeachWords: offersWordCalibration, now: now, calendar: calendar)
+            offersTeachWords: offersWordCalibration, attention: attention, liveMeeting: liveMeeting,
+            hasCalendarLine: hasCalendarLine, actions: actions, yesterdayHidden: hidesYesterday, now: now,
+            calendar: calendar)
     }
 
     /// The keycap line Overview draws, whatever the section: the owner builds the page before the window moves.

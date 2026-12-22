@@ -133,7 +133,7 @@ public enum LibraryShortcuts {
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
 
-    /// Option-Command-1 to Option-Command-5.
+    /// Option-Command-0 to Option-Command-5.
     public static func viewMode(_ mode: LibraryViewMode) -> KeyChord {
         KeyChord(String(mode.menuDigit), [.option, .command])
     }
@@ -157,6 +157,7 @@ public enum LibraryShortcuts {
         }
         for mode in LibraryViewMode.allCases {
             switch mode {
+            case .overview: add(Self.viewMode(mode), "View as Overview", "add-home-dashboard", .bound)
             case .timeline, .list: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
             case .calendar:
                 // Home's Calendar mode retired; the digit stays taken so it is not reused by accident.
