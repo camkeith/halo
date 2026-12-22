@@ -136,9 +136,11 @@ enum TaintRuns {
     /// Two passes. Lines equal in text and in the labels they carry pair first, so of two lines with the same words
     /// the one the editor sends with the owner's labels is the owner's. The second pass pairs the lines left by
     /// their words alone, and only inside one gap between two consecutive first-pass pairs, never across one: a line
-    /// whose words equal a line the save deleted somewhere else is not that line, so the owner's typed line keeps
-    /// its own label (code audit round 6, B-1). A line of Halo's the owner deletes and types again between the same
-    /// two kept lines is still raised, as the save cannot tell it from letters typed over the line in place.
+    /// the owner typed on the other side of a line with text the save kept keeps its own label, also when its words
+    /// equal a line the save deleted (code audit round 6, B-1). Only such a line separates: blank lines are not
+    /// compared, and a line the save edited is no pair. So a line of Halo's the owner deletes and types again in its
+    /// place, or with only blank or edited lines between the two places, is still raised, as the save cannot tell it
+    /// from letters typed over the line in place.
     /// The cost: a move the editor sends without its labels loses the floor, which the live editor never does.
     static func editorStored(
         previousBody: String, previousRuns: [TaintRun], nextBody: String, sent: [TaintRun]
@@ -164,8 +166,8 @@ enum TaintRuns {
             old: zip(oldText, oldLines.map { Array(previousLabels[$0]) }).map(LabelledLine.init),
             new: zip(newText, newLines.map { Array(labels[$0]) }).map(LabelledLine.init))
         // The word-only pass runs inside one gap between two consecutive first-pass pairs at a time, never across
-        // one, so it cannot follow a move: a line the owner typed somewhere else in the same save never takes the
-        // label of a line the save deleted (code audit round 6, B-1).
+        // one: a line the owner typed on the other side of a line with text the save kept does not take the label of
+        // a line the save deleted (code audit round 6, B-1). A blank or edited line is no pair and bounds no gap.
         var kept: [(old: Int, new: Int)] = []
         var oldCursor = 0
         var newCursor = 0

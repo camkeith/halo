@@ -104,15 +104,19 @@ An owner's save from the note editor MUST store the labels the editor sends for 
 - **THEN** the typed letters are first-party and the kept letters keep Halo's label
 
 ### Requirement: The raise pairs lines in order
-The raise MUST pair lines in order. A line the save left whole with the labels it had MUST pair first, and a line left over MUST NOT pair by its words alone across a line the save kept, so a labelled line the save moved past a kept line without its labels keeps the labels the editor sent.
+The raise MUST pair lines in order. A line with text that the save left whole with the labels it had is a kept line and MUST pair first, and a line left over MUST NOT pair by its words alone across a kept line, so a labelled line the save moved past a kept line without its labels keeps the labels the editor sent. A blank line and a line the save edited are not kept lines and do not separate.
 
 #### Scenario: A labelled line typed again elsewhere in one save
-- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, with a line the save kept between the two places
+- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, with a line with text that the save kept between the two places
 - **THEN** the save succeeds and the typed line is first-party
 
 #### Scenario: A labelled line typed again where it stood
 - **WHEN** in one editor save the owner deletes a labelled line and types its words in its place, between the same two kept lines
 - **THEN** the save succeeds and the typed line keeps the label, as it cannot be told from letters typed over the line
+
+#### Scenario: Only a blank or an edited line between the two places
+- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, and every line between the two places is blank or was edited in that save
+- **THEN** the save succeeds and the typed line keeps the label, as it does in its place
 
 #### Scenario: A labelled line moved past a repeated line without its labels
 - **WHEN** an editor save moves a labelled line past a repeated line with text and sends no label for the moved line

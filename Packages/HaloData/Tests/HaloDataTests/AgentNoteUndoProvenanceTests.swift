@@ -209,10 +209,10 @@ import Testing
     func aLineTypedOverHalosWholeLineIsLeftWithUndo(inTheEditor: Bool) async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
-            let step = try await addition("Call Jon and Ann", to: note, store)
+            let step = try await addition("Call Jon and Cameron", to: note, store)
             if inTheEditor {
                 let body = try #require(try await store.noteBody(id: note))
-                try await editorEdit(store, note, [(try range(body, "Call Jon and Ann"), "Call the mechanic")])
+                try await editorEdit(store, note, [(try range(body, "Call Jon and Cameron"), "Call the mechanic")])
             } else {
                 try await store.commitNote(
                     id: note, title: "Plan", body: "One\nTwo\nCall the mechanic", author: .owner, at: askEpoch + 60)

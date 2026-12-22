@@ -52,7 +52,8 @@ enum LineMerge {
     /// owner deleted Halo's line with the line end on the other side of it (a triple click, or the selection from the
     /// line above, depending on which one the change's run covers), Halo's line end is the one that stays, between the
     /// owner's lines, and the revert keeps it to keep them apart. It holds no words, so it does not stay labelled
-    /// after Undo. Lines are matched without their line ends, so this changes no match.
+    /// after Undo. The label is compared, not who wrote the line end: one that held the same label before the change
+    /// (from a paste) is cleared too. Lines are matched without their line ends, so this changes no match.
     private static func withoutStrayLineEnds(
         afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun]
     ) throws -> [TaintRun] {

@@ -32,7 +32,8 @@ public enum AgentNoteText {
         let lines = Self.lines(body)
         guard let heading else {
             let start = body.utf16.count
-            let separator = body.isEmpty || body.hasSuffix("\n") ? "" : "\n"
+            // The last unit: a carriage return and line feed are one `Character`, so `hasSuffix("\n")` misses them.
+            let separator = body.isEmpty || body.utf16.last == 0x0A ? "" : "\n"
             let added = start + separator.utf16.count
             return Addition(
                 body: body + separator + text, added: added..<(added + text.utf16.count),

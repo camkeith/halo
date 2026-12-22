@@ -128,7 +128,7 @@ import Testing
 
     /// Ask's line with an owner line typed under it, with and without a shared list marker: every gesture saves,
     /// nothing labelled is left, and Undo is done with the owner's line kept.
-    @Test(arguments: Deletion.allCases, ["- Bread", "Call Ann"])
+    @Test(arguments: Deletion.allCases, ["- Bread", "Call Cameron"])
     func asksLineDeletedAboveAnOwnerLine(_ how: Deletion, _ below: String) async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(title: "List", body: "- Eggs", at: askEpoch)
@@ -196,10 +196,10 @@ import Testing
     }
 
     /// Ask's line deleted and its words typed on another line in the same editor save (code audit round 6, B-1).
-    /// The word-only pass runs inside one gap between two lines the save kept, so it cannot follow the move: the
-    /// typed line keeps the owner's label, Undo is done, and the owner's line stays. Typed again in the same gap
-    /// (in place) the save cannot tell the line from letters typed over it, so it is raised and Undo takes it out,
-    /// the documented limit that moves lose the floor.
+    /// The word-only pass runs inside one gap between two lines with text the save kept, so it cannot follow a move
+    /// past one: the typed line keeps the owner's label, Undo is done, and the owner's line stays. Typed again in
+    /// the same gap (in place) the save cannot tell the line from letters typed over it, so it is raised and Undo
+    /// takes it out.
     @Test(arguments: Retyped.allCases)
     func deleteAndRetypeInOneSave(_ retyped: Retyped) async throws {
         try await withAskStore { store, _ in
@@ -233,6 +233,40 @@ import Testing
             #expect(
                 try await store.noteBody(id: note) == (retyped == .inPlace ? "Intro\nOutro" : expected), "\(retyped)")
             try await expectNoLabels(store, note, "\(retyped)")
+        }
+    }
+
+    /// What stands between Ask's deleted line and the owner's typed copy of it.
+    enum Between: String, CaseIterable, Sendable {
+        case blankLine
+        /// A line of the owner's that the same save changes.
+        case editedLine
+    }
+
+    /// The limit of the gap rule: only a line with text that the save kept separates the two places. Blank lines
+    /// are not compared and an edited line is no pair, so the typed line is raised as in its place, and Undo takes
+    /// it out. The same gesture with an untouched line of text between is `deleteAndRetypeInOneSave` in the middle.
+    @Test(arguments: Between.allCases)
+    func retypedAcrossABlankOrEditedLineOnly(_ between: Between) async throws {
+        try await withAskStore { store, _ in
+            let blank = between == .blankLine
+            let note = try await store.createNote(
+                title: "Plan", body: blank ? "Plan\n\n" : "Intro\nOutro", at: askEpoch)
+            let step = try await askAdd(store, "Call Jon", to: note)
+            #expect(try await store.noteBody(id: note) == (blank ? "Plan\n\nCall Jon" : "Intro\nOutro\nCall Jon"))
+            try await editorEdit(
+                store, note,
+                blank ? [(6..<14, ""), (5..<5, "Call Jon\n")] : [(11..<20, "!"), (6..<6, "Call Jon\n")],
+                at: askEpoch + 120)
+            #expect(try await store.noteBody(id: note) == (blank ? "Plan\nCall Jon\n\n" : "Intro\nCall Jon\nOutro!"))
+            let typed = blank ? 5..<13 : 6..<14
+            #expect(
+                try await store.noteTaintRuns(id: note)
+                    == [TaintRun(start: typed.lowerBound, end: typed.upperBound, label: .mixed)])
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 300)
+            #expect(results.map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == (blank ? "Plan\n\n" : "Intro\nOutro!"))
+            try await expectNoLabels(store, note)
         }
     }
 
@@ -285,11 +319,11 @@ import Testing
     @Test(arguments: Deletion.allCases)
     func asksLineUnderAHeadingDeleted(_ how: Deletion) async throws {
         try await withAskStore { store, _ in
-            let body = "# Calls\nCall Ann\n# Shopping\nEggs"
+            let body = "# Calls\nCall Cameron\n# Shopping\nEggs"
             let note = try await store.createNote(title: "Plan", body: body, at: askEpoch)
             let step = try await askAdd(store, "Call Jon", to: note, under: "Calls")
             // One run, the step's, on the text and one line break: no unit is left to the store's default label.
-            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 17, end: 26, label: .mixed)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 21, end: 30, label: .mixed)])
             try await delete("Call Jon", from: note, how, store)
             #expect(try await store.noteBody(id: note) == body)
             try await expectAtMostAsksLineBreak(store, note)
@@ -361,7 +395,7 @@ import Testing
     // MARK: Fuzz
 
     private static let lines = [
-        "Call the plumber", "Buy milk", "Pack the car", "Email Sam about the budget", "Book flights",
+        "Call the plumber", "Buy milk", "Pack the car", "Email Jon about the budget", "Book flights",
         "Water the plants", "Pay rent", "Pick up the kids at 3", "Draft the agenda", "Renew passport",
         "Ring the vet", "Tent and stakes", "Snacks", "Order printer ink", "Meeting notes", "Ideas",
     ]
