@@ -26,18 +26,22 @@ import Testing
         ("My PIN from Monday is 4471", ["pin", "4471"], ["monday"]),
         ("Jon's lease ends at the end of the month", ["jon", "lease", "ends"], ["end", "month"]),
         ("It was the what and why", [], []),
-        ("My scan is tomorrow", ["scan"], ["tomorrow"]),
-        ("My scan is on Tue at 10am", ["scan"], ["tue", "10am"]),
-        ("My scan is at 5 o'clock", ["scan"], ["clock"]),
-        // Some names of months and weekdays are also words.
-        ("My scan is on Sat", ["scan"], ["sat"]),
-        ("Jon sat in the sun", ["jon", "sat", "sun"], []),
-        ("Cameron got engaged in April", ["cameron", "engaged"], ["april"]),
-        ("Cameron is dating April", ["cameron", "dating", "april"], []),
     ])
     func datesAreKeptApart(_ text: String, _ words: [String], _ dates: [String]) {
         #expect(main(text).words == words)
         #expect(main(text).dates == dates)
+    }
+
+    /// Some names of months and weekdays are also people or words.
+    @Test(arguments: [
+        ("My scan is tomorrow", "scan", "tomorrow"), ("My scan is on Tue at 10am", "scan", "tue 10am"),
+        ("My scan is at 5 o'clock", "scan", "clock"), ("My scan is on Sat", "scan", "sat"),
+        ("Jon sat in the sun", "jon sat sun", ""), ("Cameron got engaged in April", "cameron engaged", "april"),
+        ("Cameron is dating April", "cameron dating april", ""),
+    ])
+    func aDateIsReadFromItsPlace(_ text: String, _ words: String, _ dates: String) {
+        #expect(main(text).words.joined(separator: " ") == words)
+        #expect(main(text).dates.joined(separator: " ") == dates)
     }
 
     /// The words are searched as a question's words are.
@@ -49,27 +53,27 @@ import Testing
 
     /// Texts are split at an apostrophe. Some were typed without it.
     @Test(arguments: [
-        ("I've been sober", ["sober"], ["ive", "sober"]),
-        ("I\u{2019}ll be sober, and we\u{2018}re glad", ["sober", "glad"], ["ill", "sober", "glad"]),
-        ("I haven't smoked and couldn't've slept", ["smoked", "slept"], ["havent", "smoked", "couldntve", "slept"]),
-        ("I cannot sleep and dont drink", ["sleep", "drink"], ["cannot", "sleep", "dont", "drink"]),
-        ("hes working 'til Friday", ["working"], ["hes", "working", "til"]),
-        ("Jon's doctor is O'Brien", ["jon", "doctor", "brien"], ["jon", "doctor", "obrien"]),
-        ("N'Dour sings", ["dour", "sings"], ["ndour", "sings"]),
+        ("I've been sober", "sober", "ive sober"),
+        ("I\u{2019}ll be sober, and we\u{2018}re glad", "sober glad", "ill sober glad"),
+        ("I haven't smoked and couldn't've slept", "smoked slept", "havent smoked couldntve slept"),
+        ("I cannot sleep and dont drink", "sleep drink", "cannot sleep dont drink"),
+        ("hes working 'til Friday", "working", "hes working til"),
+        ("Jon's doctor is O'Brien", "jon doctor brien", "jon doctor obrien"),
+        ("N'Dour sings", "dour sings", "ndour sings"),
     ])
-    func contractionsAreNoMainWords(_ text: String, _ words: [String], _ joined: [String]) {
-        #expect(main(text).words == words)
-        #expect(main(text, joined: true).words == joined)
+    func contractionsAreNoMainWords(_ text: String, _ words: String, _ joined: String) {
+        #expect(main(text).words.joined(separator: " ") == words)
+        #expect(main(text, joined: true).words.joined(separator: " ") == joined)
     }
 
     /// Each word of such a name is too short or too common to count alone.
     @Test(arguments: [
-        ("My nickname is \"Al\"", ["nickname", "al"]), ("My band is \u{201C}The Who\u{201D}", ["band", "the who"]),
-        ("My locker is \"42\"", ["locker", "42"]), ("My song is \"Don't\"", ["song", "don't"]),
-        ("My band is \"The Cure\"", ["band", "cure"]), ("My band is \"!!!\"", ["band"]),
+        ("My nickname is \"Al\"", "nickname al"), ("My band is \u{201C}The Who\u{201D}", "band the who"),
+        ("My locker is \"42\"", "locker 42"), ("My song is \"Don't\"", "song don't"),
+        ("My band is \"The Cure\"", "band cure"), ("My band is \"!!!\"", "band"),
     ])
-    func aShortQuotedNameIsOneMainWord(_ text: String, _ words: [String]) {
-        #expect(main(text).words == words)
+    func aShortQuotedNameIsOneMainWord(_ text: String, _ words: String) {
+        #expect(main(text).words.joined(separator: " ") == words)
     }
 
     @Test func namesOfMonthsAndWeekdaysHaveTheirNumber() {
