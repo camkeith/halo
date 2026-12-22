@@ -198,7 +198,7 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
                 </tbody>
               </table>
             </div>
-            <p>Each clip is scored against one saved dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> terms: <span data-measured="/terms/dictionary/names">{show('/terms/dictionary/names')}</span> are the real names these calls use, and the rest are name-shaped terms built from their words, so the dictionary is as long as a well-used one without inventing people. Halo sends at most <span data-measured="/terms/rows/0/boostedTerms">{show('/terms/rows/0/boostedTerms')}</span> of them to the speech model, which is why a dictionary whose words have never been used helps less than the same dictionary after use. A published figure elsewhere uses a similar protocol, not the same terms, so it is not compared here.</p>
+            <p>Each clip is scored against one saved dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> terms: <span data-measured="/terms/dictionary/names">{show('/terms/dictionary/names')}</span> are the real names these calls use, and the rest are two-word terms drawn from the words of those names to make up the length; none of them counts as a name anyone said. Halo sends at most <span data-measured="/terms/rows/0/boostedTerms">{show('/terms/rows/0/boostedTerms')}</span> of them to the speech model, which is why a dictionary whose words have never been used helps less than the same dictionary after use. A published figure elsewhere uses a similar protocol, not the same terms, so it is not compared here.</p>
           </Fragment>
         )}
 
