@@ -217,7 +217,8 @@ public struct AskComposerView: View {
                 .font(.system(size: 16))
                 .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .askControlStyle(AskControlStyle(appearance: appearance))
+        // The fill rests behind the glyph while Ask searches only part of the library, as Web's does while it is on.
+        .askControlStyle(AskControlStyle(appearance: appearance, narrowed: lookIn.narrowed))
         .fixedSize()
         .background(AskMenuAnchorView(anchor: lookInAnchor))
         .help("Look in: \(lookIn.fullLabel)")
