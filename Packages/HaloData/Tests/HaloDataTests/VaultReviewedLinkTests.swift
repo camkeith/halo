@@ -55,8 +55,9 @@ import Testing
         #expect(nativeLinks.occurrences.isEmpty)
     }
 
-    /// A linked image is a link inside a link. Each target binds to its own link, and a link after both keeps its own.
-    @Test func aLinkedImageBindsItsPictureAndItsDestination() async throws {
+    /// A link around an image and text holds a link of its own. Each target binds to its own link, and a link after
+    /// both keeps its own.
+    @Test func aLinkAroundAnImageBindsBothTargets() async throws {
         let files = StoreFixture()
         defer { files.remove() }
         let store = files.store()
@@ -98,10 +99,11 @@ import Testing
         #expect(try await store.vaultImportStatuses().first?.noteCount == 3)
     }
 
-    /// The links of one page in source order, the outer link first, as the Markdown parse gives them.
+    /// The links of one page in source order, the outer link first, as the Markdown parse gives them
+    /// (`VaultImportPlanTests.aLinkAroundAnImageIsTwoOccurrences`).
     private struct LinkedImageIndexer: NoteIndexing {
-        static let body = "[![a](Small.md)](Full.md) then [b](Last.md)"
-        static let links = ["[![a](Small.md)](Full.md)", "![a](Small.md)", "[b](Last.md)"]
+        static let body = "[![a](Small.md) small](Full.md) then [b](Last.md)"
+        static let links = ["[![a](Small.md) small](Full.md)", "![a](Small.md)", "[b](Last.md)"]
 
         func index(title: String, body: String) -> NoteIndexInput {
             var input = NoteIndexInput()

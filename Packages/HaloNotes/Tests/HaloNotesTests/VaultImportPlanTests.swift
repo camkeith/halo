@@ -156,10 +156,10 @@ import Testing
         #expect(trip?.occurrences.map(\.range) == indexed)
     }
 
-    /// A linked image is two occurrences, the outer link first, and each keeps its own range when both targets are
-    /// renamed. `VaultReviewedLinkTests` in HaloData binds the same shape in the store.
-    @Test func aLinkedImageIsTwoOccurrences() {
-        let body = "[![a](Small.md)](Full.md) then [b](Last.md)\n"
+    /// A link around an image and text is two occurrences, the outer link first, and each keeps its own range when
+    /// both targets are renamed. `VaultReviewedLinkTests` in HaloData binds the same shape in the store.
+    @Test func aLinkAroundAnImageIsTwoOccurrences() {
+        let body = "[![a](Small.md) small](Full.md) then [b](Last.md)\n"
         let prepared = VaultImportPlanner.prepare(
             files: ["In/Page.md": body, "In/Small.md": "s\n", "In/Full.md": "f\n", "In/Last.md": "l\n"],
             taken: ["small", "full"])

@@ -17,10 +17,10 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 - **AND** an unresolved or tied occurrence is reported and remains unresolved through reindex, restore, reopen, retry and rename unless the owner edits it; a pending occurrence resolves only to its intended committed ID, with no fallback to titles, aliases, Trash or attachment names
 - **AND** two path-qualified occurrences with the same basename can resolve independently, with syntax-specific edits and all unrelated bytes unchanged
 
-#### Scenario: Web links and linked images
-- **WHEN** an accepted note contains web or mail links, a remote image, or an image that is itself a link
+#### Scenario: Web links and links around an image
+- **WHEN** an accepted note contains web or mail links, a remote image, or a link around an image and text
 - **THEN** the note imports with those addresses unchanged, never fetched and not counted as unresolved links
-- **AND** a linked image keeps both its picture and its destination
+- **AND** a link around an image and text binds the picture and the destination to their own targets
 
 #### Scenario: Apple Notes attachments and unsupported content
 - **GIVEN** an Apple Notes Markdown export beside its attachment folder, alongside supported note properties, unknown YAML and Obsidian plugin content

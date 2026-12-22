@@ -43,7 +43,7 @@ public struct VaultImportNote: Sendable {
     }
 
     /// The review reports target subranges. Graph evidence spans the entire link. Both lists are in source order, and
-    /// a target belongs to the innermost link around it, so a linked image binds its picture and its destination.
+    /// a target belongs to the innermost link around it: a link around an image holds the image's own link.
     fileprivate func bind(_ links: [IndexedLink]) throws -> [(IndexedLink, Occurrence?)] {
         var targets = [Occurrence?](repeating: nil, count: links.count)
         var open: [Int] = []
