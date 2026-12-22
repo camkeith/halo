@@ -120,7 +120,7 @@ import Testing
 
         let seed = GraphCanvasScene(
             presentationID: scene.presentationID, nodes: scene.nodes, positions: Array(scene.positions.reversed()),
-            edges: scene.edges)
+            edges: scene.edges, presentation: scene.presentation)
         let renderer = try await GraphCanvasRenderer(scene: seed, snapshot: snapshot)
         let settledRenderer = renderer.replacingGeometry(scene)
         let clock = TestClock()
@@ -225,7 +225,8 @@ import Testing
             from: MTLRegionMake2D(0, 0, tile.width, tile.height), mipmapLevel: 0)
         #expect(pixels == tile.pixels)
         let replacement = GraphCanvasScene(
-            presentationID: UUID(), nodes: scene.nodes, positions: scene.positions, edges: scene.edges)
+            presentationID: UUID(), nodes: scene.nodes, positions: scene.positions, edges: scene.edges,
+            presentation: scene.presentation)
         let fresh = try GraphLabelAtlas.prepare(
             scene: replacement, order: atlas.rows, scale: atlas.scale, device: renderer.device, previous: atlas)
         #expect(fresh.texture !== atlas.texture)

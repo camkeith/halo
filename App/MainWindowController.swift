@@ -22,6 +22,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private let notes: @MainActor () -> NoteViewContext?
     private let ask: AskSession?
     private let present: (NSWindow) -> Void
+    /// Reads the Graph in the background once this window has been visible for a minute (add-graph-view O9).
+    private let graphWarmUp: GraphWarmUp?
     private var confirmingChatDeletion = false
     var askComposerField: AskComposerFieldHandle? { ask?.composerField }
     var askNotices: AskNotices? { ask?.notices }
@@ -56,13 +58,17 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         if memory != nil, model.state.registry.shipped.contains(.memory) { model.state.ownedSections.insert(.memory) }
+        let graphWarmUp = graphStore.flatMap { store in
+            graphAdmission.map { GraphWarmUp(store: store, admission: $0, library: model) }
+        }
+        self.graphWarmUp = graphWarmUp
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
                     library: model, dictations: dictations, calendar: calendar, ask: ask, memory: memory, notes: notes,
                     sources: sources, graphStore: graphStore, graphAdmission: graphAdmission,
-                    calendarSource: calendarSource, contactsSource: contactsSource
+                    graphWarmUp: graphWarmUp, calendarSource: calendarSource, contactsSource: contactsSource
                 ),
                 graphTrashFence: model.state.registry.shipped.contains(.people)
                     ? graphStore?.graphPresentationFence : nil,
@@ -673,6 +679,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let visible = window.occlusionState.contains(.visible)
         calendar?.setWindowVisible(visible)
         model.setWindowVisible(visible)
+        graphWarmUp?.setWindowVisible(visible)
     }
 
     func windowWillBeginSheet(_ notification: Notification) {
@@ -693,6 +700,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         ask?.retireWebPresentation()
         model.setWindowVisible(false)
+        graphWarmUp?.setWindowVisible(false)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

@@ -15,6 +15,14 @@ final class GraphWindowSettings {
     }
     /// Strata and Web were picked by a person or a saved view, not by `suggestLayout`.
     var layoutChosen = false
+    /// Hide hubs: an opt-in canvas filter (D4, add-graph-view O2). It changes what the canvas draws and so
+    /// which links the layout pulls on, which is why it retires the presented layout. Graph as list, Find and
+    /// Connections stay complete over the same scope (D5).
+    var hideHubs = false {
+        didSet {
+            if hideHubs != oldValue { layoutID = UUID() }
+        }
+    }
     var asOf: Date?
 
     /// Strata stacks months. While everything happened in one month it is a single line, so Web opens first.
@@ -32,6 +40,11 @@ final class GraphWindowSettings {
         init() { Self.latest = self }
     #endif
     var localDates: [UUID: GraphTimeFilter] = [:]
+
+    /// The committed dates of the global Graph.
+    func globalTime(in state: LibraryWindowState) -> GraphTimeFilter {
+        asOf.map(GraphTimeFilter.asOf) ?? .during(state.effectiveLens.range)
+    }
 
     func time(for local: LocalGraphRoute, lensRange: DateInterval?) -> GraphTimeFilter {
         let override = localDates[local.id]
@@ -101,10 +114,9 @@ struct GraphSectionRoot: View {
     }
 
     private var request: GraphSectionModel.Request {
-        let range = library.state.effectiveLens.range
         let time =
-            local.map { settings.time(for: $0, lensRange: range) }
-            ?? settings.asOf.map(GraphTimeFilter.asOf) ?? .during(range)
+            local.map { settings.time(for: $0, lensRange: library.state.effectiveLens.range) }
+            ?? settings.globalTime(in: library.state)
         var request = GraphSectionModel.Request(library.state, time: time, focus: local?.focus, depth: depth)
         if local == nil, library.state.section == .graph, library.state.path.isEmpty, request.allowsCalendar,
             let source = calendarSource?(), source.generation != nil, source.mayProceed()
@@ -163,6 +175,17 @@ struct GraphSectionRoot: View {
                         .pickerStyle(.segmented)
                         .fixedSize()
                         .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
+                    }
+                    if local == nil, admission != nil, settings.showsCanvas, case .ready(let result) = phase,
+                        !result.hubIDs.isEmpty
+                    {
+                        Toggle("Hide hubs", isOn: $settings.hideHubs)
+                            .toggleStyle(.button)
+                            .help(
+                                "Hides the most connected items from the canvas. Graph as list, Find and "
+                                    + "Connections still show every one."
+                            )
+                            .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
                     }
                     if admission != nil {
                         Picker(
@@ -229,7 +252,8 @@ struct GraphSectionRoot: View {
                 GraphPlayOverlay(
                     result: result, reader: playReader, admission: admission, calendarAccess: request.calendarAccess,
                     generation: { try await model.preparePlayback(presentationID: result.presentationID) },
-                    calendar: request.calendar, layout: settings.layout, now: library.state.clock,
+                    calendar: request.calendar, layout: settings.layout, hideHubs: settings.hideHubs,
+                    now: library.state.clock,
                     isCurrent: {
                         playback == session && settings.layoutID == layoutID && settings.showsCanvas
                             && library.state.path.isEmpty && library.state.section == .graph
@@ -278,6 +302,7 @@ struct GraphSectionRoot: View {
         settings.asOf = view.asOf
         settings.layoutChosen = true
         settings.layout = view.layout == .web ? .web : .strata
+        settings.hideHubs = view.hideHubs
         settings.showsCanvas = view.mode == .canvas
         library.state.lens = view.lens
     }
@@ -346,7 +371,7 @@ struct GraphSectionRoot: View {
                     GraphBrowser(
                         result: result, model: model, library: library, admission: admission,
                         calendar: library.state.calendar,
-                        layout: settings.layout,
+                        layout: settings.layout, hideHubs: local == nil && settings.hideHubs,
                         preview: playback?.presentationID == result.presentationID
                             ? result.snapshot.time
                             : (draft?.presentationID == result.presentationID ? draft?.filter : nil),
@@ -492,6 +517,11 @@ final class GraphSectionModel {
         let activity: GraphActivityTimeline
         let focusID: String?
         let rank: GraphLocalRank.Result?
+        /// The hubs of the frame the degrees were measured in: presentation metadata for the Hide hubs chip
+        /// and the canvas rule, never a change to eligibility.
+        var hubIDs: Set<String> = []
+        /// Hubs a local rank left out next to the items it shows.
+        var leftOutHubs = 0
         var calendarIDs: Set<String> = []
     }
 
@@ -552,6 +582,12 @@ final class GraphSectionModel {
     #if DEBUG
         @ObservationIgnored private var measuredRestore: (UUID, Int)?
         @ObservationIgnored private var measuredCheckpoint: (UUID, Int)?
+        @ObservationIgnored private var measuredWebCheckpoint: (UUID, Int)?
+
+        static func measuredWebRows(store: LocalStore, scope: UUID) -> Int? {
+            routes.allObjects.first { $0.store === store && $0.measuredWebCheckpoint?.0 == scope }?
+                .measuredWebCheckpoint?.1
+        }
 
         static func measuredStrataRows(store: LocalStore, scope: UUID, checkpoint: Bool) -> Int? {
             for route in routes.allObjects where route.store === store {
@@ -662,7 +698,7 @@ final class GraphSectionModel {
                     var batch = [GraphLayoutPosition]()
                     for i in start..<min(start + 64, scene.nodes.count) {
                         let id = scene.nodes[i].id
-                        if content.calendarIDs.contains(id) { continue }
+                        if content.calendarIDs.contains(id) || !scene.presentation.nodes[i] { continue }
                         if web ? webPins[id] != nil : strataPins[id] != nil { continue }
                         let point = scene.positions[i]
                         batch.append(GraphLayoutPosition(id: id, x: point.x, y: web ? point.y : nil, pinned: false))
@@ -685,9 +721,16 @@ final class GraphSectionModel {
                         else { continue }
                         peer.layoutGeneration = next
                     }
+                    for peer in peers { await peer.reader.advance(from: before, to: next) }
                 }
                 #if DEBUG
-                    if !web && current() { measuredCheckpoint = (content.presentationID, saved) }
+                    if current() {
+                        if web {
+                            measuredWebCheckpoint = (content.presentationID, saved)
+                        } else {
+                            measuredCheckpoint = (content.presentationID, saved)
+                        }
+                    }
                 #endif
             } catch {
                 // Optional warm starts stop at the first cancellation or generation conflict.
@@ -754,12 +797,13 @@ final class GraphSectionModel {
 
     func remember(_ scene: GraphCanvasScene) {
         guard case .ready(let current) = phase, current.presentationID == scene.presentationID else { return }
+        // A hidden item keeps the place it had. The settled scene has none for it.
         if let strata = scene.strata {
-            strataPositions = strata.points
+            strataPositions.merge(strata.points) { _, settled in settled }
             settled = strata
             previous = nil
         }
-        if let points = scene.webPositions { webPositions = points }
+        if let points = scene.webPositions { webPositions.merge(points) { _, settled in settled } }
     }
 
     private func retireLayout() {
@@ -785,19 +829,29 @@ final class GraphSectionModel {
         phase = .loading
     }
 
+    /// What a committed date change keeps from the presentation before it, while scope and generation match.
+    private struct Carried {
+        let scope: GraphEvidenceScope
+        let generation: VaultExportGeneration
+        let nodes: [GraphNodeSummary]
+        let strata: GraphCanvasScene.Strata?
+        let webPins: [String: SIMD2<Double>]
+        let webPositions: [String: SIMD2<Double>]
+        let strataPins: [String: Double]
+        let strataPositions: [String: SIMD2<Double>]
+        let restored: Set<GraphCanvasScene.Layout>
+    }
+
     func observe(_ request: Request) async {
         guard !Task.isCancelled else { return }
-        var candidate:
-            (
-                scope: GraphEvidenceScope, generation: VaultExportGeneration, strata: GraphCanvasScene.Strata?,
-                pins: [String: SIMD2<Double>], webPositions: [String: SIMD2<Double>]
-            )?
+        var candidate: Carried?
         if var prior = self.request, prior.time != request.time, case .ready(let current) = phase {
             prior.time = request.time
             if prior == request, pin == nil, current.fenceID == store.graphPresentationFence.presentationID {
-                candidate = (
-                    current.scope, layoutGeneration ?? current.snapshot.generation, settled, webPins, webPositions
-                )
+                candidate = Carried(
+                    scope: current.scope, generation: layoutGeneration ?? current.snapshot.generation,
+                    nodes: current.nodes, strata: settled, webPins: webPins, webPositions: webPositions,
+                    strataPins: strataPins, strataPositions: strataPositions, restored: restored)
             }
         }
         clear()
@@ -814,7 +868,7 @@ final class GraphSectionModel {
                 webPositions.removeAll()
                 // An empty Graph has nothing to withdraw. Keep it still while names are being read.
                 if case .ready(let current) = phase, current.nodes.isEmpty {} else { phase = .loading }
-                let result = await load(request)
+                let result = await load(request, sorted: candidate?.nodes ?? [])
                 guard observation == id, !Task.isCancelled else { return }
                 if let candidate, case .ready(let content) = result,
                     content.scope == candidate.scope, content.snapshot.generation == candidate.generation
@@ -822,7 +876,16 @@ final class GraphSectionModel {
                     previous = content.nodes.isEmpty ? nil : candidate.strata
                     for node in content.nodes {
                         if let point = candidate.webPositions[node.id] { webPositions[node.id] = point }
-                        if webPins[node.id] == nil { webPins[node.id] = candidate.pins[node.id] }
+                        if webPins[node.id] == nil { webPins[node.id] = candidate.webPins[node.id] }
+                    }
+                    // Every saved place of a narrower range was already read, and the generation says none changed.
+                    let known = Set(candidate.nodes.map(\.id))
+                    if content.nodes.allSatisfy({ known.contains($0.id) }) {
+                        for node in content.nodes {
+                            strataPins[node.id] = candidate.strataPins[node.id]
+                            strataPositions[node.id] = candidate.strataPositions[node.id]
+                        }
+                        restored = candidate.restored
                     }
                 }
                 candidate = nil
@@ -836,7 +899,7 @@ final class GraphSectionModel {
         }
     }
 
-    private func load(_ request: Request) async -> Phase {
+    private func load(_ request: Request, sorted prior: [GraphNodeSummary]) async -> Phase {
         foregroundReads += 1
         defer { foregroundReads -= 1 }
         await waitForCheckpoint()
@@ -847,6 +910,8 @@ final class GraphSectionModel {
                 guard let fenceID = store.graphPresentationFence.presentationID else { continue }
                 var snapshot: GraphSnapshot
                 let rank: GraphLocalRank.Result?
+                var hubIDs = Set<String>()
+                var leftOutHubs = 0
                 if let focus = request.focus {
                     try await admission?.wait()
                     let local = try await reader.localNeighborhood(
@@ -858,6 +923,8 @@ final class GraphSectionModel {
                     else { return .focusUnavailable }
                     snapshot = local.snapshot
                     rank = local.ranking
+                    hubIDs = local.hubIDs
+                    leftOutHubs = local.leftOutHubs
                 } else {
                     snapshot = try await reader.load(scope: sources.scope, time: request.time)
                     rank = nil
@@ -877,7 +944,8 @@ final class GraphSectionModel {
                         time: request.time, budget: &budget, wait: wait)
                     snapshot = try await snapshot.including(invitations, recordings: recordings)
                 }
-                let nodes = await Self.sorted(snapshot.nodes)
+                if request.focus == nil { hubIDs = await Self.hubs(in: snapshot) }
+                let nodes = await Self.sorted(snapshot.nodes, prior: prior)
                 var aliases = [String: [String]]()
                 if sources.scope.ownerIdentities {
                     let ids = await Self.ownerIDs(in: libraryNodes)
@@ -894,7 +962,8 @@ final class GraphSectionModel {
                 guard try await store.vaultExportGeneration() == sources.generation else { continue }
                 let content = Content(
                     fenceID: fenceID, scope: sources.scope, snapshot: snapshot, nodes: nodes, aliases: aliases,
-                    activity: activity, focusID: request.focus?.nodeID, rank: rank,
+                    activity: activity, focusID: request.focus?.nodeID, rank: rank, hubIDs: hubIDs,
+                    leftOutHubs: leftOutHubs,
                     calendarIDs: Set(
                         snapshot.nodes.dropFirst(libraryNodes.count).filter { $0.kind != .meeting }.map(\.id)))
                 guard request.calendarAccess?.mayProceed() != false else { return .failed }
@@ -913,12 +982,25 @@ final class GraphSectionModel {
         return .failed
     }
 
+    /// Hub classification runs off the main actor: it sorts the committed frame's accepted degrees.
+    @concurrent private nonisolated static func hubs(in snapshot: GraphSnapshot) async -> Set<String> {
+        snapshot.hubIDs
+    }
+
     @concurrent nonisolated static func ownerIDs(in nodes: [GraphNodeSummary]) async -> Set<String> {
         Set(nodes.lazy.filter { $0.kind == .person || $0.kind == .organization }.map(\.id))
     }
 
-    @concurrent private nonisolated static func sorted(_ nodes: [GraphNodeSummary]) async -> [GraphNodeSummary] {
-        nodes.sorted { left, right in
+    /// The list's order. A narrower range keeps the order it had, which spares a large library a second sort by title.
+    @concurrent nonisolated static func sorted(
+        _ nodes: [GraphNodeSummary], prior: [GraphNodeSummary]
+    ) async -> [GraphNodeSummary] {
+        if prior.count >= nodes.count, !nodes.isEmpty {
+            let wanted = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let kept = prior.filter { wanted[$0.id] == $0 }
+            if kept.count == nodes.count { return kept }
+        }
+        return nodes.sorted { left, right in
             let compared = left.title.localizedStandardCompare(right.title)
             return compared == .orderedSame ? left.id < right.id : compared == .orderedAscending
         }
@@ -1012,7 +1094,7 @@ struct GraphLocalInspector: View {
                     GraphBrowser(
                         result: result, model: model, library: library, admission: admission,
                         calendar: request.calendar,
-                        layout: .strata, preview: nil, showsCanvas: $showsCanvas,
+                        layout: .strata, hideHubs: false, preview: nil, showsCanvas: $showsCanvas,
                         selectedID: Binding(
                             get: { result.nodes.contains { $0.id == selectedID } ? selectedID : focusID },
                             set: { selectedID = $0 }),
@@ -1020,7 +1102,7 @@ struct GraphLocalInspector: View {
                     )
                     .id(result.presentationID)
                     .frame(minHeight: 140)
-                    GraphRankLimits(rank: result.rank)
+                    GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs)
                 }
                 .padding(HaloTokens.Spacing.sm)
             } else if available {
@@ -1054,9 +1136,16 @@ struct GraphLocalInspector: View {
 
 private struct GraphRankLimits: View {
     let rank: GraphLocalRank.Result?
+    let leftOutHubs: Int
 
     var body: some View {
         if let rank {
+            if leftOutHubs > 0 {
+                Text(
+                    leftOutHubs == 1
+                        ? "One hub is left out. Open Graph to see it."
+                        : "\(leftOutHubs) hubs are left out. Open Graph to see them.")
+            }
             if rank.resultsTruncated { Text("Showing up to 150 items.") }
             if rank.edgeVisitsTruncated || rank.inspectionsTruncated {
                 Text("Graph reached its relationship scan limit.")
@@ -1080,7 +1169,7 @@ private struct GraphLocalConnections: View {
             Text("Connections")
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .accessibilityAddTraits(.isHeader)
-            GraphRankLimits(rank: result.rank)
+            GraphRankLimits(rank: result.rank, leftOutHubs: result.leftOutHubs)
             if proofs.isEmpty { Text("No matching relationships.") }
             ForEach(proofs, id: \.id) { proof in
                 let edge = snapshot.edges[proof.edge]
@@ -1129,6 +1218,7 @@ private struct GraphPlayOverlay: View {
     let generation: @MainActor () async throws -> VaultExportGeneration
     let calendar: Calendar
     let layout: GraphCanvasScene.Layout
+    let hideHubs: Bool
     let now: Date
     let isCurrent: @MainActor @Sendable () -> Bool
     let finish: (GraphTimeFilter?) -> Void
@@ -1222,7 +1312,7 @@ private struct GraphPlayOverlay: View {
             guard isCurrent() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: prepared.union, calendar: calendar, presentationID: prepared.presentationID,
-                layout: layout, wait: admission.layoutWait)
+                layout: layout, hubIDs: result.hubIDs, hideHubs: hideHubs, wait: admission.layoutWait)
             try await admission.wait()
             let candidate = try await GraphCanvasRenderer(
                 scene: scene, snapshot: prepared.union, playMasks: prepared.masks)

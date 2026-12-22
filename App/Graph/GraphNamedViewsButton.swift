@@ -27,8 +27,11 @@ struct GraphNamedViewsButton: View {
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 Text("Saved Graph Views").font(.headline)
-                Text("A view saves the date range, tags, As Of date, layout, and Canvas or List.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    "A view saves the date range, tags, As Of date, layout, Canvas or List, and whether hubs "
+                        + "are hidden. It does not save what you typed in Find."
+                )
+                .foregroundStyle(.secondary)
                 if let error {
                     Text(error)
                     Button("Refresh", action: reload)
@@ -173,7 +176,8 @@ extension GraphNamedViewSettings {
         }
         self.init(
             name: name, range: range, asOf: window.asOf, tagPaths: lens.tagPaths,
-            layout: window.layout == .web ? .web : .strata, mode: window.showsCanvas ? .canvas : .list)
+            layout: window.layout == .web ? .web : .strata, mode: window.showsCanvas ? .canvas : .list,
+            hideHubs: window.hideHubs)
     }
 
     var lens: Lens {

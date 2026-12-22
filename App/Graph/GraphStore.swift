@@ -1,6 +1,8 @@
 import Foundation
 import HaloCore
 import HaloData
+import HaloUI
+import Synchronization
 
 nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     struct Edge: Sendable {
@@ -47,9 +49,15 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
         var count: Int = 0
     }
 
-    struct Visibility: Sendable {
-        let nodes: [Bool]
-        let edges: [Bool]
+    struct Visibility: Equatable, Sendable {
+        var nodes: [Bool]
+        var edges: [Bool]
+
+        /// What both masks show.
+        func intersection(_ other: Self) -> Self {
+            Self(
+                nodes: zip(nodes, other.nodes).map { $0 && $1 }, edges: zip(edges, other.edges).map { $0 && $1 })
+        }
     }
 
     let generation: VaultExportGeneration
@@ -101,6 +109,59 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             })
     }
 
+    /// Hubs of this committed frame, by `GraphVisibility`'s degree rule (add-graph-view O2). Presentation only:
+    /// it never changes eligibility, and the producer still decides membership.
+    var hubIDs: Set<String> {
+        Set(GraphVisibility.hubIndices(acceptedDegrees: acceptedDegrees).lazy.map { nodes[$0].id })
+    }
+
+    /// Which nodes and edges the canvas draws. `hubIDs` are measured in the frame whose degrees they came from,
+    /// so a compacted local neighbourhood still knows the hubs of its full scope. No node is flagged as the
+    /// owner anywhere yet, so `showOwner` stays at its default and no You hidden chip is drawn (O2b).
+    func presentationMask(hubIDs: Set<String>, hideHubs: Bool) -> Visibility {
+        var hubs = Set<Int>()
+        if !hubIDs.isEmpty {
+            for (index, node) in nodes.enumerated() where hubIDs.contains(node.id) { hubs.insert(index) }
+        }
+        var slots: [GraphVisibility.Slot] = []
+        slots.reserveCapacity(edges.count)
+        for edge in edges {
+            slots.append(
+                GraphVisibility.Slot(
+                    source: edge.source, target: edge.target, layer: Self.layer(edge.layer),
+                    status: edge.status == .accepted ? .accepted : .historical,
+                    isWeak: edge.layer == .mention || edge.predicate == .coOccurs))
+        }
+        let mask = GraphVisibility.global(
+            GraphVisibility.Frame(nodeCount: nodes.count, hubs: hubs, edges: slots), hideHubs: hideHubs)
+        return Visibility(nodes: mask.nodes, edges: mask.edges)
+    }
+
+    /// Reveals the culled edges between an emphasized node and other drawn nodes, inside an already computed
+    /// presentation mask (D4). With both ends drawn an edge is absent from that mask only because it is a weak
+    /// edge at a hub, or because its end is a selected item past its band's cap: this projection carries no
+    /// layer D and no draft status. It adds no node and never crosses the committed scope.
+    func revealing(_ emphasized: [Int], in mask: Visibility) -> Visibility {
+        guard !emphasized.isEmpty else { return mask }
+        var result = mask
+        for index in emphasized where nodes.indices.contains(index) && mask.nodes[index] {
+            for slot in incidentEdges(at: index) where !result.edges[slot] {
+                let edge = edges[slot]
+                if mask.nodes[edge.source], mask.nodes[edge.target] { result.edges[slot] = true }
+            }
+        }
+        return result
+    }
+
+    private static func layer(_ layer: GraphNeighbor.Layer) -> GraphVisibility.Layer {
+        switch layer {
+        case .authored: .a
+        case .mention: .b
+        case .meeting: .c
+        case .owner: .e
+        }
+    }
+
     /// A finite During projection already proved historical links and endpoint eligibility.
     func canPreview(_ filter: GraphTimeFilter) -> Bool {
         if case .during(.some) = time, case .during(.some) = filter { return true }
@@ -130,6 +191,34 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             visibleNodes[edge.target] = true
         }
         return Visibility(nodes: visibleNodes, edges: visibleEdges)
+    }
+
+    /// True when a During read of `filter` admits a subset of this snapshot's proofs and differs in nothing else.
+    /// Within two finite ranges only `GraphTimeFilter.includes` depends on the bounds: node eligibility, titles,
+    /// names and upstream revisions depend on the instant of an As of read, and all time also admits links whose
+    /// historical target cannot be proven. So As of and all time are refused on either side, and so is any widening.
+    func covers(_ filter: GraphTimeFilter) -> Bool {
+        guard case .during(let loaded?) = time, case .during(let range?) = filter else { return false }
+        return loaded.start <= range.start && range.end <= loaded.end
+    }
+
+    /// The committed snapshot of a covered range, without reading the library (add-graph-view O8). It is rebuilt
+    /// from the admitted proofs instead of masked, because degrees, hubs, adjacency and the first proof of each
+    /// connection all describe the narrower range.
+    @concurrent func narrowed(
+        to filter: GraphTimeFilter, wait: @Sendable () async throws -> Void = {}
+    ) async throws -> Self? {
+        guard covers(filter) else { return nil }
+        var builder = Builder()
+        try await builder.retain(admitting: filter, from: self, wait: wait)
+        return try builder.finish(generation: generation, time: filter)
+    }
+
+    /// The same evidence under the generation a layout checkpoint left behind.
+    func advanced(to generation: VaultExportGeneration) -> Self {
+        Self(
+            generation: generation, time: time, nodes: nodes, edges: edges, acceptedDegrees: acceptedDegrees,
+            proofs: proofs, edgeProofs: edgeProofs, offsets: offsets, incident: incident)
     }
 
     @concurrent func including(
@@ -285,6 +374,38 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
             }
         }
 
+        /// Keeps the proofs a filter admits, with the edges and nodes they still support.
+        mutating func retain(
+            admitting filter: GraphTimeFilter, from snapshot: GraphSnapshot, wait: @Sendable () async throws -> Void
+        ) async throws {
+            var slots = [Int?](repeating: nil, count: snapshot.edges.count)
+            for (position, proof) in snapshot.proofs.enumerated() {
+                if position.isMultiple(of: 1024) {
+                    try Task.checkCancellation()
+                    try await wait()
+                }
+                guard filter.includes(proof.time) else { continue }
+                let slot: Int
+                if let existing = slots[proof.edge] {
+                    slot = existing
+                } else {
+                    let edge = snapshot.edges[proof.edge]
+                    let source = index(snapshot.nodes[edge.source])
+                    let target = index(snapshot.nodes[edge.target])
+                    slot = edges.count
+                    slots[proof.edge] = slot
+                    edges.append(
+                        Edge(
+                            id: edge.id, source: source, target: target, layer: edge.layer,
+                            predicate: edge.predicate, status: edge.status))
+                }
+                proofs.append(
+                    Proof(
+                        id: proof.id, edge: slot, source: proof.source, observedAt: proof.observedAt,
+                        time: proof.time, taint: proof.taint, invitation: proof.invitation))
+            }
+        }
+
         fileprivate mutating func index(_ node: GraphNodeSummary) -> Int {
             if let existing = nodeIndices[node.id] { return existing }
             let index = nodes.count
@@ -340,6 +461,23 @@ nonisolated struct GraphSnapshot: Sendable, GraphLocalRankSource {
     }
 }
 
+/// Lets a background read stop as soon as the Mac is needed for something else, unless a person opened Graph
+/// meanwhile and now waits for it.
+nonisolated private final class GraphWarmPermit: Sendable {
+    private let adopted = Mutex(false)
+    private let mayProceed: @Sendable () async -> Bool
+
+    init(_ mayProceed: @escaping @Sendable () async -> Bool) { self.mayProceed = mayProceed }
+
+    func adopt() { adopted.withLock { $0 = true } }
+
+    func check(orWait wait: @Sendable () async throws -> Void) async throws {
+        if !adopted.withLock({ $0 }), await mayProceed() { return }
+        guard adopted.withLock({ $0 }) else { throw CancellationError() }
+        try await wait()
+    }
+}
+
 actor GraphStore {
     private struct Key: Equatable, Sendable {
         let scope: GraphEvidenceScope
@@ -350,6 +488,8 @@ actor GraphStore {
         let key: Key
         let id: UUID
         let task: Task<GraphSnapshot, Error>
+        /// Set on a read nobody asked for yet.
+        var permit: GraphWarmPermit? = nil
     }
 
     private let store: LocalStore
@@ -357,15 +497,29 @@ actor GraphStore {
     private let wait: @Sendable () async throws -> Void
     private var revision = UUID()
     private var resident: (key: Key, id: UUID, snapshot: GraphSnapshot)?
+    /// The last range taken out of the resident snapshot. The wider one stays, so the next change inside it is as fast.
+    private var narrowed: (key: Key, snapshot: GraphSnapshot)?
+    private let reusesRange: Bool
     private var flights: [Flight] = []
     private var observer: (id: UUID, task: Task<Void, Never>)?
     private var observationReady = false
     private var observationWaiters: [CheckedContinuation<Void, Error>] = []
     private var snapshotListeners: [UUID: AsyncThrowingStream<Void, Error>.Continuation] = [:]
 
-    init(store: LocalStore, wait: @escaping @Sendable () async throws -> Void = {}) {
+    init(
+        store: LocalStore, reusesRange: Bool = GraphStore.reusesNarrowerRange(),
+        wait: @escaping @Sendable () async throws -> Void = {}
+    ) {
         self.store = store
+        self.reusesRange = reusesRange
         self.wait = wait
+    }
+
+    /// On by default, with a kill switch that works in every build: `-HaloGraphFastRangeCommit NO` at launch, or the
+    /// same key written to the app's defaults, makes each date change read the library again.
+    nonisolated static func reusesNarrowerRange(_ defaults: UserDefaults = .standard) -> Bool {
+        let key = "HaloGraphFastRangeCommit"
+        return defaults.object(forKey: key) == nil || defaults.bool(forKey: key)
     }
 
     deinit {
@@ -376,7 +530,7 @@ actor GraphStore {
 
     func invalidate() {
         revision = UUID()
-        resident = nil
+        evict()
         for flight in flights { flight.task.cancel() }
         flights.removeAll()
         for listener in snapshotListeners.values { listener.yield() }
@@ -410,15 +564,21 @@ actor GraphStore {
         try await waitForObservation()
         try check(request)
         let key = Key(scope: scope, time: time)
-        if let cached = resident, cached.key == key {
+        if let cached = resident,
+            cached.key == key || (reusesRange && cached.key.scope == scope && cached.snapshot.covers(time))
+        {
             let current = try await store.vaultExportGeneration()
             try check(request)
-            if cached.snapshot.generation == current { return cached.snapshot }
-            if resident?.id == cached.id { resident = nil }
+            if cached.snapshot.generation == current {
+                if cached.key == key { return cached.snapshot }
+                return try await narrow(cached.snapshot, to: key, request: request)
+            }
+            if resident?.id == cached.id { evict() }
         }
 
         let flight: Flight
         if let existing = flights.first(where: { $0.key == key }) {
+            existing.permit?.adopt()
             didJoin?()
             flight = existing
         } else {
@@ -429,16 +589,64 @@ actor GraphStore {
             snapshot = try await flight.task.value
         } catch {
             try check(request)
+            // The background read had already stopped when this one joined it. Read again, this time for a person.
+            if flight.permit != nil, error is CancellationError {
+                return try await load(scope: scope, time: time, beforeValidation: beforeValidation, didJoin: didJoin)
+            }
             throw error
         }
         try check(request)
         let latest = try await store.vaultExportGeneration()
         try check(request)
         guard latest == snapshot.generation else {
-            if resident?.id == flight.id { resident = nil }
+            if resident?.id == flight.id { evict() }
             throw StoreError.conflict
         }
         return snapshot
+    }
+
+    private func narrow(_ wider: GraphSnapshot, to key: Key, request: UUID) async throws -> GraphSnapshot {
+        if let narrowed, narrowed.key == key, narrowed.snapshot.generation == wider.generation {
+            return narrowed.snapshot
+        }
+        guard let snapshot = try await wider.narrowed(to: key.time, wait: wait) else { throw StoreError.conflict }
+        try await validate(snapshot, request: request)
+        narrowed = (key, snapshot)
+        return snapshot
+    }
+
+    /// A layout checkpoint moves the library's generation without touching evidence. The store wrote it only while
+    /// the library was still at `before`, so a snapshot of that generation is also exact at `next`.
+    func advance(from before: VaultExportGeneration, to next: VaultExportGeneration) {
+        if let cached = resident, cached.snapshot.generation == before {
+            resident = (cached.key, cached.id, cached.snapshot.advanced(to: next))
+        }
+        if let cached = narrowed, cached.snapshot.generation == before {
+            narrowed = (cached.key, cached.snapshot.advanced(to: next))
+        }
+    }
+
+    /// Reads the resident snapshot before anyone asks for it. A read in flight or a resident snapshot wins, so this
+    /// never competes with an open Graph, and `mayProceed` is asked before each page: a refusal drops the work.
+    /// Returns false when there was nothing to do.
+    func warm(
+        scope: GraphEvidenceScope, time: GraphTimeFilter, mayProceed: @escaping @Sendable () async -> Bool
+    ) async throws -> Bool {
+        let request = revision
+        try await waitForObservation()
+        try check(request)
+        guard resident == nil, flights.isEmpty else { return false }
+        let flight = startBuild(
+            Key(scope: scope, time: time), revision: request, permit: GraphWarmPermit(mayProceed),
+            beforeValidation: nil)
+        _ = try await flight.task.value
+        return true
+    }
+
+    /// Drops the retained snapshots. A mounted Graph keeps its own.
+    func evict() {
+        resident = nil
+        narrowed = nil
     }
 
     /// Rank only committed scope and time. The caller supplies the projection's owner and hub exclusions.
@@ -457,6 +665,11 @@ actor GraphStore {
         let focusID: String
         let ranking: GraphLocalRank.Result
         let snapshot: GraphSnapshot
+        /// Hubs of the full scope frame the rank was taken in. The compacted snapshot recomputes its degrees
+        /// over the retained edges only, so a hub has to be carried, not derived again.
+        var hubIDs: Set<String> = []
+        /// Hubs connected to a returned item that the rank left out, so the view can say so.
+        var leftOutHubs = 0
     }
 
     /// An absent or explicitly excluded focus cannot be resolved outside this projection.
@@ -466,7 +679,15 @@ actor GraphStore {
     ) async throws -> Neighborhood? {
         let request = revision
         let snapshot = try await load(scope: scope, time: time)
-        if let result = try await Self.neighborhood(snapshot, focusID: focusID, depth: depth, excluding: excludedIDs) {
+        // Hubs come from the full scope frame, before ranking compacts it (spec: local rank excludes hubs).
+        // The focus itself is never excluded, or its own page would report it unavailable.
+        let hubIDs = snapshot.hubIDs
+        let excludedIDs = excludedIDs.union(hubIDs.subtracting([focusID]))
+        if var result = try await Self.neighborhood(
+            snapshot, focusID: focusID, depth: depth, excluding: excludedIDs)
+        {
+            result.hubIDs = hubIDs
+            result.leftOutHubs = await Self.leftOut(hubIDs, from: result, in: snapshot)
             try await validate(snapshot, request: request)
             return result
         }
@@ -484,7 +705,7 @@ actor GraphStore {
         let singleton = try builder.finish(generation: snapshot.generation, time: time)
         guard let ranking = try GraphLocalRank.rank(from: 0, depth: depth, excluding: excludedIDs, in: singleton)
         else { return nil }
-        return Neighborhood(focusID: focusID, ranking: ranking, snapshot: singleton)
+        return Neighborhood(focusID: focusID, ranking: ranking, snapshot: singleton, hubIDs: hubIDs)
     }
 
     @concurrent private nonisolated static func neighborhood(
@@ -497,6 +718,23 @@ actor GraphStore {
         try builder.retain(Set(ranking.nodeIDs), from: snapshot)
         let compact = try builder.finish(generation: snapshot.generation, time: snapshot.time)
         return Neighborhood(focusID: focusID, ranking: ranking, snapshot: compact)
+    }
+
+    /// Counts the hubs one accepted connection away from the neighborhood that are not in it.
+    @concurrent private nonisolated static func leftOut(
+        _ hubIDs: Set<String>, from local: Neighborhood, in snapshot: GraphSnapshot
+    ) async -> Int {
+        guard !hubIDs.isEmpty else { return 0 }
+        let returned = Set(local.ranking.nodeIDs)
+        return snapshot.nodes.indices.count { index in
+            let id = snapshot.nodes[index].id
+            guard hubIDs.contains(id), !returned.contains(id) else { return false }
+            return snapshot.incidentEdges(at: index).contains { slot in
+                let edge = snapshot.edges[slot]
+                let other = edge.source == index ? edge.target : edge.source
+                return edge.rankEdge.isRankEligible && returned.contains(snapshot.nodes[other].id)
+            }
+        }
     }
 
     private func validate(_ snapshot: GraphSnapshot, request: UUID) async throws {
@@ -514,12 +752,19 @@ actor GraphStore {
     }
 
     private func startBuild(
-        _ key: Key, revision request: UUID, beforeValidation: (@Sendable () async throws -> Void)?
+        _ key: Key, revision request: UUID, permit: GraphWarmPermit? = nil,
+        beforeValidation: (@Sendable () async throws -> Void)?
     ) -> Flight {
         let id = UUID()
-        let task = Task.detached(priority: .utility) { [weak self, store, wait] in
+        let pace: @Sendable () async throws -> Void
+        if let permit {
+            pace = { [wait] in try await permit.check(orWait: wait) }
+        } else {
+            pace = wait
+        }
+        let task = Task.detached(priority: .utility) { [weak self, store, pace] in
             do {
-                let snapshot = try await Self.build(store: store, key: key, wait: wait)
+                let snapshot = try await Self.build(store: store, key: key, wait: pace)
                 try await beforeValidation?()
                 guard let self else { throw CancellationError() }
                 try await self.publish(snapshot, key: key, id: id, revision: request)
@@ -529,7 +774,7 @@ actor GraphStore {
                 throw error
             }
         }
-        let flight = Flight(key: key, id: id, task: task)
+        let flight = Flight(key: key, id: id, task: task, permit: permit)
         flights.append(flight)
         return flight
     }
@@ -540,6 +785,7 @@ actor GraphStore {
         try check(request)
         guard latest == snapshot.generation else { throw StoreError.conflict }
         resident = (key, id, snapshot)
+        narrowed = nil
         removeFlight(id)
     }
 
@@ -620,6 +866,9 @@ actor GraphStore {
     }
 
     var hasResidentSnapshot: Bool { resident != nil }
+    /// The dates of the last read that reached the library, and the generation it is known to be exact at.
+    var residentTime: GraphTimeFilter? { resident?.key.time }
+    var residentGeneration: VaultExportGeneration? { resident?.snapshot.generation }
 }
 
 /// Exact global projections only. A local route must rerank at each instant.

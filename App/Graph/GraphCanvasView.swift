@@ -12,6 +12,8 @@ import SwiftUI
     let resources: any LanguageModelInstalls
 
     var shouldPause: (@Sendable () -> Bool)? = nil
+    /// A meeting is being recorded or is paused. Only background reading stops for it.
+    var isRecordingMeeting: (@MainActor () -> Bool)? = nil
 
     var layoutWait: @Sendable () async throws -> Void {
         { [workAdmission = gate.workAdmission, shouldPause] in
@@ -92,14 +94,16 @@ nonisolated struct GraphFit {
     let center: SIMD2<Double>
     let scale: Double
 
-    init(_ points: [SIMD2<Double>], size: CGSize) {
-        guard var low = points.first else {
+    init(_ points: [SIMD2<Double>], size: CGSize, including: (Int) -> Bool = { _ in true }) {
+        guard let first = points.indices.first(where: including) else {
             center = .zero
             scale = 0
             return
         }
+        var low = points[first]
         var high = low
-        for point in points {
+        for index in first..<points.count where including(index) {
+            let point = points[index]
             low = SIMD2(min(low.x, point.x), min(low.y, point.y))
             high = SIMD2(max(high.x, point.x), max(high.y, point.y))
         }
@@ -114,6 +118,9 @@ nonisolated struct GraphCanvasViewport: Sendable {
     let size: CGSize
     let camera: GraphCamera
     let visibleRanks: [Int]
+    /// What this frame draws. Pointer hits read it, so nothing answers for a node or an edge that is not on
+    /// screen. Nil means everything is drawn, for the tests that build a viewport on their own.
+    private let drawn: GraphSnapshot.Visibility?
     #if DEBUG
         nonisolated struct Measurement: Sendable {
             static let enabled = ProcessInfo.processInfo.environment["HALO_GRAPH_WINDOW_PERF"] != nil
@@ -131,11 +138,12 @@ nonisolated struct GraphCanvasViewport: Sendable {
 
     init(
         points: [SIMD2<Double>], size: CGSize, camera: GraphCamera = GraphCamera(), ranked: [Int] = [],
-        overrides: [Int: SIMD2<Double>] = [:]
+        overrides: [Int: SIMD2<Double>] = [:], drawn: GraphSnapshot.Visibility? = nil, fit: GraphFit? = nil
     ) {
+        self.drawn = drawn
         self.camera = camera
         self.size = size
-        let fit = GraphFit(points, size: size)
+        let fit = fit ?? GraphFit(points, size: size)
         let center = fit.center
         let scale = fit.scale
         pointsPerUnit = scale * camera.zoom
@@ -153,6 +161,8 @@ nonisolated struct GraphCanvasViewport: Sendable {
     func contains(_ index: Int) -> Bool {
         CGRect(origin: .zero, size: size).contains(centers[index])
     }
+
+    func isDrawn(_ index: Int) -> Bool { drawn?.nodes[index] ?? true }
 
     func point(at index: Int) -> CGPoint { centers[index] }
 
@@ -178,6 +188,7 @@ nonisolated struct GraphCanvasViewport: Sendable {
                 try Task.checkCancellation()
                 try await wait()
             }
+            guard drawn?.edges[index] ?? true else { continue }
             let a = centers[edge.source]
             let b = centers[edge.target]
             let dx = b.x - a.x
@@ -210,7 +221,7 @@ nonisolated struct GraphCanvasViewport: Sendable {
             let dx = center.x - point.x
             let dy = center.y - point.y
             let squared = dx * dx + dy * dy
-            if squared <= limit, contains(index) {
+            if squared <= limit, isDrawn(index), contains(index) {
                 closest = index
                 limit = squared
             }
@@ -266,13 +277,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let size: SIMD2<Float>
         let selected: UInt32
         let stroke: Float
-        let isPreview: UInt32
         let highlight: UInt32
     }
 
     private(set) var scene: GraphCanvasScene
 
-    // Only frames from the same browser's immutable snapshot share indexed GPU resources.
+    // Only frames from the same browser's immutable snapshot and presentation share indexed GPU resources.
     func replacingGeometry(_ frame: GraphCanvasScene) -> Self {
         precondition(frame.presentationID == scene.presentationID)
         var copy = self
@@ -288,6 +298,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     private let edgeBuffer: EdgeBuffer
+    /// The edges drawn by default, so an ordinary pan or zoom frame builds no mask of its own.
+    private let defaultEdges: EdgeBuffer
     let ranked: [Int]
     var device: any MTLDevice { pipelines.queue.device }
 
@@ -299,29 +311,36 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         self.playMasks = playMasks
         self.scene = scene
         self.snapshot = snapshot
-        (pipelines, edgeBuffer, ranked) = try await Self.prepare(scene, degree: snapshot.acceptedDegrees)
+        (pipelines, edgeBuffer, defaultEdges, ranked) = try await Self.prepare(
+            scene, degree: snapshot.acceptedDegrees)
     }
 
     @concurrent private static func prepare(
         _ scene: GraphCanvasScene, degree: [Int]
-    ) async throws -> (Pipelines, EdgeBuffer, [Int]) {
-        guard let pipelines = Pipelines.shared, !scene.nodes.isEmpty, !scene.edges.isEmpty else {
-            throw Failure.unavailable
-        }
-        let edges = try scene.edges.enumerated().map { index, edge in
+    ) async throws -> (Pipelines, EdgeBuffer, EdgeBuffer, [Int]) {
+        guard let pipelines = Pipelines.shared, !scene.nodes.isEmpty else { throw Failure.unavailable }
+        // One item with no drawn connection is still a picture. Metal has no empty buffer, so it gets an unused slot.
+        var edges = try scene.edges.enumerated().map { index, edge in
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
             return SIMD4<UInt32>(
                 UInt32(edge.source), UInt32(edge.target), edge.status == .accepted ? 0 : 1,
                 edge.layer == .mention ? 1 : 0)
         }
+        if edges.isEmpty { edges = [.zero] }
         guard
             let buffer = pipelines.queue.device.makeBuffer(
-                bytes: edges, length: edges.count * MemoryLayout<SIMD4<UInt32>>.stride)
+                bytes: edges, length: edges.count * MemoryLayout<SIMD4<UInt32>>.stride),
+            let visible = Self.flags(scene.presentation.edges, device: pipelines.queue.device)
         else { throw Failure.unavailable }
-        let ranked = degree.indices.sorted { a, b in
+        let ranked = degree.indices.filter { scene.presentation.nodes[$0] }.sorted { a, b in
             degree[a] == degree[b] ? scene.nodes[a].id < scene.nodes[b].id : degree[a] > degree[b]
         }
-        return (pipelines, EdgeBuffer(storage: buffer), ranked)
+        return (pipelines, EdgeBuffer(storage: buffer), visible, ranked)
+    }
+
+    private static func flags(_ edges: [Bool], device: any MTLDevice) -> EdgeBuffer? {
+        let bytes: [UInt8] = edges.isEmpty ? [0] : edges.map { UInt8($0 ? 1 : 0) }
+        return device.makeBuffer(bytes: bytes, length: bytes.count).map { EdgeBuffer(storage: $0) }
     }
 
     private static func shape(_ kind: GraphNodeSummary.Kind) -> Float {
@@ -352,27 +371,31 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         #if DEBUG
             let filterStart = CACurrentMediaTime()
         #endif
-        let mask: GraphSnapshot.Visibility?
+        let selectedIndex = selectedID.flatMap { id in scene.nodes.firstIndex { $0.id == id } }
+        let emphasized = [focus, hover].compactMap { $0 }
+        let drawn = scene.visibility(selected: selectedIndex, emphasized: emphasized, in: snapshot)
+        let previewMask: GraphSnapshot.Visibility?
         if let playMasks {
             guard case .asOf(let instant)? = preview, let frame = playMasks[instant] else { throw Failure.unavailable }
-            mask = frame
+            previewMask = frame
         } else if let preview, snapshot.canPreview(preview) {
-            mask = try snapshot.preview(preview, checking: { try Task.checkCancellation() })
+            previewMask = try snapshot.preview(preview, checking: { try Task.checkCancellation() })
         } else {
-            mask = nil
+            previewMask = nil
         }
+        let mask = previewMask.map(drawn.intersection) ?? drawn
         #if DEBUG
             let filterMS = (CACurrentMediaTime() - filterStart) * 1_000
         #endif
         let viewport = GraphCanvasViewport(
-            points: scene.positions, size: size, camera: camera, ranked: ranked, overrides: overrides)
-        var selected = UInt32.max
+            points: scene.positions, size: size, camera: camera, ranked: ranked, overrides: overrides,
+            drawn: mask, fit: scene.fit(in: size))
+        let selected = selectedIndex.map { mask.nodes[$0] ? UInt32($0) : .max } ?? UInt32.max
         let nodes = try scene.nodes.enumerated().map { index, node in
             if index.isMultiple(of: 512) { try Task.checkCancellation() }
             let point = viewport.point(at: index)
-            if node.id == selectedID { selected = UInt32(index) }
             return SIMD4<Float>(
-                Float(point.x), Float(point.y), Self.shape(node.kind), mask?.nodes[index] == false ? 0 : 1)
+                Float(point.x), Float(point.y), Self.shape(node.kind), mask.nodes[index] ? 1 : 0)
         }
         let order = GraphLabelAtlas.candidates(
             ranked: viewport.visibleRanks,
@@ -383,16 +406,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             ? GraphLabelAtlas.prepare(scene: scene, order: order, scale: scale, device: device, previous: previous)
             : nil
         let quads = atlas?.quads(order: order, viewport: viewport) ?? []
-        let edgeVisibility: any MTLBuffer
-        if let mask {
-            let flags = mask.edges.map { UInt8($0 ? 1 : 0) }
-            guard let buffer = device.makeBuffer(bytes: flags, length: flags.count) else { throw Failure.unavailable }
-            edgeVisibility = buffer
-        } else {
-            // The shader reads this slot only for a preview.
-            edgeVisibility = edgeBuffer.storage
-        }
-        guard let vertices = device.makeBuffer(bytes: nodes, length: nodes.count * MemoryLayout<SIMD4<Float>>.stride),
+        let ordinary = previewMask == nil && selectedIndex == nil && emphasized.isEmpty
+        guard let edgeVisibility = ordinary ? defaultEdges : Self.flags(mask.edges, device: device),
+            let vertices = device.makeBuffer(bytes: nodes, length: nodes.count * MemoryLayout<SIMD4<Float>>.stride),
             let buffer = pipelines.queue.makeCommandBuffer(), let drawable = source.next()
         else { throw Failure.unavailable }
         try Task.checkCancellation()
@@ -406,13 +422,16 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         var uniforms = Uniforms(
             ink: color(HaloTokens.Color.ink), line: color(contrast ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3),
             size: SIMD2(Float(size.width), Float(size.height)), selected: selected, stroke: contrast ? 1.5 : 1,
-            isPreview: mask == nil ? 0 : 1, highlight: highlight && preview == nil ? 1 : 0)
+            highlight: highlight && preview == nil ? 1 : 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setVertexBuffer(vertices, offset: 0, index: 1)
         encoder.setVertexBuffer(edgeBuffer.storage, offset: 0, index: 2)
-        encoder.setVertexBuffer(edgeVisibility, offset: 0, index: 3)
-        encoder.setRenderPipelineState(pipelines.edges)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.edges.count)
+        encoder.setVertexBuffer(edgeVisibility.storage, offset: 0, index: 3)
+        if !scene.edges.isEmpty {
+            encoder.setRenderPipelineState(pipelines.edges)
+            encoder.drawPrimitives(
+                type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.edges.count)
+        }
         encoder.setRenderPipelineState(pipelines.nodes)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.nodes.count)
         if let atlas, !quads.isEmpty {
@@ -428,15 +447,12 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             #if DEBUG
                 if GraphCanvasViewport.Measurement.enabled {
                     var measured = viewport
-                    let visible = scene.positions.indices.count { viewport.contains($0) && mask?.nodes[$0] != false }
+                    let visible = scene.positions.indices.count { viewport.contains($0) && mask.nodes[$0] }
                     // All edges are inside a convex viewport if every endpoint is in bounds.
-                    let edges =
-                        visible == scene.nodes.count && mask == nil
-                        ? scene.edges.count
-                        : scene.edges.indices.count {
-                            mask?.edges[$0] != false && viewport.contains(scene.edges[$0].source)
-                                && viewport.contains(scene.edges[$0].target)
-                        }
+                    let edges = scene.edges.indices.count {
+                        mask.edges[$0] && viewport.contains(scene.edges[$0].source)
+                            && viewport.contains(scene.edges[$0].target)
+                    }
                     measured.measurement = .init(
                         scope: scene.presentationID, camera: viewport.camera, nodes: visible, edges: edges,
                         labels: quads.count, preview: preview != nil, filterMS: filterMS,
@@ -496,8 +512,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         if camera != GraphCamera() {
             let size = bounds.size
             camera = camera.refitted(
-                from: GraphFit(renderer.scene.positions, size: size),
-                to: GraphFit(candidate.scene.positions, size: size), in: size)
+                from: renderer.scene.fit(in: size), to: candidate.scene.fit(in: size), in: size)
         }
         renderer = candidate
         rows = candidate.scene.strata?.rows(of: candidate.scene.nodes) ?? []
@@ -901,11 +916,14 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             }
             let label = rowLabels[used]
             used += 1
-            let title =
+            var title =
                 switch row.band {
                 case .month(let date): date.formatted(.dateTime.month(.wide).year())
                 case .undated: String(localized: "No date")
                 }
+            if let more = renderer.scene.strata?.more[row.band], more > 0 {
+                title += " · " + String(localized: "\(more) more")
+            }
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 label.string = NSAttributedString(
                     string: title,
@@ -1121,6 +1139,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
             presentedLabels = 0
         }
         selectionIndex = selectedID.flatMap { id in renderer.scene.nodes.firstIndex { $0.id == id } }
+            .flatMap { renderer.scene.isPlaced($0) ? $0 : nil }
         self.selectedID = selectedID
         self.preview = preview
         invalidateFrame()
@@ -1361,6 +1380,9 @@ struct GraphBrowser: View {
     let admission: GraphCanvasAdmission?
     let calendar: Calendar
     let layout: GraphCanvasScene.Layout
+    /// Only the global Graph hides hubs. A local Graph already leaves them out of its rank, and its one possible
+    /// hub is the item it was opened for.
+    let hideHubs: Bool
     let preview: GraphTimeFilter?
     @Binding var showsCanvas: Bool
     @Binding var selectedID: String?
@@ -1377,12 +1399,13 @@ struct GraphBrowser: View {
         let active: Bool
         let reduced: Bool
         let generation: Int
+        let hideHubs: Bool
     }
 
     private var solveRequest: Request {
         Request(
             active: showsCanvas && !guarded && !paused && preview == nil && isCurrent(),
-            reduced: reduceMotion, generation: generation)
+            reduced: reduceMotion, generation: generation, hideHubs: hideHubs)
     }
 
     @State private var guarded = false
@@ -1520,7 +1543,8 @@ struct GraphBrowser: View {
                 guard (try? await model.restore(layout, content: result)) != nil else { return }
                 let scene = try? await GraphCanvasScene.build(
                     snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                    layout: layout, webPins: model.webPins, webPositions: model.webPositions,
+                    layout: layout, hubIDs: result.hubIDs, focusID: result.focusID, webPins: model.webPins,
+                    webPositions: model.webPositions,
                     strataPins: model.strataPins, strataPositions: model.strataPositions,
                     wait: { [admission] in try await admission?.wait() })
                 if let scene, let index = scene.nodes.firstIndex(where: { $0.id == id }) {
@@ -1538,6 +1562,32 @@ struct GraphBrowser: View {
             layout, node: node, position: position, presentationID: result.presentationID,
             current: { isCurrent() && !hasPreview() },
             undo: { library.registerGraphIdentityUndo(changeSetID: $0, name: $1) })
+    }
+
+    /// Says what the canvas leaves out and where it is (D4). Nothing here is out of scope, so the list has it.
+    private var presentationNote: String? {
+        guard showsCanvas, settled, let scene = renderer?.scene else { return nil }
+        if hideHubs, let selectedID, result.hubIDs.contains(selectedID) {
+            return String(localized: "The selected item is a hidden hub.")
+        }
+        let more = scene.strata?.more.values.reduce(0, +) ?? 0
+        guard more > 0 else { return nil }
+        return more == 1
+            ? String(localized: "1 more item is not drawn. Find it by name, or show the list.")
+            : String(localized: "\(more) more items are not drawn. Find one by name, or show the list.")
+    }
+
+    private func noteBar(_ note: String) -> some View {
+        HStack {
+            Text(note).foregroundStyle(HaloTokens.Color.ink2.color)
+            Button("Show List") {
+                guard isCurrent(), !hasPreview() else { return }
+                showsCanvas = false
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.sm)
+        .padding(.bottom, HaloTokens.Spacing.sm)
+        .disabled(preview != nil)
     }
 
     private func canvasSurface(renderer: GraphCanvasRenderer, admission: GraphCanvasAdmission) -> GraphCanvasSurface {
@@ -1563,6 +1613,7 @@ struct GraphBrowser: View {
             if isCurrent() {
                 findBar
                 if model.pinFailed { Text("Couldn’t save the graph position. Try again.") }
+                if let note = presentationNote { noteBar(note) }
             }
             if showsCanvas, settled || !reduceMotion, let renderer, let admission {
                 ZStack(alignment: .topLeading) {
@@ -1657,7 +1708,8 @@ struct GraphBrowser: View {
             guard request == solveRequest, isCurrent(), !hasPreview() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: result.snapshot, calendar: calendar, presentationID: result.presentationID,
-                layout: layout, previous: previous, webPins: model.webPins, webPositions: model.webPositions,
+                layout: layout, previous: previous, hubIDs: result.hubIDs, hideHubs: hideHubs,
+                focusID: result.focusID, webPins: model.webPins, webPositions: model.webPositions,
                 strataPins: model.strataPins, strataPositions: model.strataPositions, onProgress: progress,
                 wait: admission.layoutWait)
             try await publish(scene, request: request, admission: admission, final: true)
@@ -1674,7 +1726,8 @@ struct GraphBrowser: View {
         try await admission.wait()
         guard request == solveRequest, isCurrent(), !hasPreview() else { throw CancellationError() }
         let candidate: GraphCanvasRenderer
-        if let renderer {
+        // A pin placed while the layout settles can change which items a dense band keeps.
+        if let renderer, renderer.scene.presentation == scene.presentation {
             candidate = renderer.replacingGeometry(scene)
         } else {
             candidate = try await GraphCanvasRenderer(scene: scene, snapshot: result.snapshot)

@@ -19,6 +19,11 @@
     struct GraphWindowPerformanceTests {
         private typealias Sample = GraphCanvasViewport.Measurement
 
+        /// Six months of notes, each row drawing at most its cap, and one selected item past it (add-graph-view
+        /// O2). Only Web shows all 20,000, so the pan, zoom and filter arms run there and the Strata arms measure
+        /// what Strata draws.
+        private static let strataLimit = 6 * GraphLayout.bandLimit + 1
+
         @Test(.timeLimit(.minutes(30)))
         func scopedCanvas() async throws {
             let process = ProcessInfo.processInfo
@@ -78,13 +83,13 @@
                     + "qualification=NO singleSample=true")
             let opened = CACurrentMediaTime()
             library.state.select(.section(.graph))
-            let canvas = try await mounted(window, excluding: nil)
-            let initial = try #require(canvas.firstMeasurement)
+            let strata = try await mounted(window) { _ in true }
+            let initial = try #require(strata.firstMeasurement)
             try #require(initial.presented > opened && !initial.preview)
-            try #require(initial.nodes == 20_000 && initial.edges == 50_000 && initial.labels > 0)
+            try #require((1..<Self.strataLimit).contains(initial.nodes) && initial.labels > 0)
             let restored = try #require(
                 GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: false))
-            try #require(restored == (persisted ? 20_000 : 0))
+            try #require(restored == (persisted ? initial.nodes : 0))
             let milliseconds = (initial.presented - opened) * 1_000
             if persisted {
                 print("graph-window persistedColdMS=\(milliseconds) restored=\(restored) labels=\(initial.labels)")
@@ -93,13 +98,26 @@
             print("graph-window noPositionsMS=\(milliseconds)")
             // The first picture arrives while the layout settles. Its positions are saved once it has.
             try await waitUntil(timeout: .seconds(300)) {
-                GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: true) == 20_000
+                GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: true)
+                    == initial.nodes
             }
             print("graph-window settledAndSavedMS=\((CACurrentMediaTime() - opened) * 1_000)")
             if prepare {
-                print("graph-window checkpointRows=20000 scope=\(initial.scope)")
+                print("graph-window checkpointRows=\(initial.nodes) scope=\(initial.scope)")
                 return
             }
+            let settings = try #require(GraphWindowSettings.latest)
+            let switched = CACurrentMediaTime()
+            settings.layoutChosen = true
+            settings.layout = .web
+            let canvas = try await mounted(window) { $0.nodes == 20_000 }
+            let web = try #require(canvas.firstMeasurement)
+            try #require(web.scope == initial.scope && web.edges == 50_000 && web.labels > 0)
+            print("graph-window webFirstMS=\((web.presented - switched) * 1_000)")
+            try await waitUntil(timeout: .seconds(300)) {
+                GraphSectionModel.measuredWebRows(store: store, scope: initial.scope) == 20_000
+            }
+            print("graph-window webSettledAndSavedMS=\((CACurrentMediaTime() - switched) * 1_000)")
             let buttons = try #require(canvas.accessibilityChildren() as? [NSAccessibilityElement])
             let selected = try #require(buttons.first)
             try #require(selected.accessibilityPerformPress())
@@ -112,26 +130,51 @@
             try await waitUntil { canvas.viewport?.camera == GraphCamera() }
             try await idle(canvas)
 
+            let committed = try await brush(
+                canvas, in: window, identifier: identifier, library: library, arm: "web")
+            try await idle(committed)
+
+            // The Strata commit is its own arm: it moves rows and redraws each cap.
+            settings.layout = .strata
+            let shorter = try await mounted(window) { (1...Self.strataLimit).contains($0.nodes) }
+            let scope = try #require(shorter.firstMeasurement?.scope)
+            try await waitUntil(timeout: .seconds(300)) {
+                GraphSectionModel.measuredStrataRows(store: store, scope: scope, checkpoint: true) != nil
+            }
+            let last = try await brush(shorter, in: window, identifier: identifier, library: library, arm: "strata")
+            try await idle(last)
+        }
+
+        /// Moves the range's end back one day with the real time strip: preview, then one commit.
+        private func brush(
+            _ canvas: GraphCanvasView, in window: NSWindow, identifier: String, library: LibraryWindowModel,
+            arm: String
+        ) async throws -> GraphCanvasView {
+            let range = try #require(library.state.lens.range)
+            let before = try #require(canvas.viewport?.measurement)
             let end = try await control("End", in: identifier)
             let previewStart = CACurrentMediaTime()
             try #require(AXUIElementPerformAction(end, kAXDecrementAction as CFString) == .success)
             try await waitUntil { canvas.viewport?.measurement?.preview == true }
             let preview = try #require(canvas.viewport?.measurement)
-            try #require(preview.preview && preview.scope == initial.scope && preview.labels == 0)
-            try #require(preview.edges > 0 && preview.edges < initial.edges && library.state.lens.range == range)
+            try #require(preview.preview && preview.scope == before.scope && preview.labels == 0)
+            try #require(preview.edges > 0 && preview.edges <= before.edges && library.state.lens.range == range)
             let apply = try await control("Apply", in: identifier)
             let commitStart = CACurrentMediaTime()
             try #require(AXUIElementPerformAction(apply, kAXPressAction as CFString) == .success)
-            let committed = try await mounted(window, excluding: initial.scope)
+            let committed = try await mounted(window) { $0.scope != before.scope }
             let settled = try #require(committed.viewport?.measurement)
             try #require(
-                library.state.lens.range == DateInterval(start: start, end: range.end.addingTimeInterval(-86_400)))
-            try #require(!settled.preview && settled.labels > 0 && settled.edges == preview.edges)
+                library.state.lens.range
+                    == DateInterval(start: range.start, end: range.end.addingTimeInterval(-86_400)))
+            try #require(!settled.preview && settled.labels > 0)
+            // Web draws every matching edge, so the masked preview and the committed frame must agree.
+            if arm == "web" { try #require(preview.edges < before.edges && settled.edges == preview.edges) }
             print(
-                "graph-window brush previewEdges=\(preview.edges) filterMS=\(preview.filterMS) "
+                "graph-window brush=\(arm) previewEdges=\(preview.edges) filterMS=\(preview.filterMS) "
                     + "previewMS=\((preview.presented - previewStart) * 1_000) commitMS=\((settled.presented - commitStart) * 1_000)"
             )
-            try await idle(committed)
+            return committed
         }
 
         // Two passes ensure even forward links resolve to retained notes. The hash covers the
@@ -175,10 +218,12 @@
             return try #require(result)
         }
 
-        private func mounted(_ window: NSWindow, excluding prior: UUID?) async throws -> GraphCanvasView {
+        private func mounted(
+            _ window: NSWindow, where matches: (Sample) -> Bool
+        ) async throws -> GraphCanvasView {
             func find(_ view: NSView) -> GraphCanvasView? {
                 if let canvas = view as? GraphCanvasView, let sample = canvas.viewport?.measurement,
-                    sample.scope != prior, canvas.surface != nil, !canvas.isHiddenOrHasHiddenAncestor
+                    matches(sample), canvas.surface != nil, !canvas.isHiddenOrHasHiddenAncestor
                 {
                     return canvas
                 }

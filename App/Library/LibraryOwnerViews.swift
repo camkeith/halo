@@ -25,7 +25,7 @@ enum LibraryOwnerViews {
         ask: AskSession? = nil, memory: (@MainActor () -> MemoryModel?)? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
-        graphAdmission: GraphCanvasAdmission? = nil,
+        graphAdmission: GraphCanvasAdmission? = nil, graphWarmUp: GraphWarmUp? = nil,
         calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
         contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
@@ -34,6 +34,7 @@ enum LibraryOwnerViews {
             library.state.ownedSections.contains(.graph)
             ? graphStore.map { GraphStore(store: $0, wait: graphReads) } : nil
         let graphSettings = GraphWindowSettings()
+        if let graph { graphWarmUp?.attach(reader: graph, settings: graphSettings) }
         let actions: DictationsActions? = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in
             guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
