@@ -89,7 +89,7 @@ import Testing
         let notes = [
             "> - a\n> - b\n\nAfter", "> [!note]\n> - a\n> - b", "- a\n- b\n\nAfter", "- a\twith a tab", "- - a\n- b",
             "- a\n  -\tb",
-            "```\n- a\n```\n\n- b\n\n\tmore", "- a\n\n  ```\n  x\n  ```\n- b", "- a\n\n  <div>\n  x\n  </div>\n\nAfter",
+            "```\n- a\n```\n\n\tcode", "- a\n\n  ```\n  x\n  ```\n- b", "- a\n\n  <div>\n  x\n  </div>\n\nAfter",
         ]
         for note in notes {
             let caret = NSRange(location: (note as NSString).range(of: "a").location, length: 0)
@@ -197,6 +197,8 @@ import Testing
             ),
             // A nested item starts its own numbers, whatever number the item above it has.
             ("1. a\n   - b", NSRange(location: 8, length: 0), .numberedList, "1. a\n   1. b", true),
+            // An item later on the same line holds the lines under its own content.
+            ("- -\ta\n      - b", NSRange(location: 14, length: 0), .numberedList, "- -\ta\n      1. b", true),
             // Narrowing moves them back, and a checklist's box leaves the content offset where it was.
             ("1. a\n   - b\n\nAfter", NSRange(location: 3, length: 0), .bulletedList, "- a\n  - b\n\nAfter", true),
             ("- a\n  - b\n\nAfter", NSRange(location: 2, length: 0), .checklist, "- [ ] a\n  - b\n\nAfter", true),
@@ -246,6 +248,19 @@ import Testing
                 "UnorderedList", "  ListItem", "    Paragraph", "      Text \"a\"", "    Paragraph",
                 "      Text \"more\"",
             ]
+        ),
+        // An item whose content is code nests one column after its marker, so words after the code stay in it.
+        (
+            "-      code\n\n  - b\n\n    more", "b", .bodyText(""), "-      code\n\n  b\n\n  more",
+            [
+                "UnorderedList", "  ListItem", "    CodeBlock \" code\\n\"", "    Paragraph", "      Text \"b\"",
+                "    Paragraph", "      Text \"more\"",
+            ]
+        ),
+        // A line that looks like an item inside a fence holds nothing below the fence.
+        (
+            "```\n- a\n```\n  more", "a", .heading(1), "# a\n  more",
+            ["Heading", "  Text \"a\"", "Paragraph", "  Text \"more\""]
         ),
         // A top-level item's lines go to the note's edge, whatever its own indent, with no second blank line.
         (
