@@ -149,6 +149,49 @@ import Testing
         #expect(view.string == "Plans\t")
     }
 
+    /// Lists nested with tabs, as Obsidian and Halo 0.0.2 write them: each key moves the item, and Return ends it.
+    @Test func keysInATabIndentedList() throws {
+        let harness = EditorHarness(text: "- a\n\t- b\n\t- c")
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 13, length: 0))
+        press(tab, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n\t- b\n      - c")
+        undo.undo()
+        #expect(view.string == "- a\n\t- b\n\t- c")
+        view.setSelectedRange(NSRange(location: 13, length: 0))
+        press(shiftTab, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n\t- b\n- c")
+        view.load("- a\n\t- ", runs: [])
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n- ")
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n\n")
+        #expect(beeps == 0)
+    }
+
+    /// Code whose tabs would run to other stops: the key beeps, and nothing changes, numbers included.
+    @Test func tabThatWouldChangeCodeBeeps() throws {
+        let code = "1. a\n2. b\n\n\t```\n\t\tx\n\t```"
+        let harness = EditorHarness(text: code)
+        let view = harness.textView
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 9, length: 0))
+        press(tab, in: view)
+        harness.endEvent()
+        #expect(view.string == code)
+        #expect(try #require(view.undoManager).canUndo == false)
+        #expect(beeps == 1)
+    }
+
     @Test func notInCode() {
         let harness = EditorHarness(text: "```\n- item\n```")
         let view = harness.textView

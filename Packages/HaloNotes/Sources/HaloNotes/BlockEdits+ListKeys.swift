@@ -226,14 +226,11 @@ extension BlockEdits.Document {
         let current = line(at: lineStart(containing: caret))
         guard let item = itemMarker(current), quoteContainer(current) == nil else { return .notApplicable }
         guard let sibling = earlierSibling(of: current) else { return .refuse }
-        let width = sibling.markerEnd - sibling.markerStart
-        let target = sibling.indentColumns + width
+        let target = contentWidth(of: sibling)
         let delta = target - item.indentColumns
         guard delta > 0 else { return .refuse }
-        let spaces = String(repeating: " ", count: delta)
-        var pieces = itemLines(current, indent: item.indentColumns).filter { !isBlank($0) }.map {
-            Piece(range: NSRange(location: $0.start, length: 0), text: spaces, caret: nil)
-        }
+        let moved = itemLines(current, indent: item.indentColumns).filter { !isBlank($0) }
+        var numbers: [Piece] = []
         // The item now nests under its sibling: a numbered item continues a nested list directly above it at
         // its new indent, or starts at 1; the old list's later items close the gap.
         if let number = item.number, let range = item.numberRange, let index = blockIndex(holding: current.start) {
@@ -243,43 +240,81 @@ extension BlockEdits.Document {
             {
                 newNumber = value + 1
             }
-            if newNumber != number { pieces.append(Piece(range: range, text: String(newNumber), caret: nil)) }
+            if newNumber != number { numbers.append(Piece(range: range, text: String(newNumber), caret: nil)) }
             // The old list's later items, if they counted up from this one, close the gap it leaves.
             let list = siblings(ofItemAt: index)
-            pieces += renumber(list, from: list.before.dropLast().last?.number ?? (number - 1))
+            numbers += renumber(list, from: list.before.dropLast().last?.number ?? (number - 1))
         }
-        return .edit(finish(merged(pieces), mapping: NSRange(location: caret, length: 0)))
+        return moving(moved, by: delta, with: numbers, caret: caret)
+    }
+
+    /// The key's edit: an item's lines `moved` by `delta` columns, with its `numbers`. Where a tab sits in an indent,
+    /// code and raw HTML must come out unchanged and one level from where they were, or the key beeps: their lines
+    /// first take the spaces in front and keep their own tabs, and are counted in columns if that fails.
+    func moving(
+        _ moved: [BlockScanner.Line], by delta: Int, with numbers: [Piece], caret: Int
+    ) -> BlockEdits.KeyResult {
+        func edit(keeping code: Set<Int>) -> BlockEdits.Edit {
+            let indents = moved.map { movingIndent($0, by: delta, keepsTabs: code.contains($0.start)) }
+            return finish(merged(indents + numbers), mapping: NSRange(location: caret, length: 0))
+        }
+        guard moved.contains(where: hasTabbedPrefix) else { return .edit(edit(keeping: [])) }
+        let blocks = HaloMarkdown.verbatimBlocks(text)
+        var code: Set<Int> = []
+        let expected = blocks.map { block in
+            let lines = moved.filter {
+                $0.start <= block.range.end && $0.start >= lineStart(containing: block.range.location)
+            }
+            code.formUnion(lines.map(\.start))
+            return (block.content, block.depth + (lines.isEmpty ? 0 : delta.signum()))
+        }
+        for made in [edit(keeping: code), edit(keeping: [])] {
+            let after = HaloMarkdown.verbatimBlocks(made.change.text)
+            if after.count == expected.count, zip(after, expected).allSatisfy({ ($0.content, $0.depth) == $1 }) {
+                return .edit(made)
+            }
+        }
+        return .refuse
+    }
+
+    /// `line`'s indent moved by `delta` columns: spaces come in front, or spaces and whole tabs go from there, where
+    /// the rest of the indent then ends at the right column (or `keepsTabs` asks for its tabs as they are). Otherwise
+    /// the indent is written again as spaces, because a tab left in it would run to another stop.
+    func movingIndent(_ line: BlockScanner.Line, by delta: Int, keepsTabs: Bool) -> Piece {
+        let (columns, first) = units.indentation(line.start, line.end)
+        let target = max(0, columns + delta)
+        var kept = line.start
+        while kept < first, units.columns(line.start, kept) < -delta { kept += 1 }
+        let spaces = String(repeating: " ", count: max(0, delta))
+        let indent = Array(spaces.utf16) + units[kept..<first]
+        if units.columns(line.start, kept) == max(0, -delta),
+            keepsTabs || indent.columns(0, indent.count) == target
+        {
+            return Piece(range: NSRange(line.start, kept), text: spaces, caret: nil)
+        }
+        return Piece(range: NSRange(line.start, first), text: String(repeating: " ", count: target), caret: nil)
     }
 
     func outdent(at caret: Int) -> BlockEdits.KeyResult {
         let current = line(at: lineStart(containing: caret))
         guard let item = itemMarker(current), quoteContainer(current) == nil else { return .notApplicable }
         guard item.indentColumns > 0, let parent = parentItem(of: current) else { return .refuse }
-        let delta = item.indentColumns - parent.indentColumns
-        var pieces: [Piece] = []
-        for nested in itemLines(current, indent: item.indentColumns) where !isBlank(nested) {
-            var remove = 0
-            while remove < delta, nested.start + remove < nested.end, units[nested.start + remove] == Unit.space {
-                remove += 1
-            }
-            if remove > 0 {
-                pieces.append(Piece(range: NSRange(location: nested.start, length: remove), text: "", caret: nil))
-            }
-        }
+        let moved = itemLines(current, indent: item.indentColumns).filter { !isBlank($0) }
+        var numbers: [Piece] = []
         if let number = item.number, let range = item.numberRange, let index = blockIndex(holding: current.start) {
             // The old list's later items close the gap; the item follows its parent in the parent's list.
             let list = siblings(ofItemAt: index)
-            pieces += renumber(list, from: list.before.dropLast().last?.number ?? (number - 1))
+            numbers += renumber(list, from: list.before.dropLast().last?.number ?? (number - 1))
             if let parentNumber = parent.number, parent.delimiter == item.delimiter,
                 let parentIndex = blockIndex(holding: parent.line.start)
             {
                 let newNumber = parentNumber + 1
-                if newNumber != number { pieces.append(Piece(range: range, text: String(newNumber), caret: nil)) }
+                if newNumber != number { numbers.append(Piece(range: range, text: String(newNumber), caret: nil)) }
                 let parentList = siblings(ofItemAt: parentIndex)
-                pieces += renumber(parentList, from: newNumber)
+                numbers += renumber(parentList, from: newNumber)
             }
         }
-        return .edit(finish(merged(pieces), mapping: NSRange(location: caret, length: 0)))
+        return moving(moved, by: parent.indentColumns - item.indentColumns, with: numbers, caret: caret)
     }
 
     // MARK: Backspace
