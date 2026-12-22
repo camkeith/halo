@@ -6,8 +6,8 @@ import Testing
 @testable import HaloData
 
 /// A name typed for a meeting speaker leaves no trace once the meeting is gone for good, or once the person it was
-/// linked to is forgotten (add-meeting-speakers task 1.7). The link itself is slice 2's; here it is written the way
-/// `linkMeetingSpeaker` will write it: one set that clears the typed name and records the person's id.
+/// linked to is forgotten (add-meeting-speakers task 1.7). `linkMeetingSpeaker` (slice 2) writes one set that clears
+/// the typed name and records the person's id, and the `v46` triggers clear both when that person goes.
 @Suite struct MeetingSpeakerErasureTests {
     enum Ending: CaseIterable { case deleteNow, trashThenThirtyDays }
 
@@ -64,10 +64,11 @@ import Testing
         try await store.markFinalDone(id: meeting)
         let speaker = try #require(try await store.meetingSpeakers(id: meeting).first).id
         try await store.nameMeetingSpeakers(meetingID: meeting, names: [speaker: token], at: f.start)
-        try await link(store, speaker: speaker, meeting: meeting, from: (token, nil), to: (nil, entity))
+        try await store.linkMeetingSpeaker(
+            meetingID: meeting, speakerID: speaker, person: person.identity.id, at: f.start)
         #expect(try await store.meetingSpeakers(id: meeting).first?.personName == "Jon \(token)")
         if unlinkedAgain {
-            try await link(store, speaker: speaker, meeting: meeting, from: (nil, entity), to: (nil, nil))
+            try await store.linkMeetingSpeaker(meetingID: meeting, speakerID: speaker, person: nil, at: f.start)
         }
 
         let now = try #require(try await store.ownerGraphIdentity(id: person.identity.id))
@@ -90,34 +91,5 @@ import Testing
         let kept = try #require(try await store.meetingSpeakers(id: meeting).first)
         #expect(kept.id == speaker && kept.name == nil && kept.personID == nil, "\(label)")
         #expect(try await store.meetingSegments(id: meeting).map(\.speakerID) == [speaker], "\(label)")
-    }
-
-    /// One set as slice 2's `linkMeetingSpeaker` writes it: the name and the person's id, before and after.
-    private func link(
-        _ store: LocalStore, speaker: String, meeting: String, from: (String?, String?), to: (String?, String?)
-    ) async throws {
-        try await store.withWrite { db in
-            try db.execute(
-                sql: "UPDATE meeting_speaker SET name = ?, person_id = ?, named_by = 'owner' WHERE id = ?",
-                arguments: [to.0, to.1, speaker])
-            let set = LocalStore.newID()
-            try db.execute(
-                sql: """
-                    INSERT INTO change_set(id,seq,created_at,author,turn_id,message_key,message_refs,undo_state,pin_until)
-                    VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM change_set),?,'owner',NULL,'meeting.linkSpeaker',?,
-                      'available',NULL)
-                    """,
-                arguments: [
-                    set, StoreTime.string(from: Date()), "[{\"kind\":\"meeting\",\"id\":\"\(meeting)\"}]",
-                ])
-            for (field, before, after) in [("name", from.0, to.0), ("person", from.1, to.1)] {
-                try db.execute(
-                    sql: """
-                        INSERT INTO change_field(
-                          id,change_set_id,object_kind,object_id,field_name,before_value,after_value
-                        ) VALUES (?,?,'meetingSpeaker',?,?,?,?)
-                        """, arguments: [LocalStore.newID(), set, speaker, field, before, after])
-            }
-        }
     }
 }

@@ -324,7 +324,9 @@ extension LocalStore {
         let start: Int = block["byte_start"]
         let count: Int = block["byte_count"]
         let quote = parts.isEmpty || start + count > bytes.count ? nil : bytes.dropFirst(start).prefix(count)
-        let speakers = Set(parts.map { $0["speaker_id"] as String? })
+        // Each line's speaker is read after its joins, so a quote whose lines came from two speakers the owner later
+        // joined reads the joined speaker's label and not "Others" (task 2.6).
+        let speakers = Set(try parts.map { try ($0["speaker_id"] as String?).map { try joinedSpeaker(db, $0) } })
         return TranscriptCitation(
             blockID: blockID, track: track, startMs: block["start_ms"], endMs: block["end_ms"],
             segmentIDs: parts.map { $0["id"] }, quote: quote.flatMap { String(data: $0, encoding: .utf8) },
