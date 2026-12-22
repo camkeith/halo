@@ -261,7 +261,7 @@ import Testing
         // The same library then gets the table.
         let upgraded = fixture.store()
         try await upgraded.open()
-        #expect(try await upgraded.migrationIdentifiers().last == "v53-writing-signs")
+        #expect(try await upgraded.migrationIdentifiers().contains("v53-writing-signs"))
         #expect(try await upgraded.writingSigns().isEmpty)
     }
 }

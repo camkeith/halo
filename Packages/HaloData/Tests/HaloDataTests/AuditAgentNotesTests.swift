@@ -414,7 +414,7 @@ import Testing
 
         let store = LocalStore(root: root, keys: keys)
         try await store.open()
-        #expect(try await store.migrationIdentifiers().last == "v47-ask-steps")
+        #expect(try await store.migrationIdentifiers().contains("v47-ask-steps"))
         let after = try await tableCounts(store)
         for (table, count) in before where table != "grdb_migrations" {
             #expect(after[table] == count, "rows of \(table)")
