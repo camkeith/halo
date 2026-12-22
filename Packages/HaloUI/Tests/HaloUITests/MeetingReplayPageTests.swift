@@ -311,7 +311,8 @@ extension MeetingReplayReaderTests {
     }
 
     /// The room never goes once a page has it, and comes when it is offered later (the final pass finished on the open
-    /// page): a line under the reader keeps its place each time, and the strip shows the chapter.
+    /// page): a line under the reader keeps its place each time, and the strip shows the chapter, also once the room is
+    /// no longer offered.
     @Test(arguments: [false, true]) func theRoomComesOnceAndNeverGoes(_ opensWithRoom: Bool) async throws {
         let segments = Self.call(300)
         let page = try Page(segments, tab: .transcript, room: opensWithRoom, driven: true)
@@ -321,17 +322,66 @@ extension MeetingReplayReaderTests {
         try #require(try await Self.holdsStill(page))
         let before = try #require(Self.place(of: 50, in: page))
         let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
-        for room in [!opensWithRoom, opensWithRoom] {
+        for room in [!opensWithRoom, opensWithRoom, false] {
             page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: room)
             page.host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(300))
             page.host.layoutSubtreeIfNeeded()
             let after = try #require(Self.place(of: 50, in: page))
             #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after) with room \(room)")
-            let titles = Self.assisted(page.host) { elements in
-                elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
-            }
-            #expect(titles > 0)
+        }
+        let titles = Self.assisted(page.host) { elements in
+            elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+        }
+        #expect(titles > 0)
+    }
+
+    /// What the app changes on an open page: the page keeps its root view and watches state.
+    @Observable @MainActor fileprivate final class WatchedChapters {
+        var strip: MeetingChapterStrip?
+        var room = false
+    }
+
+    private struct WatchingPage: View {
+        let segments: [MeetingSegmentInput]
+        let reader: MeetingReplayReader
+        let chapters: WatchedChapters
+
+        var body: some View {
+            Page.view(segments, reader: reader, tab: .transcript, chapters: chapters.strip, room: chapters.room)
+        }
+    }
+
+    /// The room, the chapters and another title come in the very turn in which VoiceOver has read the page, before a
+    /// layout: the line under the reader keeps its place, and following goes on.
+    @Test(arguments: [false, true]) func chaptersComingAsVoiceOverReadsMoveNoLine(_ following: Bool) async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        let chapters = WatchedChapters()
+        page.host.rootView = AnyView(WatchingPage(segments: segments, reader: page.reader, chapters: chapters))
+        page.host.layoutSubtreeIfNeeded()
+        try #require(try await page.reach(50))
+        if !following { page.reader.userScrolled() }
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        let next = MeetingChapter(startMilliseconds: 900_000, endMilliseconds: 1_200_000, title: "Next", source: .topic)
+        let changes: [(String, () -> Void)] = [
+            ("the room", { chapters.room = true }),
+            ("chapters", { chapters.strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter) }),
+            ("another title", { chapters.strip = MeetingChapterStrip(hasChapters: true, current: next) }),
+            ("no title", { chapters.strip = MeetingChapterStrip(hasChapters: true, current: nil) }),
+        ]
+        for (name, change) in changes {
+            let read = Self.assisted(page.host) { $0.count }
+            #expect(read > 20)
+            change()
+            page.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            page.host.layoutSubtreeIfNeeded()
+            let after = try #require(Self.place(of: 50, in: page), "line 50 left the page with \(name)")
+            #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after) with \(name)")
+            #expect(page.reader.isFollowing == following, "\(name)")
         }
     }
 
