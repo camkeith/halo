@@ -163,7 +163,7 @@ import Testing
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered,
             defer: false)
         sheet.isReleasedWhenClosed = false
-        rig.controller.panel.beginSheet(sheet)
+        rig.controller.panel.beginSheet(sheet, completionHandler: nil)
         try #require(rig.controller.panel.attachedSheet === sheet)
         #expect(!rig.controller.open(question: question))
         rig.controller.panel.endSheet(sheet)
