@@ -348,7 +348,9 @@ extension MeetingReplayReaderTests {
         return [element] + children.compactMap { $0 as? NSObject }.flatMap { probeWalk($0, depth + 1) }
     }
 
-    @Test(arguments: [false, true], ["none", "flags", "walk", "walkonly", "kept", "keptwalk"])
+    @Test(
+        arguments: [false, true],
+        ["exact", "nolabels", "layout", "yield", "sleep", "flags", "none", "kept", "keptyield", "keptnone"])
     func probeRoom(_ opensWithRoom: Bool, _ way: String) async throws {
         let kept = way.hasPrefix("kept")
         if kept { Self.probeAX(true) }
@@ -397,54 +399,52 @@ extension MeetingReplayReaderTests {
         page.reader.userScrolled()
         try #require(try await Self.holdsStill(page))
         say("still")
-        if way == "keptwalk" {
-            print("PROBE \(opensWithRoom) \(way) elements \(Self.probeWalk(page.host).count)")
-            say("walked first")
-            page.host.layoutSubtreeIfNeeded()
-            say("walked first and a layout")
-        }
         picture("still")
         let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
         for (turn, room) in [!opensWithRoom, opensWithRoom, false].enumerated() {
             page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: room)
-            say("\(turn) replaced")
             page.host.layoutSubtreeIfNeeded()
             say("\(turn) laid out")
-            for step in 0..<6 {
-                try await Task.sleep(for: .milliseconds(50))
-                page.host.layoutSubtreeIfNeeded()
-                if step % 2 == 1 { say("\(turn) after \((step + 1) * 50) ms") }
+            // As the test does: the run loop has the page to itself for 300 ms.
+            try await Task.sleep(for: .milliseconds(300))
+            say("\(turn) after 300 ms")
+            page.host.layoutSubtreeIfNeeded()
+            say("\(turn) laid out again")
+            if turn == 1 {
+                // What a person sees from here on, when nobody touches the page.
+                for step in 1...20 {
+                    try await Task.sleep(for: .milliseconds(50))
+                    page.host.layoutSubtreeIfNeeded()
+                    if step == 1 || step == 5 || step == 20 { say("1 waited \(step * 50) ms") }
+                }
+                picture("waited")
             }
-            picture("\(turn)-replaced")
             switch way {
-            case "flags", "walk":
+            case "exact", "layout", "yield", "sleep":
+                let count = Self.assisted(page.host) { titles($0) }
+                print("PROBE \(opensWithRoom) \(way) \(turn) titles=\(count)")
+            case "nolabels":
+                _ = Self.assisted(page.host) { $0.count }
+            case "flags":
                 Self.probeAX(true)
-                say("\(turn) flags on")
                 page.host.layoutSubtreeIfNeeded()
-                say("\(turn) flags on and a layout")
-                if way == "walk" {
-                    let elements = Self.probeWalk(page.host)
-                    say("\(turn) walked, elements=\(elements.count) titles=\(titles(elements))")
-                }
                 Self.probeAX(false)
-                say("\(turn) flags off")
-            case "walkonly", "kept", "keptwalk":
-                if way != "kept" {
-                    let elements = Self.probeWalk(page.host)
-                    say("\(turn) walked, elements=\(elements.count) titles=\(titles(elements))")
-                }
+            case "kept", "keptyield":
+                page.host.layoutSubtreeIfNeeded()
+                print("PROBE \(opensWithRoom) \(way) \(turn) titles=\(titles(Self.probeWalk(page.host)))")
             default: break
             }
-            page.host.layoutSubtreeIfNeeded()
-            say("\(turn) end and a layout")
-            try await Task.sleep(for: .milliseconds(100))
-            page.host.layoutSubtreeIfNeeded()
-            say("\(turn) end after 100 ms")
-            picture("\(turn)-end")
+            say("\(turn) walked")
+            if way == "layout" { page.host.layoutSubtreeIfNeeded() }
+            if way.hasSuffix("yield") { await Task.yield() }
+            if way == "sleep" { try await Task.sleep(for: .milliseconds(50)) }
         }
-        // Does it come back by itself, and does Jump to Playing bring it back?
+        // The person's next wheel, then Jump to Playing.
+        let wheel = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        page.scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
         try await page.play(for: 0.5)
-        say("played on")
+        say("wheeled")
         page.reader.jumpToPlaying()
         let back = try await page.frames(200) {
             page.tick(0.001)
