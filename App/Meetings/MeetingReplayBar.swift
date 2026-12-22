@@ -5,6 +5,13 @@ import SwiftUI
 struct MeetingReplayBar: View {
     let playback: MeetingPlaybackController
     @State private var showVolumes = false
+    @State private var showChapters: Bool
+
+    /// `showsChapters` opens the Chapters list at once, for the snapshot fixtures.
+    init(playback: MeetingPlaybackController, showsChapters: Bool = false) {
+        self.playback = playback
+        _showChapters = State(initialValue: showsChapters)
+    }
 
     var body: some View {
         Group {
@@ -24,6 +31,20 @@ struct MeetingReplayBar: View {
                             playback.skip(by: 30)
                         } label: {
                             Label("Forward 30 seconds", systemImage: "goforward.30")
+                        }
+                        // Hidden, not disabled, with fewer than two chapters.
+                        if !playback.shownChapters.isEmpty {
+                            Button {
+                                showChapters.toggle()
+                            } label: {
+                                Label(ChapterListView.title, systemImage: PlayerSymbols.chapters)
+                            }
+                            .help(ChapterListView.title)
+                            .popover(isPresented: $showChapters, arrowEdge: .bottom) {
+                                ChapterListView(
+                                    chapters: playback.shownChapters, currentID: playback.currentChapter?.id,
+                                    play: { playback.playChapter($0) }, close: { showChapters = false })
+                            }
                         }
                         if !playback.silences.gaps.isEmpty {
                             Toggle(
