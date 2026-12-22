@@ -114,7 +114,8 @@ extension LocalStore {
 
     /// Unpins every item in both layouts as one undoable change, and forgets the places Halo chose itself, so the Graph
     /// settles afresh (add-graph-view D5). It touches no evidence, no item and no saved view. The old places stay in
-    /// the change until its Undo expires. Returns the number of pins removed, with no change set when there were none.
+    /// the change until their items or evidence are erased. Returns the number of pins removed, with no change set when
+    /// there were none.
     public func resetGraphPins(at time: Date) async throws -> (changeSetID: String?, pins: Int) {
         try await exclusive {
             try Task.checkCancellation()
