@@ -43,7 +43,8 @@
 
         /// Every state, in snapshot order; each is registered as `notch-<name>`.
         static let names = [
-            "aware", "aware-p2", "capture-warming", "capture-listening-low", "capture-listening-high",
+            "aware", "aware-p2", "capture-warming", "capture-listening-low", "capture-language",
+            "capture-listening-high",
             "capture-no-input", "capture-paused", "capture-writing", "capture-ready", "capture-hover",
             "capture-hover-m0", "capture-hover-reduced", "notice-compact-info", "notice-compact-warning",
             "notice-compact-error", "notice-hover", "notice-hover-m0", "notice-hover-reduced", "notice-d1-word",
@@ -194,6 +195,8 @@
                 return warming
             case "capture-listening-low":
                 return capture(wing(.listening(labeled: false), fill: 0.25), field)
+            case "capture-language":
+                return capture(wing(.listening(labeled: false), fill: 0.4), .text("ES"))
             case "capture-listening-high":
                 return capture(wing(.listening(labeled: false), fill: 0.8), .text(TimerFormat.dictation(12)))
             case "capture-no-input":

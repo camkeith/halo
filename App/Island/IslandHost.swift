@@ -167,6 +167,9 @@ struct MenuTrackingObserver {
         var lastOutcome: DictationOutcome?
         var lastOutcomeDate: Date?
         var focus: HotkeyFocusSnapshot?
+        /// The dictation's language, nil while the owner dictates in one language
+        /// (add-writing-styles-and-languages D7).
+        var language: ShownLanguage?
         var historyOn = true
         var speech = DialInputs.Speech.ready
         var holdToTalk = true
@@ -2144,7 +2147,11 @@ struct MenuTrackingObserver {
         switch machine.capture {
         case .warming, .listening:
             switch machine.destination {
-            case .field: return .symbol("character.cursor.ibeam")
+            // With more than one language the code says more than the text cursor. A missing field or microphone keeps
+            // its own symbol, because it reports a problem (add-writing-styles-and-languages D7).
+            case .field:
+                if let language = snapshot.language { return .text(language.code) }
+                return .symbol("character.cursor.ibeam")
             case .tray: return .symbol("tray.and.arrow.down")
             case .noInput: return .symbol("mic.slash")
             case .timer: return .text(timer)
@@ -2260,8 +2267,13 @@ struct MenuTrackingObserver {
             guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
             return IslandCaptureCopy.inserted(app: app, seconds: seconds)
         }
-        return metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
+        let row = metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
             .replacingOccurrences(of: " \u{00B7} ", with: ", ")
+        // "Listening, Spanish, into Slack": the code in the wing is not read out.
+        guard machine.capture == .listening || machine.capture == .warming, let language = snapshot.language,
+            row.hasPrefix("Listening")
+        else { return row }
+        return "Listening, \(language.name)" + row.dropFirst("Listening".count)
     }
 
     /// The capture layouts' meta row; at rest the catalog's (D14).

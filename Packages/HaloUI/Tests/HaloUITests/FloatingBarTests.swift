@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HaloCore
 import QuartzCore
 import Testing
 
@@ -284,6 +285,85 @@ import Testing
         #expect(paused.size(at: start).width == FloatingBarFrame.labeledHourWidth)
         let narrow = FloatingBarModel(kind: .listening(labeled: false), startedAt: start)
         #expect(narrow.size(at: start.addingTimeInterval(4_000)).width == FloatingBarFrame.narrowWidth)
+    }
+
+    // MARK: Language (add-writing-styles-and-languages D7)
+
+    private static let spanish = ShownLanguage(code: "ES", name: "Spanish")
+
+    /// The states of one dictation in order, as the reducer steps them.
+    private func dictation(labeled: Bool, language: ShownLanguage?, markOnly: Bool = false) -> [FloatingBarModel] {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let steps: [(FloatingBarInput.Kind, TimeInterval)] = [
+            (.listening(labeled: labeled), 0), (.paused, 1), (.finalizing, 2), (.finalizing, 3), (.inserted, 4),
+        ]
+        var model = FloatingBarModel.hidden
+        return steps.map { kind, at in
+            model = FloatingBarReducer.step(
+                model,
+                FloatingBarInput(
+                    kind: kind, levelDBFS: -20, reduceMotion: false, at: start.addingTimeInterval(at),
+                    markOnly: markOnly, language: language))
+            return model
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func theLanguageCodeWidensEveryStateOfADictation(labeled: Bool) {
+        let plain = dictation(labeled: labeled, language: nil)
+        let coded = dictation(labeled: labeled, language: Self.spanish)
+        #expect(coded.map(\.languageCode) == Array(repeating: "ES", count: 5))
+        #expect(plain.map(\.languageCode) == Array(repeating: nil, count: 5))
+        for (one, several) in zip(plain, coded) {
+            #expect(one.kind == several.kind)
+            #expect(several.size.width == one.size.width + FloatingBarFrame.languageWidth)
+            #expect(several.size.height == one.size.height)
+        }
+        #expect(coded.contains { if case .writing = $0.kind { true } else { false } })
+    }
+
+    @Test func theCodeFitsTheRoomItGets() {
+        let style = HaloTokens.Typography.monoMeta
+        let widest =
+            DictationLanguage.allCases.map {
+                NSAttributedString(string: $0.code, attributes: [.font: HaloFonts.nsFont(style, size: style.size)])
+                    .size().width
+            }.max() ?? 0
+        #expect(widest > 0)
+        #expect(widest + HaloTokens.Spacing.sm <= FloatingBarFrame.languageWidth)
+    }
+
+    @Test func voiceOverHearsTheLanguageWhileListening() {
+        let coded = dictation(labeled: true, language: Self.spanish)
+        #expect(coded[0].accessibilityLabel == "Listening, Spanish")
+        #expect(coded[1].accessibilityLabel == "Dictation paused")
+        #expect(dictation(labeled: true, language: nil)[0].accessibilityLabel == "Listening")
+    }
+
+    @Test func theMarkAloneShowsNoCode() {
+        let mark = dictation(labeled: false, language: Self.spanish, markOnly: true)
+        #expect(mark[0].languageCode == nil)
+        #expect(mark[0].size.width == FloatingBarFrame.narrowWidth)
+    }
+
+    @Test func theCodeEndsWithTheDictation() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var model = dictation(labeled: true, language: Self.spanish)[0]
+        model = FloatingBarReducer.step(
+            model, FloatingBarInput(kind: .idle, levelDBFS: -100, reduceMotion: false, at: start))
+        #expect(model.language == nil && model.languageCode == nil)
+        let meeting = FloatingBarReducer.meeting(
+            dictation(labeled: true, language: Self.spanish)[0], .recording(elapsed: 5, level: -20),
+            reduceMotion: false)
+        #expect(meeting.languageCode == nil)
+        #expect(meeting.size == FloatingBarFrame.meetingSize)
+    }
+
+    @Test func aWritingNoteTakesTheWholeBar() {
+        let model = FloatingBarModel(
+            kind: .writing(labeled: false), writingNote: .afterMacOSUpdate, language: Self.spanish)
+        #expect(model.languageCode == nil)
+        #expect(model.size.width == FloatingBarFrame.noticeSize.width)
     }
 
     @Test func timerTextPadsSeconds() {

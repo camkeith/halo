@@ -9,6 +9,10 @@ import Observation
     /// The defaults keys (D11).
     public enum Key {
         public static let language = "dictation.language"
+        /// The languages the owner added to the main one, in order (add-writing-styles-and-languages D7).
+        public static let otherLanguages = "dictation.otherLanguages"
+        /// The language remembered for each app, `[bundle id: code]`.
+        public static let appLanguages = "dictation.appLanguages"
         public static let key = "dictation.key"
         public static let keyBehavior = "dictation.keyBehavior"
         public static let controlOption = "dictation.controlOption"
@@ -50,9 +54,31 @@ import Observation
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let globe: @MainActor () -> GlobeKeyAction
 
-    /// The explicit dictation language, default English (synthesis D25). Halo never detects it.
+    /// The main dictation language, default English (synthesis D25). Halo never detects it. Meetings, Try it, Teach
+    /// Halo and calibration use it, and so does every app without a language of its own.
+    public private(set) var mainLanguage: DictationLanguage {
+        didSet { defaults.set(mainLanguage.rawValue, forKey: Key.language) }
+    }
+
+    /// The languages the owner added, in order; never the main one (add-writing-styles-and-languages D7).
+    public private(set) var otherLanguages: [DictationLanguage] {
+        didSet { defaults.set(otherLanguages.map(\.rawValue), forKey: Key.otherLanguages) }
+    }
+
+    /// The language remembered for each app, by bundle id. An app without a row follows the main language.
+    public private(set) var appLanguages: [String: DictationLanguage] {
+        didSet { defaults.set(appLanguages.mapValues(\.rawValue), forKey: Key.appLanguages) }
+    }
+
+    /// The bundle id of the app a dictation started now would go to, Halo's own when its composer has the focus. The
+    /// App sets it; without it the main language is the only one.
+    @ObservationIgnored public var frontApp: @MainActor () -> String? = { nil }
+
+    /// The language a dictation started now uses: the one remembered for the app in front, else the main one. The
+    /// controller reads it once at key-down, so a session keeps its language. Setting it sets the main language.
     public var language: DictationLanguage {
-        didSet { defaults.set(language.rawValue, forKey: Key.language) }
+        get { otherLanguages.isEmpty ? mainLanguage : language(for: frontApp()) }
+        set { setMainLanguage(newValue) }
     }
 
     /// Whether a language has been stored (onboarding's Try it stores its default on entry when not, D12).
@@ -82,6 +108,90 @@ import Observation
         let instructed = instructedKey
         guard voiceOverRunning else { return instructed }
         return key == .controlOption ? nil : key
+    }
+
+    // MARK: Languages (add-writing-styles-and-languages D7)
+
+    /// Every language the owner dictates in, the main one first.
+    public var languages: [DictationLanguage] { [mainLanguage] + otherLanguages }
+
+    public var usesSeveralLanguages: Bool { !otherLanguages.isEmpty }
+
+    /// The language to show and say with a dictation started now; nil with one language, which needs no telling.
+    public var shownLanguage: DictationLanguage? { usesSeveralLanguages ? language : nil }
+
+    /// The language of one app: the remembered one while the owner still dictates in it, else the main one.
+    public func language(for bundleID: String?) -> DictationLanguage {
+        guard let bundleID, let remembered = appLanguages[bundleID], languages.contains(remembered) else {
+            return mainLanguage
+        }
+        return remembered
+    }
+
+    /// Makes `language` the main one. An added language and the old main one change places, so none is lost.
+    public func setMainLanguage(_ language: DictationLanguage) {
+        if let index = otherLanguages.firstIndex(of: language) { otherLanguages[index] = mainLanguage }
+        // Written even when it is the same: onboarding stores its default this way (`hasStoredLanguage`).
+        mainLanguage = language
+        forgetUnusedLanguages()
+    }
+
+    public func addLanguage(_ language: DictationLanguage) {
+        guard !languages.contains(language) else { return }
+        otherLanguages.append(language)
+    }
+
+    /// Removes an added language. Its apps follow the main one again.
+    public func removeLanguage(_ language: DictationLanguage) {
+        guard otherLanguages.contains(language) else { return }
+        otherLanguages.removeAll { $0 == language }
+        forgetUnusedLanguages()
+    }
+
+    /// What a choice changed, for Undo.
+    public enum LanguageChange: Sendable, Equatable {
+        /// The app's earlier row, nil when it followed the main language.
+        case app(String, previous: DictationLanguage?)
+        case main(previous: DictationLanguage)
+    }
+
+    /// Remembers `language` for an app, or makes it the main one with no app in front. The main language keeps no row,
+    /// so that app follows it from then on. A language the owner does not dictate in changes nothing.
+    @discardableResult
+    public func choose(_ language: DictationLanguage, for bundleID: String?) -> LanguageChange {
+        guard let bundleID else {
+            let previous = mainLanguage
+            if languages.contains(language) { setMainLanguage(language) }
+            return .main(previous: previous)
+        }
+        let previous = appLanguages[bundleID]
+        if languages.contains(language) { appLanguages[bundleID] = language == mainLanguage ? nil : language }
+        return .app(bundleID, previous: previous)
+    }
+
+    /// Undoes a `choose`.
+    public func restore(_ change: LanguageChange) {
+        switch change {
+        case .app(let bundleID, let previous):
+            appLanguages[bundleID] = previous.flatMap { languages.contains($0) ? $0 : nil }
+        case .main(let previous): setMainLanguage(previous)
+        }
+    }
+
+    /// The app follows the main language again.
+    public func forgetLanguage(of bundleID: String) { appLanguages[bundleID] = nil }
+
+    /// The language after `language` in the owner's list, for the Switch language shortcut; nil with one language.
+    public func languageAfter(_ language: DictationLanguage) -> DictationLanguage? {
+        guard usesSeveralLanguages else { return nil }
+        let index = languages.firstIndex(of: language) ?? languages.count - 1
+        return languages[(index + 1) % languages.count]
+    }
+
+    /// Rows for a language the owner no longer dictates in are gone for good, so adding it again starts fresh.
+    private func forgetUnusedLanguages() {
+        let kept = appLanguages.filter { languages.contains($0.value) }
+        if kept.count != appLanguages.count { appLanguages = kept }
     }
 
     /// Hold to talk (default) or tap to toggle.
@@ -212,7 +322,19 @@ import Observation
     public init(defaults: UserDefaults, globe: @escaping @MainActor () -> GlobeKeyAction) {
         self.defaults = defaults
         self.globe = globe
-        language = defaults.string(forKey: Key.language).flatMap(DictationLanguage.init(rawValue:)) ?? .en
+        let main = defaults.string(forKey: Key.language).flatMap(DictationLanguage.init(rawValue:)) ?? .en
+        var others: [DictationLanguage] = []
+        for code in defaults.stringArray(forKey: Key.otherLanguages) ?? [] {
+            guard let language = DictationLanguage(rawValue: code), language != main, !others.contains(language) else {
+                continue
+            }
+            others.append(language)
+        }
+        mainLanguage = main
+        otherLanguages = others
+        appLanguages = (defaults.dictionary(forKey: Key.appLanguages) as? [String: String] ?? [:])
+            .compactMapValues(DictationLanguage.init(rawValue:))
+            .filter { $0.value == main || others.contains($0.value) }
         key = defaults.string(forKey: Key.key).flatMap(DictationKey.init(rawValue:)) ?? .fn
         keyBehavior = defaults.string(forKey: Key.keyBehavior).flatMap(DictationKeyBehavior.init(rawValue:)) ?? .hold
         controlOptionChoice = defaults.object(forKey: Key.controlOption) as? Bool
@@ -244,7 +366,9 @@ import Observation
 
     /// Puts the dictation choices back to their defaults. The login item registration is left as it is.
     public func resetDictation() {
-        language = .en
+        otherLanguages = []
+        appLanguages = [:]
+        mainLanguage = .en
         key = .fn
         keyBehavior = .hold
         controlOptionChoice = nil

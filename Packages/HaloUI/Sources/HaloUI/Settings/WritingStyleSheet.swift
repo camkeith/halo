@@ -112,14 +112,7 @@ public struct WritingStyleSheet: View {
                             .haloTextStyle(HaloTokens.Typography.callout)
                             .foregroundStyle(HaloTokens.Color.ink2.color)
                     }
-                    Button {
-                        actions.removeAppFromKind(row.kind, app.id)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(app.removeLabel)
-                    .accessibilityLabel(app.removeLabel)
+                    RemoveRowButton(label: app.removeLabel) { actions.removeAppFromKind(row.kind, app.id) }
                 }
             }
             HStack {

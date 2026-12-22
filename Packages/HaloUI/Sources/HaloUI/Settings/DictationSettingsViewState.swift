@@ -126,6 +126,47 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         }
     }
 
+    /// A language the owner added to the main one, with whether it can run now
+    /// (add-writing-styles-and-languages D7).
+    public struct AddedLanguage: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var beta: Bool
+        public var availability: LanguageAvailability
+
+        public init(id: String, name: String, beta: Bool = false, availability: LanguageAvailability = .ready) {
+            self.id = id
+            self.name = name
+            self.beta = beta
+            self.availability = availability
+        }
+
+        /// The same line the main language gets.
+        public var line: String? {
+            DictationSettingsViewState.languageLine(name: name, beta: beta, availability: availability)
+        }
+
+        public var removeLabel: String { "Remove \(name)" }
+    }
+
+    /// An app whose language Halo remembers. `iconKey` is what the App's icon builder reads (the app's path).
+    public struct AppLanguage: Sendable, Equatable, Identifiable {
+        /// The bundle id.
+        public var id: String
+        public var name: String
+        public var iconKey: String
+        public var language: String
+
+        public init(id: String, name: String, iconKey: String, language: String) {
+            self.id = id
+            self.name = name
+            self.iconKey = iconKey
+            self.language = language
+        }
+
+        public var removeLabel: String { "Forget the language of \(name)" }
+    }
+
     /// An input device in the picker; `id` is its UID.
     public typealias Device = MicrophoneChoice.Device
 
@@ -259,6 +300,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var screenNames: Bool
     /// "Also add to Today" (add-notes-editor D17); the App sets it from the notes settings.
     public var alsoAddToToday = true
+    /// The languages added to the main one, in the owner's order (add-writing-styles-and-languages D7).
+    public var addedLanguages: [AddedLanguage]
+    /// The apps whose language Halo remembers, by name.
+    public var appLanguages: [AppLanguage]
 
     public static let noFieldTitle = "No text field"
     /// The No text field section's id, a `DictationSettingsView` scroll target.
@@ -305,7 +350,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         cleanup: CleanupRowsState = CleanupRowsState(),
         writingStyle: WritingStyleRowsState = WritingStyleRowsState(),
         learn: Bool = true,
-        screenNames: Bool = true
+        screenNames: Bool = true,
+        addedLanguages: [AddedLanguage] = [],
+        appLanguages: [AppLanguage] = []
     ) {
         self.hotkeyReady = hotkeyReady
         self.listener = listener
@@ -345,6 +392,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.writingStyle = writingStyle
         self.learn = learn
         self.screenNames = screenNames
+        self.addedLanguages = addedLanguages
+        self.appLanguages = appLanguages
     }
 
     // MARK: Status
@@ -468,6 +517,15 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let languageTitle = "Language"
     public static let betaTitle = "Beta"
     public static let languageFooter = "Halo writes in the language you choose. It doesn't guess."
+    /// With more than one language the footer says where a choice is made and that Halo keeps it per app.
+    public static let severalLanguagesFooter =
+        "Choose a language from the Halo menu, and Halo remembers it for the app you are in. It doesn't guess."
+    /// The Language section's id, a scroll target for Edit Languages… and the notice's Open.
+    public static let languageSectionID = "language"
+    public static let addedLanguagesTitle = "Also dictate in"
+    public static let addLanguageTitle = "Add Language…"
+    public static let appLanguagesTitle = "Remembered"
+    public static let appLanguagesFooter = "Every other app uses your main language."
     public static let downloadModelsTitle = "Download Models"
 
     public var fullLanguages: [Language] { languages.filter { !$0.beta } }
@@ -480,22 +538,49 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     /// The availability line, or the beta line when the language runs; nil for a ready full language.
     public var languageLine: String? {
-        let name = languageName
-        switch languageAvailability {
+        Self.languageLine(
+            name: languageName, beta: languages.first { $0.id == language }?.beta ?? false,
+            availability: languageAvailability)
+    }
+
+    static func languageLine(name: String, beta: Bool, availability: LanguageAvailability) -> String? {
+        switch availability {
         case .loading: return "Parakeet Ultra is starting on this Mac. \(name) works when it's ready."
         case .notDownloaded: return "\(name) needs Parakeet Ultra, which isn't downloaded yet."
         case .engineFailed: return WaitReason.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart).line
         case .appleLocaleMissing:
             return "\(name) needs Apple's on-device speech model for \(name), which isn't on this Mac yet."
-        case .ready:
-            let beta = languages.first { $0.id == language }?.beta ?? false
-            return beta ? "Beta: Halo hasn't measured its accuracy in \(name) yet." : nil
+        case .ready: return beta ? "Beta: Halo hasn't measured its accuracy in \(name) yet." : nil
         }
+    }
+
+    /// The section's footer: with more than one language, where to choose one.
+    public var languageFooterText: String {
+        addedLanguages.isEmpty ? Self.languageFooter : Self.severalLanguagesFooter
+    }
+
+    /// The languages Add Language… offers: every one the owner does not dictate in yet, in the picker's order.
+    public var addableLanguages: [Language] {
+        languages.filter { language in
+            language.id != self.language && !addedLanguages.contains { $0.id == language.id }
+        }
+    }
+
+    /// The languages a remembered app can be set to, the main one first.
+    public var ownLanguages: [Language] {
+        ([language] + addedLanguages.map(\.id)).compactMap { id in languages.first { $0.id == id } }
     }
 
     /// Download Models shows with the not downloaded line, until the download starts.
     public var showsDownloadModels: Bool {
         languageAvailability == .notDownloaded(downloading: false)
+    }
+
+    /// The added row that shows Download Models: the first one that needs it, and only when the main language's line
+    /// does not offer it already.
+    public var addedLanguageOfferingDownload: String? {
+        guard !showsDownloadModels else { return nil }
+        return addedLanguages.first { $0.availability == .notDownloaded(downloading: false) }?.id
     }
 
     // MARK: Notch (improve-notch-island D20)
@@ -587,7 +672,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 /// The Dictation pane's Cleanup section (add-dictation-cleanup D10): the toggles, the style, the apps that keep the
 /// user's wording, the S1-mini profile line, the line for a language other than English and the cleanup Status rows.
 public struct CleanupRowsState: Sendable, Equatable {
-    /// The cleanup style; raw values match HaloCore's `CleanupStyle`.
+    /// The three styles the Writing style sheet offers; raw values match HaloCore's `CleanupStyle`.
     public enum Style: String, Sendable, Equatable, CaseIterable, Identifiable {
         case standard, casual, veryCasual
 
@@ -645,7 +730,6 @@ public struct CleanupRowsState: Sendable, Equatable {
     }
 
     public var enabled: Bool
-    public var style: Style
     public var lists: Bool
     public var matchContext: Bool
     /// The installed apps of the effective list, fixed rows first.
@@ -655,18 +739,21 @@ public struct CleanupRowsState: Sendable, Equatable {
     /// The dictation language's id and name.
     public var language: String
     public var languageName: String
+    /// The main language is another one, but the owner also dictates in English, so the English-only controls have an
+    /// effect (add-writing-styles-and-languages D7).
+    public var alsoEnglish: Bool
     /// Low Power Mode is on.
     public var lowPower: Bool
     /// The user added or removed an app, so Restore Defaults has an effect.
     public var isCustomized: Bool
 
     public init(
-        enabled: Bool = true, style: Style = .standard, lists: Bool = true, matchContext: Bool = true,
+        enabled: Bool = true, lists: Bool = true, matchContext: Bool = true,
         apps: [App] = [], model: Model = .ready, service: Service = .ready, language: String = "en",
-        languageName: String = "English", lowPower: Bool = false, isCustomized: Bool = false
+        languageName: String = "English", alsoEnglish: Bool = false, lowPower: Bool = false,
+        isCustomized: Bool = false
     ) {
         self.enabled = enabled
-        self.style = style
         self.lists = lists
         self.matchContext = matchContext
         self.apps = apps
@@ -674,6 +761,7 @@ public struct CleanupRowsState: Sendable, Equatable {
         self.service = service
         self.language = language
         self.languageName = languageName
+        self.alsoEnglish = alsoEnglish
         self.lowPower = lowPower
         self.isCustomized = isCustomized
     }
@@ -690,7 +778,6 @@ public struct CleanupRowsState: Sendable, Equatable {
         "Removes filler words, applies spoken corrections like “scratch that”, and formats punctuation. "
         + "“New line” and “new paragraph” work either way. Your exact words stay available: hold Option in the "
         + "Halo menu to paste them as spoken, or choose Undo AI Edit in Dictations."
-    public static let styleTitle = "Style"
     public static let listsTitle = "Format lists"
     public static let listsFootnote = "Three or more items become a bulleted list."
     public static let matchContextTitle = "Match the text around the cursor"
@@ -716,7 +803,7 @@ public struct CleanupRowsState: Sendable, Equatable {
 
     /// Format lists shapes only the model's output, which runs only for English. It stays enabled while the model is
     /// not downloaded, because it applies once it is.
-    public var listsEnabled: Bool { enabled && language == "en" }
+    public var listsEnabled: Bool { enabled && (language == "en" || alsoEnglish) }
 
     /// "Keep my wording in" decides the route only while cleanup is on, so its rows and buttons dim with the toggles.
     public var appsEnabled: Bool { enabled }
@@ -804,6 +891,12 @@ public struct DictationSettingsActions: Sendable {
     public var setKeySpace: @MainActor @Sendable (Bool) -> Void
     /// A language id.
     public var setLanguage: @MainActor @Sendable (String) -> Void
+    /// The added languages and the remembered apps (add-writing-styles-and-languages D7): a language id, then an
+    /// app's bundle id with the language id chosen for it, then a bundle id.
+    public var addLanguage: @MainActor @Sendable (String) -> Void
+    public var removeLanguage: @MainActor @Sendable (String) -> Void
+    public var setAppLanguage: @MainActor @Sendable (String, String) -> Void
+    public var forgetAppLanguage: @MainActor @Sendable (String) -> Void
     /// A device UID, or nil for Automatic.
     public var setMicrophone: @MainActor @Sendable (String?) -> Void
     public var status: @MainActor @Sendable (DictationSettingsViewState.StatusAction) -> Void
@@ -816,7 +909,6 @@ public struct DictationSettingsActions: Sendable {
     public var setTrackpadFeedback: @MainActor @Sendable (Bool) -> Void
     public var setShowRecentDictations: @MainActor @Sendable (Bool) -> Void
     public var setCleanupEnabled: @MainActor @Sendable (Bool) -> Void
-    public var setCleanupStyle: @MainActor @Sendable (CleanupRowsState.Style) -> Void
     /// The Writing style sheet's three controls (add-writing-styles-and-languages D6).
     public var setWritingPreset: @MainActor @Sendable (WritingKind, CleanupStyle) -> Void
     public var setWritingFinalPeriod: @MainActor @Sendable (WritingKind, FinalPeriod) -> Void
@@ -849,6 +941,10 @@ public struct DictationSettingsActions: Sendable {
         setControlOption: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setKeySpace: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        addLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        removeLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        setAppLanguage: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
+        forgetAppLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         status: @escaping @MainActor @Sendable (DictationSettingsViewState.StatusAction) -> Void = { _ in },
         openKeyboardSettings: @escaping @MainActor @Sendable () -> Void = {},
@@ -860,7 +956,6 @@ public struct DictationSettingsActions: Sendable {
         setTrackpadFeedback: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setShowRecentDictations: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupEnabled: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
-        setCleanupStyle: @escaping @MainActor @Sendable (CleanupRowsState.Style) -> Void = { _ in },
         setWritingPreset: @escaping @MainActor @Sendable (WritingKind, CleanupStyle) -> Void = { _, _ in },
         setWritingFinalPeriod: @escaping @MainActor @Sendable (WritingKind, FinalPeriod) -> Void = { _, _ in },
         setWritingLowercase: @escaping @MainActor @Sendable (WritingKind, Bool) -> Void = { _, _ in },
@@ -884,6 +979,10 @@ public struct DictationSettingsActions: Sendable {
         self.setControlOption = setControlOption
         self.setKeySpace = setKeySpace
         self.setLanguage = setLanguage
+        self.addLanguage = addLanguage
+        self.removeLanguage = removeLanguage
+        self.setAppLanguage = setAppLanguage
+        self.forgetAppLanguage = forgetAppLanguage
         self.setMicrophone = setMicrophone
         self.status = status
         self.openKeyboardSettings = openKeyboardSettings
@@ -895,7 +994,6 @@ public struct DictationSettingsActions: Sendable {
         self.setTrackpadFeedback = setTrackpadFeedback
         self.setShowRecentDictations = setShowRecentDictations
         self.setCleanupEnabled = setCleanupEnabled
-        self.setCleanupStyle = setCleanupStyle
         self.setWritingPreset = setWritingPreset
         self.setWritingFinalPeriod = setWritingFinalPeriod
         self.setWritingLowercase = setWritingLowercase

@@ -604,6 +604,7 @@ final class DictationRig {
                     isVoiceOverEnabled: { [weak self] in self?.voiceOver ?? false },
                     isHeadphones: { [weak self] in MainActor.assumeIsolated { self?.headphones ?? false } },
                     setting: { [settings] in settings.announceListening },
+                    language: { [settings] in settings.shownLanguage },
                     clock: clock),
                 clock: clock,
                 timebase: timebase,

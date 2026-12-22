@@ -84,7 +84,7 @@ final class DictationWiring {
         self.personalization = personalization
         let commonWords = SpellCheckerCommonWords()
         self.commonWords = commonWords
-        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.language })
+        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.mainLanguage })
         self.vocabulary = vocabulary
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
@@ -131,6 +131,9 @@ final class DictationWiring {
                 learned: { id, pairs in vocabulary.learned(pairs, from: id) },
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
+        // The app whose remembered language a dictation started now uses: the same one the controller aims at
+        // (add-writing-styles-and-languages D7).
+        settings.frontApp = { [weak self] in self?.dictationApp?.bundleID }
 
         shortcuts.handlers.dictation = { [weak self] action in
             if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
@@ -183,6 +186,9 @@ final class DictationWiring {
         observeMicrophoneSetting()
         observeLearning()
     }
+
+    /// The app a dictation started now goes to: Halo while its composer has the focus, else the one in front.
+    var dictationApp: FrontmostApp? { controller.inProcessTarget?()?.app ?? FrontmostApp.current() }
 
     /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
     var retryCleanup: DictationRetryCleanup {
