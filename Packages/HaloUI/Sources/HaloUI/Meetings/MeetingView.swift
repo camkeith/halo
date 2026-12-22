@@ -95,6 +95,52 @@ public enum MeetingTab: String, Sendable, CaseIterable {
 /// a `LazyVStack` inside the page's own scroll view, the live edge while recording, and the final pass's status and
 /// hallmark. `ground` runs under the toolbar; the content stays inside the safe area with 24 pt or more at the sides.
 /// The toolbar's menu holds Rename Call Audio…, Redo Final Transcript and Delete Meeting….
+/// What the title strip above a meeting's transcript shows (add-meeting-replay D8).
+public struct MeetingChapterStrip: Equatable, Sendable {
+    /// The meeting has chapters on its timeline: the strip lies over its room (see `MeetingView`).
+    public var hasChapters: Bool
+    /// The chapter that plays or is paused part way; nil before Play and after the end, and then the strip is empty.
+    public var current: MeetingChapter?
+
+    public init(hasChapters: Bool, current: MeetingChapter?) {
+        self.hasChapters = hasChapters
+        self.current = current
+    }
+}
+
+/// One line on opaque `ground` under the toolbar, aligned with the reading column, as the Timeline's pinned day header
+/// is. A model's title is New York, the first words said are SF Pro. It crossfades over `quick`, at once under Reduce
+/// Motion; VoiceOver reads it as a heading and does not announce each change.
+struct MeetingChapterTitleStrip: View {
+    static let height: CGFloat = 34
+    let chapter: MeetingChapter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let chapter {
+                Text(chapter.title)
+                    .haloTextStyle(
+                        chapter.source == .firstWords
+                            ? HaloTokens.Typography.readingHuman : HaloTokens.Typography.readingMachine
+                    )
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                    .id(chapter.id)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.xl3)
+        .frame(maxWidth: HaloTokens.Layout.readingMeasure + 2 * HaloTokens.Spacing.xl3, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+        .background(HaloTokens.Color.ground.color)
+        .animation(reduceMotion ? nil : .easeInOut(duration: HaloTokens.Motion.quick), value: chapter?.id)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 public struct MeetingView: View {
     private typealias S = MeetingViewState
 
@@ -105,6 +151,14 @@ public struct MeetingView: View {
     private let summary: MeetingSummaryViewState?
     /// Lets the transcript follow playback; nil for a live meeting.
     private let replay: MeetingReplayReader?
+    /// The current chapter's title above the transcript (add-meeting-replay D8); nil without a player.
+    private let chapters: MeetingChapterStrip?
+    /// Whether the page can show chapters now (a finished meeting whose audio can play).
+    private let offersRoom: Bool
+    /// Whether the page keeps the chapter strip's room: decided when it opens, or when the final pass finishes on the
+    /// open page, and never taken back, since a room that came and went with chapters would move the line under the
+    /// reader.
+    @State private var chapterRoom: Bool
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
     @State private var followed: MeetingSummaryAnchor?
@@ -122,10 +176,13 @@ public struct MeetingView: View {
     public init(
         state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
         citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil,
-        replay: MeetingReplayReader? = nil
+        replay: MeetingReplayReader? = nil, chapters: MeetingChapterStrip? = nil, chapterRoom: Bool = false
     ) {
         self.summary = summary
         self.replay = replay
+        self.chapters = chapters
+        offersRoom = chapterRoom
+        _chapterRoom = State(initialValue: chapterRoom)
         _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
         self.actions = actions
@@ -135,6 +192,12 @@ public struct MeetingView: View {
 
     private var collapsed: Bool { width > 0 && width < HaloTokens.Layout.transcriptCollapseBelow }
     private var showsSummary: Bool { summary != nil && tab == .summary }
+    /// The chapter title strip's room at the top of the page (add-meeting-replay D8), on both tabs so the tabs do not
+    /// move when the person switches, and only on a page that can show chapters, so no other page has a blank band.
+    /// It comes in the update that offers it; `chapterRoom` then keeps it.
+    private var stripRoom: CGFloat {
+        (chapterRoom || offersRoom) && !state.isLive ? MeetingChapterTitleStrip.height : 0
+    }
     private var citedSegments: Set<String> {
         followed.map { Set($0.segmentIDs) } ?? Set([citedSegmentID].compactMap { $0 })
     }
@@ -203,6 +266,7 @@ public struct MeetingView: View {
             } action: {
                 width = $0
             }
+            .background(alignment: .top) { RoomKeeper(room: stripRoom, replay: replay).frame(width: 0, height: 0) }
             .background(alignment: .top) {
                 // Also under a page shorter than the window, so a click there ends an edit of the title.
                 PageKeys(replay: replay).focused($transcriptFocused).frame(minHeight: height, maxHeight: .infinity)
@@ -213,6 +277,20 @@ public struct MeetingView: View {
         } action: {
             height = $0
         }
+        // A page that can show chapters keeps the strip's room above its header from the moment it opens, as a
+        // margin of the page's content, and on the Transcript tab the strip lies over that room once the meeting has
+        // chapters. Chapters come and go (the audio becomes ready, a summary is written, undone or redacted, a load
+        // fails, the player is lent to another page); a room that came with them would move the line under the reader.
+        // As a margin, the room is outside what the page shows, as the toolbar is: the reader follows a line to below
+        // it, Page Down and VoiceOver's scroll to a line stop at it, and no line is ever under the strip. The margin
+        // is the scroller's too, so its knob starts below the strip and can always be grabbed.
+        .contentMargins(.top, stripRoom)
+        .overlay(alignment: .top) {
+            if stripRoom > 0, !showsSummary, let chapters, chapters.hasChapters {
+                MeetingChapterTitleStrip(chapter: chapters.current)
+            }
+        }
+        .onChange(of: offersRoom) { _, offers in if offers { chapterRoom = true } }
         .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
@@ -924,6 +1002,89 @@ private struct PageKeys: View {
         }
         clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
         scroll.reflectScrolledClipView(clip)
+    }
+}
+
+/// Keeps the line under the reader in place when the chapter strip's room comes to an open page (the final pass
+/// finished while it was open). The room is a margin of the page, and AppKit keeps the content at the same distance
+/// from the margin's edge when it grows, so every line would move down by the room; the page goes back to where it was
+/// in the layout that grows the margin. A page at its top stays at its top, so its header moves down once with the rest
+/// of the finished page and the strip covers none of it.
+private struct RoomKeeper: NSViewRepresentable {
+    let room: CGFloat
+    let replay: MeetingReplayReader?
+
+    @MainActor final class Coordinator {
+        var room: CGFloat?
+        private var observer: (any NSObjectProtocol)?
+        private var expiry: Task<Void, Never>?
+        /// The margin has grown: the keeper holds the page until the layout ends.
+        private var grown = false
+
+        /// Puts the page back at `y` when its top margin has grown to `margin`, and again at each move in that
+        /// layout: the scroll view moves the page with the margin, then again as it measures the content. Nobody else
+        /// moves the page within a layout, so it holds until the next main actor turn. A layout that has not come
+        /// within a second never will; nothing moved then, so nothing is moved back.
+        func keep(_ scroll: NSScrollView, at y: CGFloat, margin: CGFloat) {
+            end()
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil
+            ) { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let scroll else { return }
+                    self?.hold(scroll, at: y, margin: margin)
+                }
+            }
+            expiry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { self?.end() }
+            }
+        }
+
+        private func hold(_ scroll: NSScrollView, at y: CGFloat, margin: CGFloat) {
+            guard scroll.contentInsets.top >= margin - 0.5 else { return }
+            if !grown {
+                grown = true
+                expiry?.cancel()
+                expiry = Task { [weak self] in self?.end() }
+            }
+            let clip = scroll.contentView
+            var bounds = clip.bounds
+            bounds.origin.y = y
+            let origin = clip.constrainBoundsRect(bounds).origin
+            guard abs(origin.y - clip.bounds.minY) >= 0.5 else { return }
+            clip.setBoundsOrigin(origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+
+        private func end() {
+            observer.map(NotificationCenter.default.removeObserver)
+            observer = nil
+            expiry?.cancel()
+            expiry = nil
+            grown = false
+        }
+
+        isolated deinit { end() }
+    }
+
+    /// Takes no click: the page's keys and a click beside the words go to the view behind it.
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        let old = context.coordinator.room
+        context.coordinator.room = room
+        guard let old, room > old, let scroll = view.enclosingScrollView else { return }
+        let y = scroll.contentView.bounds.minY
+        guard y > -scroll.contentInsets.top + 0.5 else { return }
+        // The reader's own move, not the person's: following goes on.
+        if replay?.isFollowing == true { replay?.holdTarget() }
+        context.coordinator.keep(scroll, at: y, margin: scroll.contentInsets.top + room - old)
     }
 }
 

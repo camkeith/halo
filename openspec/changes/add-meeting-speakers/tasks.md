@@ -186,6 +186,9 @@ Start after `feature/engine-qwen4` is merged, because it changes the model the c
   Verify: `AskRetriever` tests: "What did Jon say about the budget?" gets a passage with "Jon:"; a joined speaker has one label.
   Built as `AskMeetingTranscript.labelledText`. An indexed passage gets the labels too, when it is read (`RetrievalPassage.labelledText`); the index is unchanged. `MeetingSpeakerNamesInUseTests` passes locally; the `AskRetriever` test runs in CI only; tick this when CI is green on it.
 
+- [ ] 3.3a **Removed text** (speed-up-answers D6). Once Ask labels turns with a linked person's name, that name is a label: in `HaloData`'s `RemovedText.tables`, put `entity.display_name` in `hides` as well as `words`, as `meeting_speaker.name` is, so a rename that keeps the old name at its beginning ("Jon" to "Jonas") counts too. Add the same for any new column 3.3 puts in a prompt.
+  Verify: `RemovedTextTests.meetings` (or a graph case): renaming the linked person "Jon" to "Jonas" raises the count; `everyWatchedColumnCountsAlone` passes.
+
 - [ ] 3.4 **Snapshots:** re-render `meeting-summary*` and `meeting-action-items` with a named speaker.
   Verify: looked at in light and dark.
   The fixtures name Jon and Speaker 1. Not rendered or looked at yet.
