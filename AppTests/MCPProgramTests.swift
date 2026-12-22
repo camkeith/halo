@@ -175,6 +175,23 @@
             one.folder.remove()
         }
 
+        /// Remove gives a program some seconds to end. Quit during that time does not.
+        @Test func quitWhileAProgramIsStoppingLeavesNoneEither() async throws {
+            let script = "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 1; done\n"
+            let one = try Program(script, startTime: .milliseconds(200))
+            _ = try? await one.connection().connect()
+            let pid = one.started.pid
+            let program = one.program
+            let stopping = Task { await program.close(headers: [:]) }
+            try await mcpWait { program.isOver }
+            #expect(Self.isRunning(pid))
+            program.closeNow()
+            // Far less than the six seconds that closing alone takes.
+            try await mcpWait { !Self.isRunning(pid) }
+            await stopping.value
+            one.folder.remove()
+        }
+
         @Test func aProgramThatEndsDuringACallIsUnknownAndOneThatNeverSpokeDidNotStart() async throws {
             let one = try Program(does: "kill -9 $$")
             #expect(await Self.failure(one.connection()) == MCPCallError(.dropped, reach: .unknown))

@@ -20,6 +20,13 @@
 
             static let answers = Mutex<[String: Answer]>([:])
             static let requests = Mutex<[(address: String, body: String)]>([])
+            /// Addresses whose answers wait for `release`, with those that wait now.
+            static let held = Mutex<[String: [@Sendable () -> Void]]>([:])
+
+            static func hold(_ address: String) { held.withLock { $0[address] = [] } }
+            static func release(_ address: String) {
+                for answer in held.withLock({ $0.removeValue(forKey: address) }) ?? [] { answer() }
+            }
 
             override class func canInit(with request: URLRequest) -> Bool { true }
             override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -37,6 +44,14 @@
                 }
                 let address = url.absoluteString
                 Self.requests.withLock { $0.append((address, String(decoding: body, as: UTF8.self))) }
+                let waits = Self.held.withLock { held in
+                    held[address]?.append { self.answer(url, address) }
+                    return held[address] != nil
+                }
+                if !waits { answer(url, address) }
+            }
+
+            private func answer(_ url: URL, _ address: String) {
                 let answer = Self.answers.withLock { $0[address] } ?? Answer(status: 404, json: "")
                 guard
                     let response = HTTPURLResponse(
@@ -294,6 +309,22 @@
             #expect(world.requests("/token").count == 1)
             guard case .session(let kept)? = fixture.secrets.all[id] else { return #expect(Bool(false), "no session") }
             #expect(kept.tokens.access == "a1" && kept.tokens.refresh == "r1")
+            await fixture.close()
+        }
+
+        /// The owner removes a server, or signs out, while Halo renews its token. The new one must not be kept.
+        @Test(arguments: [true, false]) func aRefreshThatEndsAfterRemoveKeepsNothing(removes: Bool) async throws {
+            let world = World()
+            let fixture = try await MCPFixture(signIn: world.signIn())
+            let id = try await fixture.add()
+            try fixture.secrets.save(stale(world), server: id)
+            Web.hold("\(world.issuer)/token")
+            let running = Task { try await fixture.tools.use(id) { _ in } }
+            try await mcpWait { world.requests("/token").count == 1 }
+            if removes { _ = await fixture.tools.remove(id) } else { fixture.tools.signOut(id) }
+            Web.release("\(world.issuer)/token")
+            _ = try? await running.value
+            #expect(fixture.secrets.all.isEmpty)
             await fixture.close()
         }
 

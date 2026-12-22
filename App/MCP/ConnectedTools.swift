@@ -69,6 +69,8 @@ import Observation
     private struct Session {
         var connection: MCPConnection
         var transport: any MCPTransport
+        /// Its key in `open`.
+        var key: UUID
         /// The token it was made with. A new one makes a new session.
         var token: String?
         var ready: Task<Void, any Error>
@@ -87,6 +89,8 @@ import Observation
     @ObservationIgnored private var store: LocalStore?
     @ObservationIgnored private var sessions: [String: Session] = [:]
     @ObservationIgnored private var renewals: [String: Task<MCPSecret.Session, any Error>] = [:]
+    /// Every transport that may still run, also one that is only being tried or is on its way to its end. Quit ends them.
+    @ObservationIgnored private var open: [UUID: any MCPTransport] = [:]
     @ObservationIgnored private var offline: ModelEgressPolicy.OfflineObservation?
 
     init(egress: ModelEgressPolicy, reach: Reach) {
@@ -150,6 +154,8 @@ import Observation
         guard let transport = transport(for: server, secret: secret) else {
             return .failed(MCPFailure.malformed.sentence)
         }
+        let key = UUID()
+        open[key] = transport
         let connection = MCPConnection(transport: transport, accepted: Self.accepted(server.kind))
         let clock = ContinuousClock()
         let started = clock.now
@@ -157,7 +163,7 @@ import Observation
             let tools = try await connection.tools(serverID: server.id)
             logConnect(ok: true, since: started)
             logTools(tools)
-            await connection.close()
+            close(connection, key: key)
             try Task.checkCancellation()
             var saved = server
             saved.connectedAt = .now
@@ -171,7 +177,7 @@ import Observation
             await reload()
             return .added(server.id)
         } catch {
-            await connection.close()
+            close(connection, key: key)
             let failure = MCPFailure(error)
             logConnect(ok: false, since: started)
             if error is MCPKeychain.Failure { return .failed("Halo could not save the token in the keychain.") }
@@ -222,6 +228,7 @@ import Observation
 
     func finishSignIn(_ id: String, session: MCPSecret.Session) async -> String? {
         guard entry(id) != nil else { return nil }
+        stopRenewing(id)
         do {
             try reach.secrets.save(.session(session), server: id)
         } catch {
@@ -234,6 +241,7 @@ import Observation
 
     /// Forgets the sign-in on this Mac. The server's tools stay, and need a new one.
     func signOut(_ id: String) {
+        stopRenewing(id)
         do {
             try reach.secrets.remove(server: id)
         } catch {
@@ -250,6 +258,7 @@ import Observation
     /// leaves the server in the list, so the owner can try again.
     func remove(_ id: String) async -> String? {
         guard let store else { return nil }
+        stopRenewing(id)
         do {
             try reach.secrets.remove(server: id)
         } catch {
@@ -327,13 +336,15 @@ import Observation
             throw error
         }
         sessions[id]?.uses += 1
-        defer { release(id) }
+        defer { release(id, connection) }
         do {
             return try await body(connection)
         } catch {
             switch (error as? MCPCallError)?.failure ?? MCPFailure(error) {
             // The server is as well as it was: it said no, or the owner stopped waiting.
             case .server, .cancelled, .timedOut, .sessionExpired: break
+            // The token ended during the session. The next use renews it, or says that the owner has to sign in.
+            case .needsSignIn: end(id)
             default:
                 end(id)
                 statuses[id] = Self.status(after: error, signedIn: signedIn.contains(id))
@@ -351,8 +362,9 @@ import Observation
         }
     }
 
-    private func release(_ id: String) {
-        guard sessions[id] != nil else { return }
+    /// The session may have ended meanwhile and another one be in its place, which this use does not count for.
+    private func release(_ id: String, _ connection: MCPConnection) {
+        guard sessions[id]?.connection === connection else { return }
         sessions[id]?.uses -= 1
         sessions[id]?.idle?.cancel()
         sessions[id]?.idle = Task { [weak self, idle = reach.idle] in
@@ -391,7 +403,9 @@ import Observation
         let connection = MCPConnection(transport: transport, accepted: Self.accepted(server.kind))
         statuses[id] = .connecting
         let ready = Task { try await self.check(connection, of: id) }
-        sessions[id] = Session(connection: connection, transport: transport, token: token, ready: ready)
+        let key = UUID()
+        open[key] = transport
+        sessions[id] = Session(connection: connection, transport: transport, key: key, token: token, ready: ready)
         try await withTaskCancellationHandler {
             try await ready.value
         } onCancel: {
@@ -424,11 +438,13 @@ import Observation
         if let running = renewals[id] { return try await running.value }
         let task = Task {
             let renewed = try await reach.signIn.refresh(session)
+            // Remove and Sign Out may have deleted the secret meanwhile. It must not come back.
+            try Task.checkCancellation()
             try reach.secrets.save(.session(renewed), server: id)
             return renewed
         }
         renewals[id] = task
-        defer { renewals[id] = nil }
+        defer { if renewals[id] == task { renewals[id] = nil } }
         do {
             return try await task.value
         } catch is MCPSignInFlow.Refusal {
@@ -436,6 +452,8 @@ import Observation
             throw MCPFailure.needsSignIn(challenge: nil)
         }
     }
+
+    private func stopRenewing(_ id: String) { renewals.removeValue(forKey: id)?.cancel() }
 
     private func transport(for server: MCPServerRecord, secret: MCPSecret?) -> (any MCPTransport)? {
         switch server.kind {
@@ -463,12 +481,20 @@ import Observation
         guard let session = sessions.removeValue(forKey: id) else { return }
         session.idle?.cancel()
         session.ready.cancel()
-        Task { await session.connection.close() }
+        close(session.connection, key: session.key)
     }
 
-    /// Quit. No program is left after it.
+    private func close(_ connection: MCPConnection, key: UUID) {
+        Task {
+            await connection.close()
+            open[key] = nil
+        }
+    }
+
+    /// Quit. No program is left after it, also none that was being added or had not finished stopping.
     func quit() {
-        for session in sessions.values { session.transport.closeNow() }
+        for transport in open.values { transport.closeNow() }
+        open = [:]
         sessions = [:]
     }
 

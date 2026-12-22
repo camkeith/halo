@@ -9,6 +9,7 @@
     /// JSON message per line, and stops with `close`. Offline ends what is on its way and keeps it from starting.
     nonisolated final class MCPProgram: MCPTransport {
         private struct State {
+            /// Stays while the process may run, also after `close`, so that Quit still finds it.
             var child: MCPChild?
             var waiting: [Int: CheckedContinuation<Data, any Error>] = [:]
             var closed = false
@@ -63,7 +64,7 @@
         var isOver: Bool { state.withLock { $0.closed } }
 
         func respond(_ body: Data, headers: [String: String]) async {
-            state.withLock { $0.child }?.write(body)
+            state.withLock { $0.closed ? nil : $0.child }?.write(body)
         }
 
         func close(headers: [String: String]) async {
@@ -120,11 +121,10 @@
             state.withLock { $0.waiting.removeValue(forKey: id) }?.resume(with: result)
         }
 
-        /// Takes the child and ends every wait.
+        /// Refuses everything from now on and ends every wait. Gives back the program, which may still run.
         @discardableResult private func end(_ failure: MCPFailure) -> MCPChild? {
             let (child, waiting) = state.withLock { state in
                 defer {
-                    state.child = nil
                     state.waiting = [:]
                     state.closed = true
                 }
@@ -153,6 +153,7 @@
                 Task { await child.stop() }
             case .ended:
                 end(state.withLock { $0.spoke } ? .dropped : .notStarted)
+                state.withLock { $0.child = nil }
             }
         }
     }
