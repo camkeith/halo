@@ -219,6 +219,13 @@ import Testing
         #expect(model.notice == heardNothing)
     }
 
+    /// The shadow (DESIGN.md: 0 6 20) fades out inside the panel, so it never ends in a line.
+    @Test func thePanelHoldsTheWholeShadow() {
+        #expect(FloatingBarFrame.shadowMargin >= 6 + 20)
+        let bar = CGRect(x: 100, y: 100, width: 248, height: 36)
+        #expect(FloatingBarFrame.panelFrame(around: bar).insetBy(dx: 26, dy: 26).contains(bar))
+    }
+
     /// improve-notch-island D16: the long app name is never cut; the card grows instead (at most two lines each).
     @Test func longAppNoticeIsNotTruncated() {
         let notice = NoticeCatalog.d5(app: "Microsoft Word")
