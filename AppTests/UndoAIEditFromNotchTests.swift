@@ -84,8 +84,9 @@ import Testing
         let dial = try #require(rig.openDial())
         #expect(dial.meta == .aiEdit(undone: true))
         #expect(dial.meta.text == "Paste and Copy now use your words as spoken")
-        // Paste as Spoken has nothing different left to paste; More offers Redo.
-        #expect(dial.slots[3] == nil)
+        // As spoken has nothing different left to paste, so Paste and Copy have no Option-click; More offers Redo.
+        #expect(dial.slots[1]?.alternate == nil)
+        #expect(dial.slots[2]?.alternate == nil)
         let redoMenu = rig.tools.moreMenu()
         let redo = try #require(redoMenu.item(withTitle: "Redo AI Edit"))
         #expect(redo.toolTip == "Paste and Copy now use Halo's cleanup")
@@ -257,19 +258,23 @@ import Testing
         #expect(rig.tools.aiEdit == nil)
     }
 
-    @Test func slotFourPastesTheRawWordsWithoutTouchingTheStore() async throws {
+    /// Paste as Spoken is the Option-click of Paste, Copy as Spoken of Copy (add-notch-meetings D9).
+    @Test func optionClickPastesTheRawWordsWithoutTouchingTheStore() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let session = try await dictate(fixture.store)
         let rig = rig(session: session)
         let model = await model(fixture.store, rig)
         let dial = try #require(rig.openDial())
-        let slot = try #require(dial.slots[3])
-        #expect(slot.id == .pasteSpoken)
-        #expect(slot.action == .pasteLastAsSpoken)
-        #expect(slot.alternate == .copyLastAsSpoken)
-        rig.tools.perform(slot.action)
-        rig.tools.perform(try #require(slot.alternate))
+        #expect(dial.slots[3] == nil)
+        let paste = try #require(dial.slots[1])
+        let copy = try #require(dial.slots[2])
+        #expect(paste.id == .paste)
+        #expect(paste.alternate == .pasteLastAsSpoken)
+        #expect(copy.alternate == .copyLastAsSpoken)
+        #expect(paste.caption.hasSuffix(DialCatalog.spokenHint))
+        rig.tools.perform(try #require(paste.alternate))
+        rig.tools.perform(try #require(copy.alternate))
         #expect(rig.inserted == [Self.raw])
         #expect(rig.calls == ["pasteLastAsSpoken", "copyLastAsSpoken"])
         #expect(try await fixture.store.dictation(id: DictationHistory.key(session))?.aiEditUndone == false)

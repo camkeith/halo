@@ -31,6 +31,51 @@ import Testing
             ])
         rig.tools.perform(.openDictations)
         #expect(rig.calls.last == "openDictations \(DictationHistory.key(rig.last!.sessionID!))")
+        // The meeting's controls (add-notch-meetings D8, D9), each once.
+        rig.calls.removeAll()
+        let meetingActions: [DialAction] = [
+            .startMeeting, .stopMeeting, .recordOffer(pid: 900, appName: "Zoom"), .pauseMeeting, .resumeMeeting,
+            .openMeeting,
+        ]
+        for action in meetingActions { #expect(rig.tools.perform(action)) }
+        #expect(
+            rig.calls == [
+                "startMeeting", "stopMeeting", "recordOfferedCall 900 Zoom", "pauseMeeting", "resumeMeeting",
+                "openMeeting",
+            ])
+    }
+
+    /// Paste as Spoken is the Option-click of Paste, Copy as Spoken of Copy (add-notch-meetings D9). The view sends
+    /// `slot.action(option:)` with the session the dial shows, as a click does.
+    @Test func optionClickOnPasteAndCopyUsesTheWordsAsSpoken() throws {
+        var performed: [DialAction] = []
+        let rig = NotchToolsRig(
+            rig: NotchRig(perform: {
+                performed.append($0)
+                return true
+            }))
+        let last = Self.transcript()
+        rig.last = last
+        rig.sync()
+        let dial = try #require(rig.openDial())
+        let paste = try #require(dial.slots[1])
+        let copy = try #require(dial.slots[2])
+        #expect(paste.caption.hasSuffix("Option: as spoken"))
+        let actions = try #require(rig.rig.canvas.actions)
+        let session = try #require(dial.transcriptSession)
+        actions.performTranscript(paste.action(option: true), session)
+        actions.performTranscript(copy.action(option: true), session)
+        actions.performTranscript(paste.action(option: false), session)
+        #expect(performed == [.pasteLastAsSpoken, .copyLastAsSpoken, .pasteLast])
+
+        // Without a cleanup edit there is nothing different to paste: Option-click is a plain Paste.
+        performed.removeAll()
+        rig.last = Self.transcript(raw: "Send it.", text: "Send it.")
+        rig.sync()
+        let plain = try #require(rig.dial?.slots[1])
+        #expect(plain.alternate == nil)
+        actions.performTranscript(plain.action(option: true), try #require(rig.dial?.transcriptSession))
+        #expect(performed == [.pasteLast])
     }
 
     @Test func copyShowsTheCheckmarkForTwoSecondsFromTheLatestWrite() async throws {
