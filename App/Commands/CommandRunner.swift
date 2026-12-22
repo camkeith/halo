@@ -117,19 +117,18 @@ import Observation
         isChecking = true
         let run = run
         task = Task { [weak self] in
-            let (warnings, withheld) = await Task.detached(priority: .userInitiated) {
-                (CommandGuard.warnings(job, text: shown), CommandGuard.withholds(job, text: shown))
-            }.value
+            let outcome = await Self.checkStopped(job, shown)
             guard let self, self.run == run else { return }
             isChecking = false
+            switch outcome {
             // A stop is no way around a withheld result: the same rule as the finished reply's.
-            if withheld {
-                result.warnings = []
-                state = .withheld(result)
-                return
+            case .withheld: state = .withheld(result)
+            case .review(_, let warnings):
+                result.warnings = warnings
+                state = .stopped(result)
+            // It took too long to check, so nothing vouches for it.
+            case .rejected, .unchanged: fail(.unusable)
             }
-            result.warnings = warnings
-            state = .stopped(result)
         }
     }
 
@@ -182,33 +181,35 @@ import Observation
         }
     }
 
-    private enum Checked: Sendable {
+    enum Checked: Sendable, Equatable {
         case review(Result)
         case withheld(Result)
         case unchanged, unusable
     }
 
-    /// Checks and compares off the main actor: a long note has many names to look up.
-    private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
-        await Task.detached(priority: .userInitiated) {
-            switch CommandGuard.check(
-                job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
-            {
-            case .rejected: .unusable
-            case .withheld(let text):
-                .withheld(
-                    Result(text: text, blocks: CommandBlocks.split(text, finished: true), difference: nil, warnings: [])
-                )
-            case .unchanged: .unchanged
-            case .review(let text, let warnings):
-                .review(
-                    Result(
-                        text: text, blocks: CommandBlocks.split(text, finished: true),
-                        difference: job.kind == .change
-                            ? CommandDiff.make(original: job.source, proposed: text) : nil,
-                        warnings: warnings))
-            }
-        }.value
+    /// Checks and compares off the main actor: a long note has many names to look up. It stays in the command's own
+    /// task, so whatever ends the command ends the check (build note 80).
+    @concurrent static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
+        switch CommandGuard.check(
+            job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
+        {
+        case .rejected: .unusable
+        case .withheld(let text):
+            .withheld(
+                Result(text: text, blocks: CommandBlocks.split(text, finished: true), difference: nil, warnings: []))
+        case .unchanged: .unchanged
+        case .review(let text, let warnings):
+            .review(
+                Result(
+                    text: text, blocks: CommandBlocks.split(text, finished: true),
+                    difference: job.kind == .change
+                        ? CommandDiff.make(original: job.source, proposed: text) : nil,
+                    warnings: warnings))
+        }
+    }
+
+    @concurrent static func checkStopped(_ job: CommandJob, _ text: String) async -> CommandGuard.Outcome {
+        CommandGuard.checkStopped(job, text: text)
     }
 
     private func finish(_ outcome: Checked) {

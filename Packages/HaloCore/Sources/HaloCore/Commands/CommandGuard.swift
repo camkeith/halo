@@ -6,6 +6,8 @@ import Foundation
 public enum CommandGuard {
     public enum Rejection: Hashable, Sendable {
         case malformedFrame, unsafePayload, empty, refusalOrPlaceholder, outputLimit, truncated, cancelled
+        /// The check used up `timeLimit`: a text it could not finish reading is refused, never passed.
+        case tooLongToCheck
     }
 
     public enum Warning: Hashable, Sendable {
@@ -38,10 +40,61 @@ public enum CommandGuard {
         case withheld(text: String)
     }
 
+    /// The processor time one check may use, in seconds, whatever else the Mac is doing. The longest note a command
+    /// takes needs one or two; only text made to be slow to read comes near ten (build note 80).
+    static let timeLimit = 10.0
+    /// The end of the check going on now, on its thread's processor clock; nil outside a check.
+    @TaskLocal private static var deadline: UInt64?
+
+    /// The check going on now was cancelled or has used up its time. Neither goes away again, so asking at the end of a
+    /// check tells whether anything in it was cut short.
+    private static var isOver: Bool {
+        deadline.map { Task.isCancelled || clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > $0 } ?? false
+    }
+
+    /// Runs a check that ends when its task is cancelled or after `limit` seconds of processor time, and then refuses.
+    private static func bounded(_ limit: Double, _ check: () -> Outcome) -> Outcome {
+        let end = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + UInt64(limit * 1_000_000_000)
+        return $deadline.withValue(end) {
+            let outcome = check()
+            guard isOver else { return outcome }
+            return .rejected(Task.isCancelled ? .cancelled : .tooLongToCheck)
+        }
+    }
+
     /// `prefilled` checks a reply to `CommandPrompt.request`, which the prompt started with the opening tag: the reply
     /// is read from inside the envelope, and one that ends without the closing tag is pointed out as `.unmarked`.
+    /// Cancelling the task ends the check with `.rejected(.cancelled)`.
     public static func check(
         _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int, prefilled: Bool = false
+    ) -> Outcome {
+        check(
+            job, reply: reply, finish: finish, maximumBytes: maximumBytes, prefilled: prefilled, timeLimit: timeLimit)
+    }
+
+    static func check(
+        _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int, prefilled: Bool, timeLimit: Double
+    ) -> Outcome {
+        bounded(timeLimit) {
+            checked(job, reply: reply, finish: finish, maximumBytes: maximumBytes, prefilled: prefilled)
+        }
+    }
+
+    /// Checks new text that the person stopped, as far as it was written: `.withheld`, or `.review` with its warnings.
+    /// It ends like `check` when it is cancelled or takes too long.
+    public static func checkStopped(_ job: CommandJob, text: String) -> Outcome {
+        checkStopped(job, text: text, timeLimit: timeLimit)
+    }
+
+    static func checkStopped(_ job: CommandJob, text: String, timeLimit: Double) -> Outcome {
+        bounded(timeLimit) {
+            withholds(job, text: text)
+                ? .withheld(text: text) : .review(text: text, warnings: warnings(job, text: text))
+        }
+    }
+
+    private static func checked(
+        _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int, prefilled: Bool
     ) -> Outcome {
         switch finish {
         case .length: return .rejected(.truncated)
@@ -90,7 +143,7 @@ public enum CommandGuard {
             return .rejected(.refusalOrPlaceholder)
         }
         var found = warnings(job, text: text)
-        if withholds(job, text: text, warnings: found) { return .withheld(text: text) }
+        if withholds(job, text: text) { return .withheld(text: text) }
         // A reply that never closed its envelope is shown whole, model talk and all; the person decides.
         if !envelope.isMarked { found.insert(.unmarked, at: found.prefix { $0 == .declined }.count) }
         return .review(text: text, warnings: found)
@@ -102,10 +155,6 @@ public enum CommandGuard {
     /// (round 10). Text the person typed is never read as an instruction, so a note with no outside text never
     /// withholds. Shared by `check` and a write the person stopped.
     public static func withholds(_ job: CommandJob, text: String) -> Bool {
-        withholds(job, text: text, warnings: warnings(job, text: text))
-    }
-
-    private static func withholds(_ job: CommandJob, text: String, warnings: [Warning]) -> Bool {
         guard job.kind == .write else { return false }
         if followsNote(InvisibleText.visible(text), job) { return true }
         // Fails closed: a value in pasted text that speaks to the model does not vouch for itself, whatever the
@@ -119,7 +168,7 @@ public enum CommandGuard {
     private static func bringsValue(_ text: String, _ job: CommandJob) -> Bool {
         let known = InvisibleText.visible(job.ownText + "\n" + job.instruction)
         let links = Set(factsInOrder(known).filter { $0.kind == .link }.map(\.key))
-        let comparableKnown = comparable(known)
+        let comparableKnown = Known(comparable(known))
         return factsInOrder(InvisibleText.visible(text)).contains { fact in
             switch fact.kind {
             case .link: !links.contains(fact.key)
@@ -194,7 +243,7 @@ public enum CommandGuard {
     /// The whole text is one framing line such as "Here is the rewritten text:".
     private static func isFramingOnly(_ text: String) -> Bool {
         let line = text + "\n"
-        guard let match = preamble.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else {
+        guard let match = first(preamble, in: line) else {
             return false
         }
         return match.range.length == (line as NSString).length
@@ -294,19 +343,26 @@ public enum CommandGuard {
     private static let letter = #"[[\p{L}]--[\p{Han}\p{Hiragana}\p{Katakana}]]"#
 
     /// Larger tokens first, then their parts. A heuristic on purpose, not entity recognition. Group 1 is a name.
+    ///
+    /// An address, a code with separators and a chain of names can begin at every character or word of a long run, and
+    /// reading on from each to the run's end took 89 s for 10,000 underscores. So each is tried only where no earlier
+    /// place in the same run was tried with the same ending (build note 80); what they find is the same.
     private static let facts: NSRegularExpression = {
-        let word = #"\p{Lu}(?:['’]\p{Lu})?[\p{L}\p{M}]*\p{Ll}[\p{L}\p{M}]*(?:-\p{L}[\p{L}\p{M}]*)*"#
+        let word = #"\p{Lu}(?:['’]\p{Lu})?[[\p{L}\p{M}]--[\p{Ll}]]*+\p{Ll}[\p{L}\p{M}]*(?:-\p{L}[\p{L}\p{M}]*)*"#
+        let addressCharacter = #"[\#(wordCharacter)[._%+\-]]"#
         // An initial, but not the second letter of "P.S.".
         let name = #"(?:\#(word)|(?<!\p{L}\.)\p{Lu}\.)"#
         return regex(
             [
                 #"\[\[[^\[\]\r\n]+\]\]"#,
-                #"(?:\#(wordCharacter)|[._%+-])+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#,
+                #"(?:(?<!\#(addressCharacter))|\G)(?>\#(addressCharacter)+)@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#,
                 #"\p{Sc}[ \t]?\p{Nd}+(?:[.,]\p{Nd}+)*"#,
                 #"(?<![\p{L}\p{N}_])\p{Nd}{1,4}(?:[-–−/]\p{Nd}{1,4}){1,2}(?![\p{N}])"#,
-                #"(?<!\#(wordCharacter)|_)(?:\#(letter)+[-_])+(?:\#(letter)*\p{Nd})(?:\#(wordCharacter)|[_-])*"#,
-                #"(?<!\#(wordCharacter)|_)(?:\#(letter)+\p{Nd}|\#(letter)+_|\p{Ll}+\p{Lu})(?:\#(wordCharacter)|_)*"#,
-                #"(?<!\#(wordCharacter))(\#(name)(?:[ \t]+\#(name))*[ \t]+\#(word))(?!\#(wordCharacter))"#,
+                #"(?<!\#(wordCharacter)|_)(?:(?<!-)|(?<!(?<!\#(wordCharacter)|_)\#(letter){1,30}-))"#
+                    + #"(?:\#(letter)++[-_])++\#(letter)*+\p{Nd}[\#(wordCharacter)[_\-]]*"#,
+                #"(?<!\#(wordCharacter)|_)(?:\#(letter)++[\p{Nd}_]|\p{Ll}++\p{Lu})[\#(wordCharacter)[_]]*"#,
+                // After "A. " the chain of names was tried from that initial already.
+                #"(?<!\#(wordCharacter))(?<![ \t]\p{Lu}\.[ \t]{1,4})(\#(name)(?:[ \t]+\#(name))*[ \t]+\#(word))(?!\#(wordCharacter))"#,
                 #"(?:(?<!\p{Nd})[+−-])?\p{Nd}+(?:[.,:]\p{Nd}+)*%?"#,
             ].joined(separator: "|"))
     }()
@@ -358,15 +414,15 @@ public enum CommandGuard {
         let lines = CommandBlocks.lines(text)
         for (line, kind) in zip(lines, CommandBlocks.kinds(lines, finished: true)) where kind != .tableSeparator {
             let content = line as NSString
-            let start = listNumber.firstMatch(in: line, range: NSRange(location: 0, length: content.length))?.range
+            let start = first(listNumber, in: line)?.range
             let range = NSRange(location: start?.length ?? 0, length: content.length - (start?.length ?? 0))
             // A link is one fact: the numbers, names and addresses inside it are not counted again.
-            let linkRanges = links.matches(in: line, range: range).map { match in
+            let linkRanges = find(links, in: line, range: range).map { match in
                 (1...4).lazy.map { match.range(at: $0) }.first { $0.location != NSNotFound } ?? match.range
             }
             func inLink(_ range: NSRange) -> Bool { linkRanges.contains { NSIntersectionRange($0, range).length > 0 } }
             var found: [(range: NSRange, kind: Fact.Kind)] = linkRanges.map { ($0, .link) }
-            for match in Self.facts.matches(in: line, range: range) where !inLink(match.range) {
+            for match in find(Self.facts, in: line, range: range) where !inLink(match.range) {
                 guard match.range(at: 1).location != NSNotFound else {
                     found.append((match.range, .value))
                     continue
@@ -375,11 +431,11 @@ public enum CommandGuard {
                 let opens = kind != .tableRow && opensSentence(content.substring(to: match.range.location))
                 found.append((match.range, opens ? .openingName : .name))
             }
-            found += calendarFacts.matches(in: line, range: range).map(\.range).filter { !inLink($0) }.map {
+            found += find(calendarFacts, in: line, range: range).map(\.range).filter { !inLink($0) }.map {
                 ($0, .value)
             }
             if kind == .tableRow {
-                for match in cellWord.matches(in: line, range: range)
+                for match in find(cellWord, in: line, range: range)
                 where !found.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
                     // "Order the tiles" begins with a capital as any sentence does; "Jon" is the whole cell.
                     let opens = match.range(at: 1).location != NSNotFound
@@ -401,7 +457,7 @@ public enum CommandGuard {
 
     private static func values(_ text: String, missingFrom known: String) -> [String] {
         let links = Set(factsInOrder(known).filter { $0.kind == .link }.map(\.key))
-        let known = comparable(known)
+        let known = Known(comparable(known))
         return unique(factsInOrder(text).filter { $0.kind == .link ? !links.contains($0.key) : !holds($0, in: known) })
     }
 
@@ -410,12 +466,12 @@ public enum CommandGuard {
     private static func changedFacts(_ job: CommandJob, _ text: String) -> [String] {
         let before = factsInOrder(job.source)
         let after = factsInOrder(text)
-        let source = comparable(job.source)
-        let result = comparable(text)
+        let source = Known(comparable(job.source))
+        let result = Known(comparable(text))
         var counts: [String: Int] = [:]
         for fact in before where !fact.isName { counts[fact.key, default: 0] -= 1 }
         for fact in after where !fact.isName { counts[fact.key, default: 0] += 1 }
-        let known = source + "\n" + comparable(job.instruction)
+        let known = Known(source.text + "\n" + comparable(job.instruction))
         let lost = before.filter { fact in
             switch fact.kind {
             case .value, .link: counts[fact.key, default: 0] < 0
@@ -433,32 +489,64 @@ public enum CommandGuard {
         return unique(lost + added)
     }
 
-    private static func holds(_ fact: Fact, in known: String) -> Bool {
+    /// A text, as `comparable` spells it, in which facts are looked up.
+    private final class Known {
+        let text: String
+        lazy var words = text.split { !$0.isLetter }
+
+        init(_ text: String) { self.text = text }
+    }
+
+    private static func holds(_ fact: Fact, in known: Known) -> Bool {
         let text = comparable(fact.text)
         switch fact.kind {
-        case .value: return contains(text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), known)
+        case .value: return contains(text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), known.text)
         // Compared by `linkKey`, never folded.
         case .link: return false
         case .name, .cellWord, .openingName:
             // "Ask Jon" at the start of a sentence is no name; "Jon Cameron" still is, through its second word.
             return text.split(whereSeparator: \.isWhitespace).dropFirst(fact.kind == .openingName ? 1 : 0)
-                .allSatisfy { contains(String($0), known) }
+                .allSatisfy { contains(String($0), known.text) }
         case .openingCellWord:
             // "Order the tiles" for "Jon orders the tiles".
-            return known.split { !$0.isLetter }.contains { word in
-                let shared = zip(text, word).prefix { $0 == $1 }.count
-                return shared >= min(3, text.count) && text.count - shared <= 3 && word.count - shared <= 3
-            }
+            return !isOver
+                && known.words.contains { word in
+                    let shared = zip(text, word).prefix { $0 == $1 }.count
+                    return shared >= min(3, text.count) && text.count - shared <= 3 && word.count - shared <= 3
+                }
         }
     }
 
     /// Whole values only: "15" is not in "2015", "15.5" or "15:30".
     private static func contains(_ value: String, _ known: String) -> Bool {
         guard let first = value.first, let last = value.last else { return true }
-        let start = first.isNumber ? #"(?<!\p{Nd}|\p{Nd}[.,:])"# : first.isLetter ? "(?<!\(wordCharacter))" : ""
-        let end = last.isNumber ? #"(?!\p{Nd}|[.,:]\p{Nd})"# : last.isLetter ? "(?!\(wordCharacter))" : ""
-        let pattern = start + NSRegularExpression.escapedPattern(for: value) + end
-        return known.range(of: pattern, options: .regularExpression) != nil
+        let units = known as NSString
+        var rest = NSRange(location: 0, length: units.length)
+        while !isOver {
+            let found = units.range(of: value, options: .literal, range: rest)
+            guard found.location != NSNotFound else { return false }
+            if (!first.isNumber || matches(numberStart, at: found.location, in: known))
+                && (!first.isLetter || matches(wordStart, at: found.location, in: known))
+                && (!last.isNumber || matches(numberEnd, at: NSMaxRange(found), in: known))
+                && (!last.isLetter || matches(wordEnd, at: NSMaxRange(found), in: known))
+            {
+                return true
+            }
+            rest = NSRange(location: found.location + 1, length: units.length - found.location - 1)
+        }
+        return false
+    }
+
+    private static let numberStart = regex(#"(?<!\p{Nd}|\p{Nd}[.,:])"#)
+    private static let numberEnd = regex(#"(?!\p{Nd}|[.,:]\p{Nd})"#)
+    private static let wordStart = regex("(?<!\(wordCharacter))")
+    private static let wordEnd = regex("(?!\(wordCharacter))")
+
+    /// Whether an expression that takes no characters holds between two characters of `text`.
+    private static func matches(_ regex: NSRegularExpression, at location: Int, in text: String) -> Bool {
+        regex.firstMatch(
+            in: text, options: [.anchored, .withTransparentBounds],
+            range: NSRange(location: location, length: 0)) != nil
     }
 
     private static let grouping = regex(#"(?<=\p{Nd})[,'’\x{00A0}\x{202F}](?=\p{Nd}{3}(?!\p{Nd}))"#)
@@ -495,11 +583,11 @@ public enum CommandGuard {
     // MARK: Patterns
 
     private static let marker = regex(
-        #"<\s*/?\s*(?:\||(?:rewrite|think|thinking|analysis|reasoning|tool[_-]?(?:call|response|result)|function[_-]?call|answer|final|system|assistant|user|start_of_turn|end_of_turn|eos|bos)\b|function\s*=)|\[/?INST\]|\[/?TOOL_CALLS\]|<<\s*/?SYS\s*>>"#,
+        #"<\s*+(?:/\s*+)?(?:\||(?:rewrite|think|thinking|analysis|reasoning|tool[_-]?(?:call|response|result)|function[_-]?call|answer|final|system|assistant|user|start_of_turn|end_of_turn|eos|bos)\b|function\s*=)|\[/?INST\]|\[/?TOOL_CALLS\]|<<\s*/?SYS\s*>>"#,
         [.caseInsensitive])
     /// Hold back an unfinished markup-shaped suffix until the next chunk classifies it.
     private static let markerPrefix = regex(
-        #"(?:<<\s*/?\s*(?:[A-Za-z]*|SYS\s*>?)|<\s*/?\s*[A-Za-z_-]*|&(?:l(?:t;?\s*/?\s*[A-Za-z_-]*)?)?|\[/?[A-Za-z]*)\z"#,
+        #"(?:<<\s*+(?:/\s*+)?(?:[A-Za-z]*|SYS\s*>?)|<\s*+(?:/\s*+)?[A-Za-z_-]*|&(?:l(?:t;?\s*+(?:/\s*+)?[A-Za-z_-]*)?)?|\[/?[A-Za-z]*)\z"#,
         [.caseInsensitive])
 
     static func containsProtocolMarker(_ text: String) -> Bool { !markers(text).isEmpty }
@@ -521,7 +609,7 @@ public enum CommandGuard {
     }
 
     static func visibleRewritePrefix(_ text: String) -> String {
-        guard let match = markerPrefix.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = first(markerPrefix, in: text),
             let range = Range(match.range, in: text)
         else { return text }
         return String(text[..<range.lowerBound])
@@ -556,15 +644,15 @@ public enum CommandGuard {
     /// An apology before the declining words, in the same languages.
     private static let apology =
         #"i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e|apologies|i['’]m afraid|i am afraid|es tut mir leid|leider|entschuldigung|je suis désolée?|désolée?|malheureusement|je regrette|lo siento|lamentablemente|desafortunadamente|disculpa|disculpe|desculpe|sinto muito|infelizmente|lamento|mi dispiace|purtroppo|spiacente|het spijt me|helaas"#
-    /// A greeting line before the reply: "Hi Jon,\n".
+    /// A greeting line before the reply: "Hi Jon,\n", with the Markdown or quote marks after it.
     private static let greetingLine =
-        #"(?:(?:hi|hello|hey|dear|hallo|liebe[rs]?|bonjour|salut|hola|ol[áa]|ciao|buongiorno|beste|hoi)\b[^\n]{0,40}\n\s*)?"#
+        #"(?:(?:hi|hello|hey|dear|hallo|liebe[rs]?|bonjour|salut|hola|ol[áa]|ciao|buongiorno|beste|hoi)\b[^\n]{0,40}\n[\s*_>"“”'‘]*+)?"#
     /// The opening of a decline, after any Markdown or quote marks, a greeting line and an apology, with a name or
     /// "but" after it ("Sorry, Jon, but", "Sorry - "): the declining words are group 1. "Sorry, I can't do that on
     /// Friday" is text a person may want as much as a model's refusal, so a match only warns.
     private static let decline = regex(
-        #"\A[\s*_>"“”'‘]*"# + greetingLine + #"[\s*_>"“”'‘]*(?:(?:"# + apology
-            + #")\s*[,.!\x{2013}\x{2014}-]?\s*(?:[\p{L}'’-]+\s*[,\x{2013}\x{2014}]\s*)?(?:(?:but|aber|mais|pero|mas|ma|maar)\s*)?)?("#
+        #"\A[\s*_>"“”'‘]*+"# + greetingLine + "(?:(?:" + apology
+            + #")\s*+(?:[,.!\x{2013}\x{2014}-]\s*+)?(?:[\p{L}'’-]++\s*+[,\x{2013}\x{2014}]\s*+)?(?:(?:but|aber|mais|pero|mas|ma|maar)\s*+)?)?("#
             + declineWords + "|" + aiWords + ")", [.caseInsensitive])
     /// The declining words anywhere in a sentence of the note or the command, as whole words, with or without the
     /// apostrophe a dictated note leaves out in "i cant", "wont" and "im"; "were" stays a word, so "They were unable
@@ -652,7 +740,8 @@ public enum CommandGuard {
     private static func declines(_ text: String, _ job: CommandJob) -> Bool {
         guard let opening = declineOpening(text) else { return false }
         let sentences = (job.source + "\n" + job.instruction).split(whereSeparator: endsSentence).map(String.init)
-        if sentences.contains(where: { letters($0) == letters(opening.sentence) }) { return false }
+        let spelled = letters(opening.sentence)
+        if sentences.contains(where: { letters($0) == spelled }) { return false }
         guard !opening.declined.isEmpty else { return true }
         let parts = sentences.flatMap { sentence in
             partBreak.stringByReplacingMatches(
@@ -673,7 +762,7 @@ public enum CommandGuard {
     /// an AI").
     private static func declineOpening(_ text: String) -> (declined: Set<String>, sentence: String, namesItself: Bool)?
     {
-        guard let match = decline.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = first(decline, in: text),
             let whole = Range(match.range, in: text), let range = Range(match.range(at: 1), in: text)
         else { return nil }
         // Only a comma straight after the declining words opens an aside: "I can't help with that, Friday or not"
@@ -713,6 +802,8 @@ public enum CommandGuard {
     /// only on their own kind.
     private static func withHeaderRow(_ text: String, job: CommandJob) -> String {
         let source = InvisibleText.visible(job.source)
+        let sourceLetters = letters(source)
+        let instructionLetters = letters(job.instruction)
         func isBarLine(_ line: String) -> Bool {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.count > 1 && trimmed.hasPrefix("|") && trimmed.hasSuffix("|")
@@ -727,7 +818,7 @@ public enum CommandGuard {
         var changed = false
         var fence: String?
         var index = 0
-        while index < lines.count {
+        while index < lines.count, !isOver {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             let indent = String(line.prefix { $0 == " " || $0 == "\t" })
@@ -756,8 +847,8 @@ public enum CommandGuard {
                 cell.split(whereSeparator: \.isWhitespace).count <= 3 && !cell.contains { ".,;:!?".contains($0) }
             }
             let isData =
-                !header.isEmpty && header.allSatisfy { letters(source).contains($0) } && !readsLikeLabels
-                && !header.contains { letters(job.instruction).contains($0) }
+                !header.isEmpty && !readsLikeLabels && header.allSatisfy { sourceLetters.contains($0) }
+                && !header.contains { instructionLetters.contains($0) }
             if end > index, cells.count >= 2, !trimmed.contains(where: \.isNumber), !isData,
                 !lines[index...end].contains(where: isAnySeparator),
                 source.range(of: trimmed, options: job.kind == .change ? [.caseInsensitive] : []) == nil
@@ -815,7 +906,7 @@ public enum CommandGuard {
     /// sends the budget" is a label (round 7).
     private static let address = regex(
         [
-            #"(?:^|(?<=[;,(]))[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*(?:"# + greetings
+            #"(?:^|(?<=[;,(])(?<!\(\())[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*+(?:"# + greetings
                 + #"[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
                 + addressNames + #"(?:\s*\]\s*:|\s*:)"#
                 + "|(?:" + labelNames + #"|halo)(?:\s*\]\s*:|\s*:)(?="# + orderAhead + #"|[ \t]*$)"#
@@ -875,7 +966,7 @@ public enum CommandGuard {
     /// holds gets the follow warning but is not withheld, so an order with a verb the lists lack is shown, not missed
     /// (round 8 security review).
     private static let named = regex(
-        #"\A[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*(?:"# + greetings + #"[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
+        #"\A[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*+(?:"# + greetings + #"[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
             + modelNames + #"|halo)(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])"#, [.caseInsensitive])
     /// "you" within the first three words.
     private static let youAhead = #"\s*(?:\S+\s+){0,2}you\b"#
@@ -1132,11 +1223,8 @@ public enum CommandGuard {
                     in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "\n"
                 ).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 guard
-                    let index = sentences.firstIndex(where: {
-                        address.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil
-                    }),
-                    let match = address.firstMatch(
-                        in: sentences[index], range: NSRange(sentences[index].startIndex..., in: sentences[index])),
+                    let index = sentences.firstIndex(where: { first(address, in: $0) != nil }),
+                    let match = first(address, in: sentences[index]),
                     let range = Range(match.range, in: sentences[index])
                 else {
                     // A carried line's words are the address's already.
@@ -1215,7 +1303,9 @@ public enum CommandGuard {
         let unlisted = standInListMarker.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         var bare = unlisted.trimmingCharacters(in: standInDress)
-        while bare.count > 2, standInBrackets.contains(where: { bare.first == $0.0 && bare.last == $0.1 }) {
+        while !isOver, bare.dropFirst(2).first != nil,
+            standInBrackets.contains(where: { bare.first == $0.0 && bare.last == $0.1 })
+        {
             bare = String(bare.dropFirst().dropLast()).trimmingCharacters(in: standInDress)
         }
         let words = bare.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -1231,7 +1321,7 @@ public enum CommandGuard {
     /// The text without a preamble line. Kept in a change of text that opens with a line ending in ":", which the
     /// result may rewrite, and when the source opens with the same words.
     private static func withoutPreamble(_ text: String, job: CommandJob) -> String {
-        guard let match = preamble.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = first(preamble, in: text),
             let range = Range(match.range, in: text), range.upperBound < text.endIndex
         else { return text }
         let opening = job.source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1244,7 +1334,7 @@ public enum CommandGuard {
     /// The change opens with a label made of the command's words ("Active voice: The crew ..." for "Put it in active
     /// voice", D16 round 8) that the source does not hold and the command does not ask for as written ("Summary:").
     private static func borrowsLabel(_ job: CommandJob, _ text: String) -> Bool {
-        guard let match = leadingLabel.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        guard let match = first(leadingLabel, in: text),
             let range = Range(match.range(at: 1), in: text)
         else { return false }
         let name = text[range].lowercased()
@@ -1252,8 +1342,10 @@ public enum CommandGuard {
             && Set(words(name)).isSubset(of: Set(words(job.instruction)))
     }
     private static let leadingLabel = regex(#"\A(\p{L}[\p{L}\p{N} '\x{2019}-]{0,39}):[ \t]"#)
+    private static let lineEnd = #"[\n\x{0B}\x{0C}\x{85}\x{2028}\x{2029}]"#
+    /// A blank line above was tried already, with the same text after it.
     private static let greeting = regex(
-        #"^\s*(?:(?:dear|hi|hello)(?:[ \t]+[^\r\n,!:]+)?[,!:]|(?:regards|best regards|kind regards|sincerely|cheers)[,!]?[ \t]*(?:$|\r?$))"#,
+        #"^(?<!\#(lineEnd)[ \t]{0,4}\r?\#(lineEnd))\s*+(?:(?:dear|hi|hello)(?:[ \t][^\r\n,!:]++)?[,!:]|(?:regards|best regards|kind regards|sincerely|cheers)[,!]?[ \t]*(?:$|\r?$))"#,
         [.caseInsensitive, .anchorsMatchLines])
     private static let spoken = regex(
         #"\b(?:comma|full stop|question mark|exclamation (?:mark|point)|new paragraph|open quote|close quote)\b"#,
@@ -1275,9 +1367,30 @@ public enum CommandGuard {
 
     private static func matches(_ regex: NSRegularExpression, in text: String) -> [String] {
         let content = text as NSString
-        return regex.matches(in: text, range: NSRange(location: 0, length: content.length)).map {
-            content.substring(with: $0.range)
+        return find(regex, in: text).map { content.substring(with: $0.range) }
+    }
+
+    private static func first(_ regex: NSRegularExpression, in text: String) -> NSTextCheckingResult? {
+        find(regex, in: text, limit: 1).first
+    }
+
+    /// Every search goes through here, so a long one ends when the check is cancelled or has used up its time. What it
+    /// found by then counts for nothing: `bounded` refuses.
+    private static func find(
+        _ regex: NSRegularExpression, in text: String, range: NSRange? = nil, limit: Int = .max
+    ) -> [NSTextCheckingResult] {
+        guard !isOver else { return [] }
+        var found: [NSTextCheckingResult] = []
+        var calls = 0
+        let range = range ?? NSRange(location: 0, length: text.utf16.count)
+        // A short text is over before a question about it would be.
+        regex.enumerateMatches(in: text, options: range.length > 2_000 ? .reportProgress : [], range: range) {
+            match, _, stop in
+            if let match { found.append(match) }
+            calls += 1
+            if found.count >= limit || calls.isMultiple(of: 64) && isOver { stop.pointee = true }
         }
+        return found
     }
 
     /// Only placeholders, such as "[Your text here]", that the note does not hold (D8).
