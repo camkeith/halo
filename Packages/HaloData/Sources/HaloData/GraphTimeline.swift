@@ -26,6 +26,7 @@ extension LocalStore {
                 "attachment", "source_item", "source_version", "source_occurrence",
                 "note_tag", "tag", "folder",
                 "meeting", "transcript_segment", "transcript_block", "transcript_block_part", "graph_name_choice",
+                "suppression", "distinct_pair", "entity_alias", "graph_source_generation",
             ] {
                 try db.registerAccess(to: Table<Row>(table))
             }
@@ -69,10 +70,11 @@ extension GraphTimelinePage {
             db,
             sql: """
                 WITH events AS (
-                  SELECT e.id,ev.id AS proof,e.src_key,e.dst_key,e.layer,e.type,e.status,
+                  SELECT e.id,ev.id AS proof,e.src_key,e.dst_key,e.layer,e.type,e.status,e.basis,
                     CASE
                       WHEN l.id IS NOT NULL AND (e.valid_from IS NOT NULL OR e.valid_to IS NOT NULL)
                         THEN strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(e.valid_from,e.recorded_at))
+                      WHEN m.kind='calendar' THEN strftime('%Y-%m-%dT%H:%M:%fZ',ev.observed_at)
                       WHEN m.kind='meeting'
                         THEN strftime('%Y-%m-%dT%H:%M:%fZ',meeting.started_at,(s.start_ms/1000.0)||' seconds')
                       ELSE strftime('%Y-%m-%dT%H:%M:%fZ',v.created_at)
@@ -123,7 +125,8 @@ extension GraphTimelinePage {
                     id: row["id"], source: outgoing ? root : other, target: outgoing ? other : root,
                     layer: layer, predicate: predicate, status: status, evidenceID: proof,
                     evidenceKind: evidence.source.kind, observedAt: evidence.observedAt, time: evidence.time,
-                    taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(root.taint, other.taint))))
+                    taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(root.taint, other.taint)),
+                    attendance: GraphNeighbor.attendance(row["basis"], kind: evidence.source.kind)))
         }
         return Self(rows: rows, next: nil)
     }

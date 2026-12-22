@@ -81,13 +81,14 @@ extension LocalStore {
                         row["current_version_id"] as String? == snapshot.versionID
                     else { throw StoreError.conflict }
                     let runs = try TaintRuns.load(db, versionID: snapshot.versionID)
-                    let answers = try GraphNameAnswers.load(db, source: NoteGraph.noteKey(snapshot.noteID))
+                    let key = NoteGraph.noteKey(snapshot.noteID)
+                    let answers = try GraphNameAnswers.load(db, source: key)
                     for (match, text) in zip(matches, texts) {
                         try check()
                         let taint = try TaintRuns.maximum(in: match.range, count: count, runs: runs)
                         // The indexer may return any one of the tied IDs for an overlapping span.
                         // The complete roster and the owner's answer for this note decide whether it links.
-                        switch snapshot.roster.resolve(text, answers: answers) {
+                        switch snapshot.roster.resolve(text, answers: answers, source: key) {
                         case .none:
                             continue
                         case .tie(let group):
@@ -104,6 +105,9 @@ extension LocalStore {
                                 stamp: row["created_at"], hash: GraphMentionRoster.quoteHash(text), taint: taint)
                         }
                     }
+                    try GraphCooccurrence.rebuild(
+                        db, source: .note(id: snapshot.noteID, version: snapshot.versionID, range: 0..<0),
+                        roster: snapshot.roster, answers: answers)
                     try check()
                 }
             }
@@ -164,5 +168,6 @@ extension GraphNoteMentionSnapshot {
                     observed_at,quote_hash,taint) VALUES (?,?,'note',?,?,?,?,?,?,?)
                 """, arguments: [evidence, edge, noteID, versionID, start, end, stamp, hash, taint.rawValue])
         try db.execute(sql: "INSERT INTO graph_edge_lineage VALUES (?,?)", arguments: [evidence, lineage])
+        try GraphActivity.mark(db, [match.personID])
     }
 }

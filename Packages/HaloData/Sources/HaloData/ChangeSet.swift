@@ -536,6 +536,13 @@ enum ChangeJournal {
             return try GraphBundleJournal.undo(
                 db, set: changeSetID, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
         }
+        if objects?.contains(where: { $0.kind == GraphRules.objectKind }) == true {
+            guard
+                let stamp = graphCreatedAt
+                    ?? StoreTime.date(from: createdAt).map({ StoreTime.retrievalStamp(from: $0) })
+            else { throw StoreError.invalidJournal }
+            return try GraphRules.undo(db, set: changeSetID, stamp: stamp)
+        }
         if objects?.contains(where: { $0.kind == GraphSuggestionJournal.objectKind }) == true {
             return try GraphSuggestionJournal.undo(db, set: changeSetID, stamp: createdAt)
         }
@@ -1519,7 +1526,11 @@ public enum ChangeMessage {
         case "graph.suggestion.dismiss": "Dismiss Suggestion"
         case "graph.merge": "Merge"
         case "graph.separate": "Separate"
+        case "graph.rule.separate": "Keep Separate"
+        case "graph.rule.always": "Always Link Name"
+        case "graph.rule.ignore": "Ignore"
         case "graph.relationship.create": "Add Workplace"
+        case "graph.relationship.replace": "Replace Workplace"
         case "graph.relationship.end": "End Workplace"
         case "graph.relationship.remove": "Remove Workplace"
         case "graph.identity.create": "Add Person or Company"
@@ -1607,6 +1618,7 @@ public enum ChangeMessage {
         case "meeting.dismissAction": "Dismissed a suggested action item"
         case "meeting.summaryUndone": "Undid a meeting summary change"
         case "meeting.nameSpeakers": "Named speakers in a meeting"
+        case "meeting.linkSpeaker": "Linked a speaker to a person"
         case "meeting.speakersUndone": "Undid a speaker change in a meeting"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"
@@ -1650,7 +1662,12 @@ public enum ChangeMessage {
         case "graph.suggestion.undo": "Undid a dismissed name"
         case "graph.merge": "Merged two records"
         case "graph.separate": "Separated two records"
+        case "graph.rule.separate": "Kept two records separate"
+        case "graph.rule.always": "Always linked a shared name to one record"
+        case "graph.rule.ignore": "Stopped asking about a name"
+        case "graph.rule.undo": "Undid a rule about names"
         case "graph.relationship.create": "Added a workplace"
+        case "graph.relationship.replace": "Replaced a workplace"
         case "graph.relationship.end": "Ended a workplace"
         case "graph.relationship.remove": "Removed a workplace"
         case "graph.relationship.undo": "Undid a workplace change"

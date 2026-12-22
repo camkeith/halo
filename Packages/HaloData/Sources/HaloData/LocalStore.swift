@@ -204,6 +204,8 @@ public actor LocalStore {
     var vaultAssetStages: Set<String> = []
     /// Settings › Privacy › Suggest people and companies. While off, no text is read for names nobody added.
     var findsGraphNames = true
+    /// Tasks and decisions of meeting summaries on the graph. No setting turns it on yet (add-knowledge-graph O5).
+    var projectsGraphClaims = false
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?

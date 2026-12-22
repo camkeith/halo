@@ -3,7 +3,7 @@ import GRDB
 import HaloCore
 
 public struct GraphNodeSummary: Equatable, Sendable {
-    public enum Kind: String, Sendable {
+    public enum Kind: String, Sendable, CaseIterable {
         case note, meeting, person, organization, project, topic, place, event
     }
 
@@ -92,6 +92,13 @@ public struct GraphNeighbor: Equatable, Sendable {
     public let observedAt: Date
     public let time: GraphEvidenceTime
     public let taint: TaintLabel
+    /// Set for an ATTENDED relation only. Calendar evidence never reads as presence, whatever the edge says.
+    public let attendance: GraphAttendanceBasis?
+
+    static func attendance(_ stored: String?, kind: GraphEvidenceLocation.Source.Kind) -> GraphAttendanceBasis? {
+        guard let basis = stored.flatMap(GraphAttendanceBasis.init) else { return nil }
+        return kind == .calendar ? .invited : basis
+    }
 }
 
 public struct GraphNeighborCursor: Sendable {
@@ -159,7 +166,7 @@ enum GraphNeighborReader {
         let candidates = try Row.fetchAll(
             db,
             sql: """
-                SELECT id,src_key,dst_key,layer,type,status FROM edge
+                SELECT id,src_key,dst_key,layer,type,status,basis FROM edge
                 WHERE (src_key=:root OR dst_key=:root) AND src_key<>dst_key
                   AND status IN ('accepted','ended','superseded')
                   AND (layer IN ('A','C','E') OR (:mentions AND layer='B'))
@@ -216,7 +223,8 @@ enum GraphNeighborReader {
                         id: id, source: source, target: target, layer: layer, predicate: predicate, status: status,
                         evidenceID: evidenceID, evidenceKind: evidence.source.kind, observedAt: evidence.observedAt,
                         time: evidence.time,
-                        taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint))))
+                        taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint)),
+                        attendance: GraphNeighbor.attendance(edge["basis"], kind: evidence.source.kind)))
                 found = true
                 break
             }

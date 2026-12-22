@@ -435,7 +435,8 @@ enum GraphRelationshipJournal {
                 JOIN graph_dependency d ON d.lineage_id=l.id
                 JOIN graph_membership owned ON owned.id=d.member_id AND owned.kind='owner'
                 JOIN edge old ON old.id=owned.source_id AND old.type='WORKS_AT' AND old.layer='E'
-                WHERE r.kind=? AND e.status='suggested' AND (?2 IS NULL OR r.dedup_key=?2)
+                WHERE r.kind=?1 AND e.status='suggested' AND (?2 IS NULL OR r.dedup_key=?2)
+                  AND NOT EXISTS (SELECT 1 FROM suppression s WHERE s.scope='card' AND s.rule_key=r.dedup_key)
                 ORDER BY e.recorded_at DESC,r.dedup_key
                 """, arguments: [reviewKind, key])
         var result: [GraphWorkplaceProposal] = []

@@ -23,10 +23,13 @@ struct GraphMentionRoster: Sendable {
 
     private(set) var names: [GraphMentionName]
     private(set) var owners: [String: GraphOwnerIdentity]
+    /// The owner's standing answers about shared names.
+    let rules: GraphRules.Loaded
     private var groups: [String: [GraphMentionName]]
 
-    init(names: [GraphMentionName], owners: [GraphOwnerIdentity]) {
+    init(names: [GraphMentionName], owners: [GraphOwnerIdentity], rules: GraphRules.Loaded = .init()) {
         self.names = names
+        self.rules = rules
         self.owners = Dictionary(uniqueKeysWithValues: owners.map { ($0.id, $0) })
         groups = Dictionary(grouping: names) { GraphResolver.nameKey($0.spelling) }
     }
@@ -42,7 +45,7 @@ struct GraphMentionRoster: Sendable {
         let spellings = Set(unique.map { GraphResolver.nameKey($0.spelling) })
         return Self(
             names: names.filter { spellings.contains(GraphResolver.nameKey($0.spelling)) },
-            owners: Array(owners.values))
+            owners: Array(owners.values), rules: rules)
     }
 
     func candidates(for text: String) -> [GraphOwnerIdentity] {
@@ -52,8 +55,9 @@ struct GraphMentionRoster: Sendable {
         return ids.compactMap { owners[$0] }.sorted { $0.id < $1.id }
     }
 
-    /// `answers` are the owner's answers in the text's own note or meeting. Only the ones about this name count.
-    func resolve(_ text: String, answers: GraphNameAnswers) -> Resolution {
+    /// `answers` are the owner's answers in the text's own note or meeting, `source` its node key. Only the ones about
+    /// this name count. Without a source, no standing answer applies and a shared name stays open.
+    func resolve(_ text: String, answers: GraphNameAnswers, source: String = "") -> Resolution {
         let candidates = candidates(for: text)
         let decisions = answers.about(text)
         let chosen = candidates.filter { decisions[$0.id] == .chosen }
@@ -61,7 +65,7 @@ struct GraphMentionRoster: Sendable {
         // An answer stands when the person it named is gone: the words do not move to someone the owner ruled out.
         if chosen.isEmpty, candidates.allSatisfy({ decisions[$0.id] != nil }) { return .none }
         if candidates.count == 1 { return .owner(candidates[0].id) }
-        return .tie(candidates)
+        return rules.answer(text, among: candidates, source: source) ?? .tie(candidates)
     }
 
     /// The matched text of each range. Every match must be one of its owner's spellings.
@@ -113,7 +117,7 @@ struct GraphMentionRoster: Sendable {
             guard mayProceed() else { throw CancellationError() }
             if let owner = visible[alias.ownerID] { add(alias.spelling, to: owner, confirmed: true) }
         }
-        return Self(names: names, owners: owners)
+        return Self(names: names, owners: owners, rules: try GraphRules.load(db))
     }
 }
 
@@ -173,7 +177,8 @@ enum GraphMentionValidation {
                 answers = try GraphNameAnswers.all(db)
                 roster = current
             }
-            return current.resolve(name, answers: answers[source] ?? GraphNameAnswers()) == .owner(destination)
+            return current.resolve(name, answers: answers[source] ?? GraphNameAnswers(), source: source)
+                == .owner(destination)
         }
     }
 }

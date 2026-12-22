@@ -100,10 +100,11 @@ extension LocalStore {
                         row["start_ms"] as Int == snapshot.start, row["end_ms"] as Int == snapshot.end,
                         (row["text"] as String).utf8.elementsEqual(snapshot.text.utf8)
                     else { throw StoreError.conflict }
-                    let answers = try GraphNameAnswers.load(db, source: "meeting:\(snapshot.meetingID)")
+                    let key = "meeting:\(snapshot.meetingID)"
+                    let answers = try GraphNameAnswers.load(db, source: key)
                     for (match, text) in zip(matches, texts) {
                         try check()
-                        switch snapshot.roster.resolve(text, answers: answers) {
+                        switch snapshot.roster.resolve(text, answers: answers, source: key) {
                         case .none:
                             continue
                         case .tie(let group):
@@ -120,6 +121,13 @@ extension LocalStore {
                                 db, match: GraphNoteMentionMatch(personID: id, range: match.range),
                                 hash: GraphMentionRoster.quoteHash(text))
                         }
+                    }
+                    if !matches.isEmpty {
+                        try GraphCooccurrence.rebuild(
+                            db,
+                            source: .meeting(
+                                id: snapshot.meetingID, revision: snapshot.revision, block: snapshot.blockID,
+                                range: 0..<0), roster: snapshot.roster, answers: answers)
                     }
                     try check()
                 }
@@ -158,6 +166,7 @@ extension GraphMeetingMentionSnapshot {
                 """, arguments: [meetingID, blockID, start, end, entity, hash, taint.rawValue, stamp])
         {
             if previous["revision"] as String != String(revision) {
+                try GraphCooccurrence.release(db, member: previous["id"])
                 try db.execute(
                     sql: "UPDATE graph_membership SET revision=? WHERE id=?",
                     arguments: [String(revision), previous["id"] as String])
@@ -190,5 +199,6 @@ extension GraphMeetingMentionSnapshot {
                     observed_at,quote_hash,taint) VALUES (?,?,'meeting',?,?,?,?,?,?,?)
                 """, arguments: [evidence, edge, meetingID, blockID, start, end, stamp, hash, taint.rawValue])
         try db.execute(sql: "INSERT INTO graph_edge_lineage VALUES (?,?)", arguments: [evidence, lineage])
+        try GraphActivity.mark(db, [match.personID])
     }
 }

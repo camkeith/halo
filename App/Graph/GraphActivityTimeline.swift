@@ -34,7 +34,7 @@ nonisolated struct GraphActivityTimeline: Sendable {
             guard let day = calendar.dateComponents([.day], from: first, to: date).day else { continue }
             let bin = day / daysPerBucket
             switch proof.source {
-            case .owner, nil: continue
+            case .owner, .calendar, nil: continue
             case .note: counts[bin, default: (0, 0)].notes += 1
             case .meeting: counts[bin, default: (0, 0)].meetings += 1
             }

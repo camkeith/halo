@@ -158,7 +158,8 @@ struct GraphRelationshipLabels {
     ) {
         let englishPredicate = predicate.rawValue.replacingOccurrences(of: "_", with: " ").lowercased()
         let predicateLabel =
-            evidenceKind == nil && predicate == .attended
+            // Calendar evidence is an invitation, never presence (add-knowledge-graph D3).
+            (evidenceKind == nil || evidenceKind == .calendar) && predicate == .attended
             ? String(localized: "Invited") : String(localized: String.LocalizationValue(englishPredicate))
         relationship = String(localized: "\(source.title) · \(predicateLabel) · \(target.title)")
         let date: String
@@ -181,7 +182,7 @@ struct GraphRelationshipLabels {
         case .superseded: validity = String(localized: "\(date) · Superseded")
         }
         switch evidenceKind {
-        case nil:
+        case nil, .calendar:
             provenance =
                 predicate == .occurrenceOf
                 ? String(localized: "Recorded Calendar occurrence")
@@ -322,13 +323,18 @@ final class GraphOwnerTimelineModel {
     }
 
     func citation(for evidenceID: String) -> LibraryRoute? {
-        guard rows.contains(where: { $0.evidenceID == evidenceID && $0.evidenceKind != .owner }) else { return nil }
+        // Only a note or a meeting has words to open.
+        guard
+            rows.contains(where: {
+                $0.evidenceID == evidenceID && ($0.evidenceKind == .note || $0.evidenceKind == .meeting)
+            })
+        else { return nil }
         return .graphCitation(evidenceID: evidenceID, scope: readScope, time: time)
     }
 
     func canEditWorkplace(_ row: GraphNeighbor, action: GraphWorkplaceAction) -> Bool {
         guard time == .during(nil), row.evidenceKind == .owner, row.predicate == .worksAt else { return false }
-        return row.status == .accepted || (action == .remove && row.status == .ended)
+        return row.status == .accepted || action == .remove
     }
 
     func suspend() {

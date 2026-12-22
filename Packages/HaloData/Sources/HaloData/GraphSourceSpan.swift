@@ -19,7 +19,7 @@ struct GraphSourceSpan {
         let stamp: String
         let taint: TaintLabel
         switch source {
-        case .owner: return nil
+        case .owner, .calendar: return nil
         case .note(let id, let version, _):
             guard let row = try RetrievalNoteProjection.source(db, noteID: id, versionID: version),
                 row["current_version_id"] as String? == version
@@ -54,7 +54,7 @@ struct GraphSourceSpan {
         let episode: String
         let chunk: String
         switch source {
-        case .owner: throw StoreError.invalidText
+        case .owner, .calendar: throw StoreError.invalidText
         case .note(let id, let version, _): (kind, episode, chunk) = ("note", id, version)
         case .meeting(let id, _, let block, _): (kind, episode, chunk) = ("meeting", id, block)
         }
@@ -92,7 +92,7 @@ extension GraphEvidenceLocation.Source {
                 arguments: [
                     member, meeting, String(revision), block, range.lowerBound, range.upperBound, stamp, taint.rawValue,
                 ])
-        case .owner: throw StoreError.invalidText
+        case .owner, .calendar: throw StoreError.invalidText
         }
         return member
     }

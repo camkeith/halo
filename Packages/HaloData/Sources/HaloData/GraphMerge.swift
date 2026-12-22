@@ -93,7 +93,8 @@ enum GraphBundleJournal {
     {
         guard other.id != survivor.id, other.kind == survivor.kind,
             try GraphIdentityJournal.visibleOwner(db, nodeKey: other.id, asOf: nil) == other,
-            try GraphIdentityJournal.visibleOwner(db, nodeKey: survivor.id, asOf: nil) == survivor
+            try GraphIdentityJournal.visibleOwner(db, nodeKey: survivor.id, asOf: nil) == survivor,
+            try !GraphRules.keepsApart(db, other.id, survivor.id)
         else { throw StoreError.conflict }
         let workplaces = try GraphRelationshipJournal.relationships(db, of: other.id)
         let spellings =
@@ -234,6 +235,20 @@ enum GraphBundleJournal {
         ).flatMap { try JSONDecoder().decode([String].self, from: Data($0.utf8)).reversed() }
     }
 
+    /// Whether the owner kept the two records of this Separate apart since.
+    private static func keptApart(_ db: Database, set: String) throws -> Bool {
+        guard
+            let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT e.node_key AS other,s.node_key AS survivor FROM graph_identity_revision r
+                    JOIN entity e ON e.id=r.entity_id JOIN entity s ON s.id=r.other_id
+                    WHERE r.change_id=? AND r.operation='split'
+                    """, arguments: [set])
+        else { return false }
+        return try GraphRules.keepsApart(db, row["other"], row["survivor"])
+    }
+
     /// Takes the edits back newest first. A merge undone and redone stays one merge.
     static func undo(_ db: Database, set: String, createdAt: String, graphCreatedAt: String?) throws -> UndoResult {
         guard
@@ -258,7 +273,9 @@ enum GraphBundleJournal {
         }
         // Another window may have changed the record since the Separate, or hidden the survivor. Merging then could put
         // two people inside each other, so nothing is merged.
-        if message == "graph.separate", try !sets.allSatisfy({ try GraphIdentityJournal.canMergeAgain(db, set: $0) }) {
+        if message == "graph.separate",
+            try !sets.allSatisfy({ try GraphIdentityJournal.canMergeAgain(db, set: $0) }) || keptApart(db, set: set)
+        {
             try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
             return UndoResult(changeSetID: set, state: .undone, keptFields: ["state"], recordedChangeSetID: nil)
         }

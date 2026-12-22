@@ -320,6 +320,23 @@ import Testing
         #expect(validity(.interval(start: noon, end: noon.addingTimeInterval(3.5))) == spoken)
     }
 
+    /// An invitation says who was asked to come. No surface may turn it into who came (add-knowledge-graph D3).
+    @Test func aCalendarInvitationReadsAsInvited() {
+        let person = GraphNodeSummary(id: "entity:a", kind: .person, title: "Jon", taint: .firstParty)
+        let event = GraphNodeSummary(id: "entity:b", kind: .event, title: "Planning", taint: .mixed)
+        for kind in [nil, GraphEvidenceLocation.Source.Kind.calendar] {
+            let labels = GraphRelationshipLabels(
+                source: person, target: event, predicate: .attended, status: .accepted, evidenceKind: kind,
+                time: .point(now))
+            #expect(labels.relationship == "Jon · Invited · Planning")
+            #expect(labels.provenance == "Calendar invitation · Attendance unknown")
+        }
+        let recorded = GraphRelationshipLabels(
+            source: event, target: event, predicate: .occurrenceOf, status: .accepted, evidenceKind: .calendar,
+            time: .point(now))
+        #expect(recorded.provenance == "Recorded Calendar occurrence")
+    }
+
     // MARK: Helpers
 
     private func library(_ store: LocalStore) async throws -> (LibraryWindowModel, UndoManager) {

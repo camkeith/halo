@@ -51,7 +51,7 @@ extension GraphViewProjectionPage {
         let candidates = try Row.fetchAll(
             db.cachedStatement(
                 sql: """
-                    SELECT proof.id AS evidence_id,e.id,e.src_key,e.dst_key,e.layer,e.type,e.status,e.scope_key
+                    SELECT proof.id AS evidence_id,e.id,e.src_key,e.dst_key,e.layer,e.type,e.status,e.scope_key,e.basis
                     FROM (
                         SELECT id,edge_id FROM edge_evidence WHERE id>? ORDER BY id LIMIT ?
                     ) proof JOIN edge e ON e.id=proof.edge_id ORDER BY proof.id
@@ -80,7 +80,8 @@ extension GraphViewProjectionPage {
                     id: candidate["id"], source: source, target: target, layer: layer, predicate: predicate,
                     status: status, evidenceID: evidenceID, evidenceKind: evidence.source.kind,
                     observedAt: evidence.observedAt, time: evidence.time,
-                    taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint))))
+                    taint: TaintRuns.maximum(evidence.taint, TaintRuns.maximum(source.taint, target.taint)),
+                    attendance: GraphNeighbor.attendance(candidate["basis"], kind: evidence.source.kind)))
         }
         return (rows, nil)
     }

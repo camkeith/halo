@@ -35,6 +35,7 @@ extension LocalStore {
             let source = "meeting:\(work.id)"
             guard let snapshot = current else {
                 try await finishGraphNameScan(source: source, revision: work.revision, mayProceed: mayProceed)
+                try await settleGraphMeetingPairs(work, session: session, mayProceed: mayProceed)
                 try await finishGraphMeetingWork(work, session: session, next: nil, mayProceed: mayProceed)
                 return .projected
             }
@@ -62,6 +63,30 @@ extension LocalStore {
             return .projected
         } catch StoreError.conflict {
             return .stale
+        }
+    }
+
+    /// A block without names does not pair anyone, so a transcript that lost its last name is settled here.
+    private func settleGraphMeetingPairs(
+        _ work: GraphMeetingWork, session: UUID, mayProceed: @escaping @Sendable () -> Bool
+    ) async throws {
+        guard let revision = Int(work.revision) else { throw StoreError.invalidJournal }
+        try await exclusive {
+            guard session == self.vaultExportSession else { throw StoreError.conflict }
+            try await self.write { db in
+                guard mayProceed() else { throw CancellationError() }
+                guard
+                    try Int.fetchOne(
+                        db, sql: "SELECT 1 FROM cooccur_event WHERE kind='meeting' AND episode=? LIMIT 1",
+                        arguments: [work.id]) != nil,
+                    try Int.fetchOne(db, sql: "SELECT retrieval_revision FROM meeting WHERE id=?", arguments: [work.id])
+                        == revision
+                else { return }
+                try GraphCooccurrence.rebuild(
+                    db, source: .meeting(id: work.id, revision: revision, block: "", range: 0..<0),
+                    roster: GraphMentionRoster.load(db, mayProceed: mayProceed),
+                    answers: GraphNameAnswers.load(db, source: "meeting:\(work.id)"))
+            }
         }
     }
 

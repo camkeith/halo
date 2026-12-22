@@ -1,0 +1,189 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+/// One Event per series, one ATTENDED relation per person and series, and evidence per occurrence
+/// (add-knowledge-graph D3, O6). A refresh renews what the calendar still lists and touches nothing else.
+@Suite struct GraphCalendarSeriesTests {
+    private func proofs(_ c: GraphCalendarFixture) async throws -> [String] {
+        try await c.written().filter { $0.hasPrefix("proof") }
+    }
+
+    @Test func occurrencesShareOneEventAndOneRelation() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        let cameron = try await c.person("Cameron Park")
+        try await c.refresh([
+            c.event("standup", at: 10, original: 10, "Jon Reed", "Cameron Park"),
+            c.event("standup", at: 34, original: 34, "Jon Reed"),
+            c.event("standup", at: 58, original: 58, "Jon Reed", "Cameron Park"),
+            c.event("once", at: 34, title: "Offsite", "Jon Reed"),
+        ])
+        let rows = try await c.rows(jon.id)
+        let standup = rows.filter { $0.target.title == "Planning" }
+        #expect(Set(standup.map(\.target.id)).count == 1 && Set(standup.map(\.id)).count == 1)
+        #expect(standup.map(\.observedAt) == [c.hour(58), c.hour(34), c.hour(10)])
+        #expect(rows.filter { $0.target.title == "Offsite" }.count == 1)
+        // Cameron was not on the one in the middle.
+        #expect(try await c.rows(cameron.id).map(\.observedAt) == [c.hour(58), c.hour(10)])
+        #expect(try await c.rows(cameron.id).first?.id != standup.first?.id)
+        // The time between two occurrences is not attendance.
+        for (hour, count) in [(9.9, 0), (10.0, 1), (10.99, 1), (11.0, 0), (22.0, 0), (34.5, 2), (59.0, 0)] {
+            let range = DateInterval(start: c.hour(hour), duration: 1)
+            #expect(try await c.rows(jon.id, .during(range)).count == count, "\(hour)")
+        }
+        let events = try await c.written().filter { $0.hasPrefix("event") }
+        #expect(events.count == 2)
+    }
+
+    @Test func aMovedOccurrenceKeepsItsPlaceInTheSeries() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        let first = [
+            c.event("standup", at: 10, original: 10, "Jon Reed"), c.event("standup", at: 34, original: 34, "Jon Reed"),
+        ]
+        try await c.refresh(first)
+        let before = try await c.written()
+        let old = try #require(try await c.rows(jon.id).first)
+        let pin = try await c.pin(jon.id)
+        try await c.pin(old.target.id)
+        // Moved past the next one, and renamed.
+        try await c.refresh([
+            c.event("standup", at: 40, original: 10, title: "Standup", "Jon Reed"),
+            c.event("standup", at: 34, original: 34, "Jon Reed"),
+        ])
+        #expect(try await c.written() == before)
+        let rows = try await c.rows(jon.id)
+        #expect(rows.map(\.observedAt) == [c.hour(40), c.hour(34)])
+        #expect(rows.allSatisfy { $0.target.title == "Standup" && $0.target.id == old.target.id })
+        #expect(rows.first?.time == .interval(start: c.hour(40), end: c.hour(41)))
+        guard
+            case .calendar(_, let original) = try #require(
+                try await c.store.graphEvidence(id: rows[0].evidenceID, scope: c.scope, time: .during(nil))
+            ).source
+        else {
+            Issue.record("a calendar occurrence")
+            return
+        }
+        #expect(original == c.hour(10))
+        for node in [jon.id, old.target.id] { #expect(try await c.pinned(node)) }
+        #expect(try await c.store.undoChangeSet(id: pin, at: c.f.start).state == .undone)
+    }
+
+    @Test func theSameItemInAnotherCalendarIsAnotherEvent() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        try await c.refresh(
+            [c.event("standup", at: 10, original: 10, "Jon Reed"), c.event("other", at: 60, "Jon Reed")],
+            home: [c.event("standup", at: 10, original: 10, "Jon Reed")])
+        let rows = try await c.rows(jon.id)
+        #expect(rows.count == 3 && Set(rows.map(\.target.id)).count == 3)
+        #expect(Set(rows.map(\.target.title)) == ["Planning"])
+    }
+
+    /// The same calendar read again changes nothing the owner could see move, and leaves nothing of the old refresh.
+    @Test func anUnchangedRefreshKeepsEveryRow() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        // More than one page of occurrences, some with a fraction the store has to keep exactly.
+        let events = (0..<21).map { index in
+            let hour = 10 + Double(index) * 24 + 1.0 / 7
+            return c.event("standup", at: hour, original: hour, "Jon Reed")
+        }
+        let meeting = try await c.recording("standup", original: 10 + 1.0 / 7)
+        try await c.refresh(events)
+        let before = try await c.written()
+        #expect(try await c.rows(jon.id).count == 21)
+        #expect(try await c.rows("meeting:\(meeting)").count == 1)
+        for _ in 0..<2 {
+            try await c.refresh(events.reversed())
+            #expect(try await c.written() == before)
+            #expect(try await c.rows(jon.id).count == 21)
+            #expect(try await c.rows("meeting:\(meeting)").count == 1)
+        }
+        let generations = try await c.store.read { db in
+            try String.fetchAll(db, sql: "SELECT DISTINCT revision FROM graph_membership WHERE kind='calendar'")
+        }
+        #expect(generations.count == 1)
+    }
+
+    /// An invitation that left the calendar goes. The person keeps the relation, and the owner's pin, while another
+    /// occurrence supports it.
+    @Test func whatTheCalendarNoLongerListsGoesAlone() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        let cameron = try await c.person("Cameron Park")
+        let kept = c.event("standup", at: 34, original: 34, "Jon Reed")
+        try await c.refresh([
+            c.event("standup", at: 10, original: 10, "Jon Reed"),
+            c.event("standup", at: 34, original: 34, "Jon Reed", "Cameron Park"),
+            c.event("once", at: 60, title: "Quillfeather", "Cameron Park"),
+        ])
+        for person in [jon, cameron] { try await c.pin(person.id) }
+        #expect(try await proofs(c).count == 4)
+        try await c.refresh([kept])
+        #expect(try await c.rows(jon.id).map(\.observedAt) == [c.hour(34)])
+        #expect(try await c.rows(cameron.id).isEmpty)
+        #expect(try await proofs(c).count == 1)
+        #expect(try await c.pinned(jon.id))
+        #expect(try await c.f.leftover("Quillfeather") == nil)
+        #expect(try await c.sound())
+        try await c.refresh([])
+        #expect(try await c.written().isEmpty)
+    }
+
+    /// Any sequence of refreshes and name changes ends where one clean projection of the last calendar would.
+    @Test func randomRefreshesEndWhereTheLastOneSays() async throws {
+        var random = SeededGenerator(seed: 1_847)
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        var people: [String: String] = [:]
+        for name in ["Jon Reed", "Cameron Park"] { people[name] = try await c.person(name).id }
+        let names = ["Jon Reed", "Cameron Park", "Jon Hale", "Cameron Lee", "Somebody Else"]
+        for round in 0..<14 {
+            // One of the names becomes known half way through.
+            if round == 6 { people["Jon Hale"] = try await c.person("Jon Hale").id }
+            var events: [CalendarGraphOccurrence] = []
+            for item in 0..<3 {
+                for occurrence in 0..<3 where Bool.random(using: &random) {
+                    let original = Double(item * 100 + occurrence * 24)
+                    let moved = original + Double(Int.random(in: 0...3, using: &random))
+                    let invited = names.shuffled(using: &random).prefix(Int.random(in: 1...4, using: &random))
+                    events.append(
+                        CalendarGraphOccurrence(
+                            itemID: "item\(item)", original: c.hour(original), title: "Event \(item)",
+                            interval: DateInterval(start: c.hour(moved), duration: 600), timeZone: nil,
+                            inviteeNames: Array(invited)))
+                }
+            }
+            try await c.publish(events)
+            // Interrupt some of them part way and publish the next one over it.
+            if round % 3 == 1 {
+                for _ in 0..<Int.random(in: 0...3, using: &random) {
+                    _ = try await c.store.advanceGraphCalendarWork { true }
+                }
+                continue
+            }
+            try await c.settle()
+            if Bool.random(using: &random) { try await c.clean() }
+            for (name, id) in people {
+                let expected = events.filter { $0.inviteeNames.contains(name) }
+                    .map { "\($0.title) \($0.interval.start.timeIntervalSinceReferenceDate)" }
+                let found = try await c.rows(id).map {
+                    "\($0.target.title) \($0.observedAt.timeIntervalSinceReferenceDate)"
+                }
+                #expect(found.sorted() == expected.sorted(), "round \(round)")
+                #expect(Set(try await c.rows(id).map(\.evidenceID)).count == expected.count)
+            }
+            #expect(try await c.sound())
+        }
+    }
+}

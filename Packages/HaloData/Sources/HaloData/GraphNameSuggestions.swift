@@ -127,7 +127,8 @@ extension LocalStore {
         try observeLibrary { db in
             for table in [
                 "graph_review", "graph_name_choice", "graph_name_candidate", "graph_name_dismissal",
-                "graph_identity_revision", "graph_alias_revision", "entity", "note", "meeting",
+                "graph_identity_revision", "graph_alias_revision", "entity", "note", "meeting", "suppression",
+                "distinct_pair", "entity_alias",
             ] {
                 try db.registerAccess(to: Table<Row>(table))
             }
@@ -247,7 +248,7 @@ enum GraphSuggestionJournal {
         switch source {
         case .note(_, let version, _): (revision, block) = (version, "")
         case .meeting(_, let number, let id, _): (revision, block) = (String(number), id)
-        case .owner: throw StoreError.invalidText
+        case .owner, .calendar: throw StoreError.invalidText
         }
         guard let key = source.nodeKey else { throw StoreError.invalidText }
         for name in found {

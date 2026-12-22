@@ -49,14 +49,9 @@ import Synchronization
             advance: { admission in
                 let retrieval = try await store.advanceRetrievalBackfill(mayProceed: admission)
                 guard retrieval == .idle else { return retrieval }
-                if let graphNoteIndexer {
-                    let note = try await store.advanceGraphNoteWork(indexer: graphNoteIndexer, mayProceed: admission)
-                    guard note == .idle else { return note }
-                }
-                if let graphMeetingIndexer {
-                    return try await store.advanceGraphMeetingWork(indexer: graphMeetingIndexer, mayProceed: admission)
-                }
-                return .idle
+                guard graphNoteIndexer != nil || graphMeetingIndexer != nil else { return .idle }
+                return try await store.advanceGraphBackfill(
+                    noteIndexer: graphNoteIndexer, meetingIndexer: graphMeetingIndexer, mayProceed: admission)
             },
             sleep: { try await Task.sleep(for: $0) }, onError: onError)
     }

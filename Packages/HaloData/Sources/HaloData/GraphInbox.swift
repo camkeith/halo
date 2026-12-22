@@ -32,7 +32,7 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
             place = [id, version, String(range.lowerBound), String(range.upperBound)]
         case .meeting(let id, let revision, let block, let range):
             place = ["meeting", id, String(revision), block, String(range.lowerBound), String(range.upperBound)]
-        case .owner: throw StoreError.invalidText
+        case .owner, .calendar: throw StoreError.invalidText
         }
         self.source = source
         self.sourceTitle = sourceTitle
@@ -154,7 +154,9 @@ enum GraphInboxJournal {
             guard let loaded, let indices = Range(NSRange(range), in: loaded.text) else { continue }
             let name = String(loaded.text[indices])
             let known = answers[source.nodeKey ?? ""] ?? GraphNameAnswers()
-            guard case .tie(let group) = roster.resolve(name, answers: known), group.count <= 20 else { continue }
+            guard case .tie(let group) = roster.resolve(name, answers: known, source: source.nodeKey ?? ""),
+                group.count <= 20
+            else { continue }
             let item = try GraphInboxItem(
                 source: source, name: name, candidates: group, stamp: stamp, sourceTitle: loaded.title,
                 context: excerpt(loaded.text, around: indices), decisions: known.about(name))
@@ -191,7 +193,7 @@ enum GraphInboxJournal {
                 row["retrieval_revision"] as Int == revision
             else { return nil }
             return row["text"]
-        case .owner: return nil
+        case .owner, .calendar: return nil
         }
     }
 

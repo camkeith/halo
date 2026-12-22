@@ -90,6 +90,16 @@ extension LocalStore {
                         db, sql: "SELECT id FROM graph_source_generation WHERE state='retired' LIMIT 1")
                 }
                 guard let generation else { return false }
+                // With no refresh left, everything derived from the calendar goes first. Under a new one the background
+                // pass keeps what the calendar still lists, and with it the owner's pins.
+                if source != .contacts, try db.tableExists("graph_event_series"),
+                    try Int.fetchOne(
+                        db, sql: "SELECT 1 FROM graph_source_generation WHERE source='calendar' AND state='active'")
+                        == nil,
+                    try GraphLifecycle.removeCalendar(db, keeping: nil, limit: 32)
+                {
+                    return true
+                }
                 // Each occurrence cascades to at most 128 invitees. All scans use a generation index.
                 for sql in [
                     """

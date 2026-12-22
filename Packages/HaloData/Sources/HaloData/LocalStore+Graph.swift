@@ -5,17 +5,20 @@ import HaloCore
 
 public struct GraphEvidenceLocation: Equatable, Sendable {
     public enum Source: Equatable, Sendable {
-        public enum Kind: Equatable, Sendable { case note, meeting, owner }
+        public enum Kind: Equatable, Sendable { case note, meeting, owner, calendar }
 
         case note(id: String, version: String, range: Range<Int>)
         case meeting(id: String, revision: Int, block: String, range: Range<Int>)
         case owner(relationshipID: String, revision: String)
+        /// One occurrence of a calendar event the owner let Halo read. `original` is nil when it does not repeat.
+        case calendar(event: String, original: Date?)
 
         var kind: Kind {
             switch self {
             case .note: .note
             case .meeting: .meeting
             case .owner: .owner
+            case .calendar: .calendar
             }
         }
 
@@ -24,14 +27,14 @@ public struct GraphEvidenceLocation: Equatable, Sendable {
             switch self {
             case .note(let id, _, _): NoteGraph.noteKey(id)
             case .meeting(let id, _, _, _): "meeting:\(id)"
-            case .owner: nil
+            case .owner, .calendar: nil
             }
         }
 
         var range: Range<Int>? {
             switch self {
             case .note(_, _, let range), .meeting(_, _, _, let range): range
-            case .owner: nil
+            case .owner, .calendar: nil
             }
         }
     }
@@ -101,6 +104,8 @@ enum GraphEvidenceReader {
         let taint: TaintLabel
         let quoteHash: String
         let text: String
+        /// The live calendar row, for one occurrence only.
+        var occurrence: Int64?
     }
 
     static func location(
@@ -118,7 +123,7 @@ enum GraphEvidenceReader {
         else { return nil }
         let title: String?
         switch location.source {
-        case .owner: return nil
+        case .owner, .calendar: return nil
         case .note(let noteID, _, _):
             let current = try String.fetchOne(db, sql: "SELECT title FROM note WHERE id=?", arguments: [noteID])
             title = try titleAt(db, current: current, noteID: noteID, at: anchor.start)
@@ -146,7 +151,7 @@ enum GraphEvidenceReader {
                 db.cachedStatement(
                     sql: """
                         SELECT ev.span_start, ev.span_end, ev.taint, ev.quote_hash, e.layer, e.status, e.scope_key,
-                               ev.episode_kind, e.id AS edge_id,e.dst_key,
+                               ev.episode_kind, e.id AS edge_id,e.src_key,e.dst_key,e.type,
                                e.valid_from,e.valid_to,e.recorded_at,link.lineage_id,lineage.primary_member,
                                CASE WHEN e.layer='B' AND e.type='MENTIONS' AND e.author='system'
                                    AND ev.episode_kind IN ('note','meeting') THEN EXISTS (
@@ -184,6 +189,9 @@ enum GraphEvidenceReader {
                     time: validity, observedAt: recorded, taint: taint),
                 nil
             )
+        }
+        if evidence["episode_kind"] as String == GraphAttendance.scope {
+            return try calendarLocation(db, evidence: evidence, scope: scope, time: time, mentionNames: mentionNames)
         }
         let status: String = evidence["status"]
         let from: String? = evidence["valid_from"]
@@ -225,6 +233,25 @@ enum GraphEvidenceReader {
                 source: anchor.source, time: stated ?? anchor.time, observedAt: anchor.start,
                 taint: TaintRuns.maximum(recorded, taint)),
             anchor
+        )
+    }
+
+    /// An invitation covers its own occurrence and nothing between two of them.
+    private static func calendarLocation(
+        _ db: Database, evidence: Row, scope: GraphEvidenceScope, time: GraphTimeFilter,
+        mentionNames: GraphMentionValidation.ReadNames
+    ) throws -> (location: GraphEvidenceLocation, anchor: Resolved?)? {
+        guard evidence["status"] as String == "accepted", evidence["scope_key"] as String? == GraphAttendance.scope,
+            scope.relationScopes.contains(GraphAttendance.scope),
+            let (anchor, taint) = try resolveLineage(
+                db, id: evidence["lineage_id"], primary: evidence["primary_member"], scope: scope, time: time),
+            let occurrence = anchor.occurrence, time.includes(anchor.time),
+            try GraphAttendance.supports(
+                db, occurrence: occurrence, type: evidence["type"], source: evidence["src_key"], scope: scope,
+                time: time, names: mentionNames)
+        else { return nil }
+        return (
+            GraphEvidenceLocation(source: anchor.source, time: anchor.time, observedAt: anchor.start, taint: taint), nil
         )
     }
 
@@ -346,9 +373,16 @@ enum GraphEvidenceReader {
     private static func resolve(_ db: Database, member: Row, scope: GraphEvidenceScope) throws -> Resolved? {
         let id: String = member["source_id"]
         let revision: String = member["revision"]
-        guard let recorded = TaintLabel(rawValue: member["taint"]),
-            let range = span(member, start: "start_utf16", end: "end_utf16")
-        else { return nil }
+        guard let recorded = TaintLabel(rawValue: member["taint"]) else { return nil }
+        if member["kind"] as String == GraphAttendance.scope {
+            guard scope.relationScopes.contains(GraphAttendance.scope),
+                let found = try GraphAttendance.resolve(db, member: member)
+            else { return nil }
+            return Resolved(
+                source: .calendar(event: id, original: found.original), time: found.time, start: found.start,
+                taint: recorded, quoteHash: "", text: "", occurrence: found.row)
+        }
+        guard let range = span(member, start: "start_utf16", end: "end_utf16") else { return nil }
         switch member["kind"] as String {
         case "note" where scope.notes.contains(id):
             return try note(db, id: id, version: revision, range: range, recorded: recorded)
@@ -356,7 +390,7 @@ enum GraphEvidenceReader {
             guard let generation = Int(revision), let block: String = member["block_id"] else { return nil }
             return try meeting(db, id: id, revision: generation, block: block, range: range, recorded: recorded)
         default:
-            // Calendar, Contacts and structured owner assertions need their respective live-source adapters.
+            // Contacts hold names to add by hand, and an owner assertion is checked by its own journal.
             return nil
         }
     }

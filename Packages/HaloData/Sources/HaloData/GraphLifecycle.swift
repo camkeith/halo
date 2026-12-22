@@ -41,7 +41,46 @@ enum GraphLifecycle {
             members: "SELECT id FROM graph_membership WHERE kind='meeting' AND source_id=?1 \(trackFilter)",
             arguments: track.map { [id, $0] } ?? [id])
         try db.execute(sql: "DELETE FROM graph_work WHERE kind='meeting' AND source_id=?", arguments: [id])
-        return retired
+        guard track == nil else { return retired }
+        // Its place in a calendar series rests on the calendar, which stays.
+        let recordings = try String.fetchAll(
+            db,
+            sql: """
+                SELECT ev.id FROM edge_evidence ev JOIN edge e ON e.id=ev.edge_id
+                WHERE e.src_key=? AND e.type='OCCURRENCE_OF' AND ev.episode_kind='calendar'
+                """, arguments: ["meeting:\(id)"])
+        try removeProofs(db, ids: recordings)
+        return retired || !recordings.isEmpty
+    }
+
+    /// Up to `limit` calendar rows of any refresh but `generation`. Returns false when none is left.
+    static func removeCalendar(_ db: Database, keeping generation: String?, limit: Int) throws -> Bool {
+        try retire(
+            db,
+            members: "SELECT id FROM graph_membership WHERE kind='calendar' AND revision IS NOT ? LIMIT ?",
+            arguments: [generation, limit])
+    }
+
+    /// Withdraws single proofs whose source no longer supports them. The rest of the relation stays.
+    static func removeProofs(_ db: Database, ids: [String]) throws {
+        guard !ids.isEmpty else { return }
+        let proofs = try json(ids)
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ev.edge_id,g.lineage_id FROM edge_evidence ev JOIN graph_edge_lineage g ON g.evidence_id=ev.id
+                WHERE ev.id IN (SELECT value FROM json_each(?))
+                """, arguments: [proofs])
+        let buckets = try GraphActivity.buckets(db, evidence: proofs)
+        try db.execute(
+            sql: "DELETE FROM edge_evidence WHERE id IN (SELECT value FROM json_each(?))", arguments: [proofs])
+        try db.execute(
+            sql: """
+                DELETE FROM edge WHERE id IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (SELECT 1 FROM edge_evidence ev WHERE ev.edge_id=edge.id)
+                """, arguments: [try json(rows.map { $0["edge_id"] })])
+        try pruneLineages(db, ids: Set(rows.map { $0["lineage_id"] as String }))
+        try GraphActivity.settle(db, buckets)
     }
 
     static func redactMeeting(_ db: Database, id: String, span: Range<Int>) throws {
@@ -194,6 +233,7 @@ enum GraphLifecycle {
                     SELECT change_set_id FROM change_field
                     WHERE object_kind=? AND object_id IN (SELECT value FROM json_each(?))
                     """, arguments: [GraphBundleJournal.objectKind, entityIDs]))
+        changeIDs.formUnion(try GraphRules.edits(db, about: entityIDs))
         if try db.tableExists("graph_alias_revision") {
             let aliases = try Row.fetchAll(
                 db,
@@ -226,6 +266,7 @@ enum GraphLifecycle {
                 """, arguments: [lineageIDs, endpoints])
         let evidenceIDs = try json(removedEvidence.map { $0["id"] as String })
         let edges = try json(removedEvidence.map { $0["edge_id"] as String })
+        let buckets = try GraphActivity.buckets(db, evidence: evidenceIDs)
         lineages.formUnion(removedEvidence.compactMap { $0["lineage_id"] as String? })
         changeIDs.formUnion(removedEvidence.compactMap { $0["graph_edit"] as String? })
 
@@ -258,6 +299,7 @@ enum GraphLifecycle {
         try db.execute(sql: "DELETE FROM entity WHERE id IN (SELECT value FROM json_each(?))", arguments: [entityIDs])
         try db.execute(
             sql: "DELETE FROM graph_node WHERE key IN (SELECT value FROM json_each(?))", arguments: [entityNodes])
+        try GraphActivity.settle(db, buckets)
         try pruneLineages(db, ids: lineages)
         if !relationships.isEmpty {
             try db.execute(
@@ -273,7 +315,7 @@ enum GraphLifecycle {
         return !members.isEmpty
     }
 
-    private static func pruneLineages(_ db: Database, ids: Set<String>) throws {
+    static func pruneLineages(_ db: Database, ids: Set<String>) throws {
         let consumers = [
             "entity", "entity_alias", "entity_email", "mention", "activity_day", "distinct_pair",
             "suppression", "graph_review", "graph_identity_revision", "graph_edge_lineage",
