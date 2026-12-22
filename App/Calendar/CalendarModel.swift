@@ -59,6 +59,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private(set) var period: CalendarPeriod
     /// The drawn occurrences of the period and its prefetch; replaced only when a fetch changed something.
     private(set) var occurrences: [OccurrenceKey: CalendarOccurrence] = [:]
+    /// `occurrences` holds what a finished read of the period found. The service has the read one step earlier, when
+    /// the events it found are not drawn yet.
+    private(set) var hasReadPeriod = false
     /// Halo's items in the same interval, from every source with one (D7, D29).
     private(set) var haloItems: [CalendarHaloItem] = []
     /// A successful dictation refresh can change words beyond the grid's 200-character preview.
@@ -238,6 +241,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         defer { readPresentedEvent() }
         let interval = drawnInterval
         generation += 1
+        defer { updateHasReadPeriod() }
         guard
             let diff = drawn.apply(generation: generation, interval: interval, items: currentItems(in: interval)),
             !diff.isEmpty
@@ -529,7 +533,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         generation += 1
         _ = drawn.apply(generation: generation, interval: interval, items: currentItems(in: interval))
         if drawn.items != occurrences { occurrences = drawn.items }
+        updateHasReadPeriod()
         if case .event(let key)? = selection, occurrences[key] == nil { clearSelectionSilently() }
+    }
+
+    private func updateHasReadPeriod() {
+        let hasRead = service.hasRead(period.interval)
+        if hasRead != hasReadPeriod { hasReadPeriod = hasRead }
     }
 
     private func currentItems(in interval: DateInterval) -> [OccurrenceKey: CalendarOccurrence] {

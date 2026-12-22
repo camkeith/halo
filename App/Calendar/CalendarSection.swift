@@ -220,7 +220,7 @@ import SwiftUI
     // MARK: Access
 
     var showsCalendarAccessPrompt: Bool {
-        model.service.access == .notDetermined && !dismissedAccessPrompt
+        model.service.hasCheckedAccess && model.service.access == .notDetermined && !dismissedAccessPrompt
     }
 
     var offersCalendarAccessRecovery: Bool {
@@ -285,7 +285,7 @@ import SwiftUI
     /// Empty until the period has been read, so "No events" is never shown for a calendar Halo has not looked at.
     var subtitle: String {
         let count = periodEventCount
-        guard count > 0 || model.service.hasRead(model.period.interval) else { return "" }
+        guard count > 0 || model.hasReadPeriod else { return "" }
         return CalendarHeaderText.subtitle(count: count, view: model.period.view)
     }
 

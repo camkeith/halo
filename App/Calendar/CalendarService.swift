@@ -38,6 +38,8 @@ nonisolated struct CalendarSyncClock: Sendable {
     static let refetchAheadDays = 7
 
     private(set) var access: CalendarAccessState = .notDetermined
+    /// False until the first check answers: before it, `access` says nothing about what macOS allows.
+    private(set) var hasCheckedAccess = false
     /// Day, Week and Month occurrences.
     private(set) var cache = CalendarOccurrenceCache()
     /// Year's light occurrences.
@@ -352,6 +354,7 @@ nonisolated struct CalendarSyncClock: Sendable {
             HaloLog.calendar.info("\(CalendarLogLine.access(check.state), privacy: .public)")
             access = check.state
         }
+        if !hasCheckedAccess { hasCheckedAccess = true }
         if check.state == .fullAccess {
             if isVisible { startObserving() }
         } else {

@@ -54,6 +54,18 @@ import Testing
             })
     }
 
+    /// The banner asks only once macOS has said that nobody was asked, so it never flashes in a calendar with access.
+    @Test(arguments: [CalendarAccessState.notDetermined, .fullAccess])
+    func theBannerWaitsForTheFirstCheck(_ access: CalendarAccessState) async {
+        let harness = CalendarSectionHarness()
+        harness.model.database.setAuthorization(access)
+        let service = harness.model.service
+        #expect(!service.hasCheckedAccess)
+        #expect(!harness.section.showsCalendarAccessPrompt)
+        #expect(await eventually { service.hasCheckedAccess })
+        #expect(harness.section.showsCalendarAccessPrompt == (access == .notDetermined))
+    }
+
     @Test(arguments: [CalendarAccessState.denied, .writeOnly])
     func recoveryButtonOpensCalendarsSettingsWithoutRequestingAccess(_ access: CalendarAccessState) async throws {
         _ = NSApplication.shared
