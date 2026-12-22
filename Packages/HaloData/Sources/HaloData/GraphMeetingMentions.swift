@@ -28,7 +28,7 @@ public struct GraphMeetingMentionSnapshot: Sendable {
                 SELECT m.started_at,m.retrieval_revision,m.redaction_generation,s.id,s.text,s.taint,s.start_ms,s.end_ms
                 FROM transcript_segment s JOIN meeting m ON m.id=s.meeting_id
                 \(RetrievalMeetingProjection.originalBlockJoin)
-                WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL AND s.pass='final'
+                WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL AND m.origin='meeting' AND s.pass='final'
                   AND b.id IS NOT NULL AND s.id \(resume ? "=" : ">") ?
                 ORDER BY s.id LIMIT 1
                 """, arguments: [id, afterBlock])

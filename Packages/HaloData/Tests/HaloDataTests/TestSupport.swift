@@ -189,3 +189,42 @@ func finishedMeeting(
 func meetingDate(_ text: String) throws -> Date {
     try #require(StoreTime.date(from: text))
 }
+
+// MARK: Conversations (add-always-on)
+
+/// Journals one piece of a conversation that is recording, `offset` seconds after its first sample.
+func heardPiece(
+    _ store: LocalStore, _ id: String, at offset: Int = 0, samples: [Float], createdAt: Date = Date(),
+    audioExpiresAt: Date? = nil, finish: Bool = true
+) async throws {
+    try await store.beginMeetingJournal(
+        id: id, track: .me, startOffsetMs: offset * 1_000, createdAt: createdAt, audioExpiresAt: audioExpiresAt)
+    if !samples.isEmpty { try await store.appendMeetingAudio(id: id, track: .me, samples: samples) }
+    if finish { try await store.finishMeetingJournal(id: id, track: .me) }
+}
+
+/// What the final pass hands the store for a conversation.
+func heardWords(
+    _ store: LocalStore, _ id: String, _ lines: [(start: Int, end: Int, text: String)], redactionGeneration: Int? = nil
+) async throws {
+    let transcript = MeetingTranscript(
+        segments: lines.map {
+            LiveTranscriptSegment(startMilliseconds: $0.start, endMilliseconds: $0.end, text: $0.text)
+        }, engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 10)
+    let current = try await store.meeting(id: id)?.redactionGeneration
+    try await store.commitFinalTranscript(
+        id: id, tracks: [.me: transcript], redactionGeneration: redactionGeneration ?? current ?? 0)
+}
+
+/// A conversation that ended after `seconds`: `done` with `words` in its first second, or `processing` without.
+func finishedHeard(
+    _ store: LocalStore, at date: Date = Date(), seconds: Int = 1, words: String? = nil, textExpiresAt: Date? = nil,
+    audioExpiresAt: Date? = nil
+) async throws -> String {
+    let id = try await store.createHeard(startedAt: date, language: "en", textExpiresAt: textExpiresAt)
+    try await heardPiece(
+        store, id, samples: sineSamples(seconds * 16_000), createdAt: date, audioExpiresAt: audioExpiresAt)
+    try await store.finishHeard(id: id, endedAt: date.addingTimeInterval(TimeInterval(seconds)))
+    if let words { try await heardWords(store, id, [(0, 900, words)]) }
+    return id
+}

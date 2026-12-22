@@ -118,7 +118,7 @@ extension LocalStore {
     }
 
     /// Keeps the complete frames of a track whose journal is no longer open (`recoverTrack`).
-    private func salvageTrack(recordingID: String, relativePath: String) async throws {
+    func salvageTrack(recordingID: String, relativePath: String) async throws {
         guard let audioKey else { throw StoreError.notOpen }
         let wrapped = try await read { db in
             try Data.fetchOne(
@@ -181,7 +181,7 @@ extension LocalStore {
         }
     }
 
-    private static func insertMeetingSpan(_ db: Database, meetingID: String, _ span: MeetingSpan) throws {
+    static func insertMeetingSpan(_ db: Database, meetingID: String, _ span: MeetingSpan) throws {
         try db.execute(
             sql: """
                 INSERT INTO meeting_span (id, meeting_id, track, start_ms, end_ms, reason)
@@ -608,16 +608,19 @@ extension LocalStore {
     /// The meetings whose passed audio windows retention acts on, with one argument, the sweep instant (#193):
     /// finished meetings; failed ones once `failedMeetingAudioGrace` has passed since they ended; and every meeting
     /// in Trash that is not journaling, because no final pass writes to a meeting in Trash.
+    /// Conversations are not here: their audio limit is a rule of its own (`sweepHeard`, add-always-on D9).
     static let sweepableMeetingsSQL = """
-        SELECT id FROM meeting WHERE state = 'done'
+        SELECT id FROM meeting WHERE origin = 'meeting' AND (state = 'done'
           OR (state = 'failed' AND strftime(
             '%Y-%m-%dT%H:%M:%SZ', COALESCE(ended_at, created_at), '+\(Int(failedMeetingAudioGrace)) seconds') <= ?)
-          OR (trashed_at IS NOT NULL AND state NOT IN ('recording', 'paused'))
+          OR (trashed_at IS NOT NULL AND state NOT IN ('recording', 'paused')))
         """
 
     /// When retention erases the audio of a meeting whose final pass failed: its earliest audio window, but not
-    /// before `failedMeetingAudioGrace` after it ended. Nil when its audio is kept forever or is gone.
+    /// before `failedMeetingAudioGrace` after it ended. Nil when its audio is kept forever or is gone, and for a
+    /// conversation, which has no grace.
     public static func failedMeetingAudioDeletion(_ record: MeetingRecord) -> Date? {
+        guard record.origin == .meeting else { return nil }
         let windows = record.recordings.filter { $0.frameCount > 0 }.compactMap(\.audioExpiresAt)
         guard let window = windows.min() else { return nil }
         return max(window, (record.endedAt ?? record.createdAt).addingTimeInterval(failedMeetingAudioGrace))
@@ -627,7 +630,8 @@ extension LocalStore {
     /// is given (Keep my audio and Keep call audio are separate windows, owner decision 2026-12-07), every track's
     /// when nil. `audioSeconds` nil keeps audio forever; `untilTranscribed` expires it now, so it goes once the final
     /// pass is done. The sweep removes audio only of the meetings `sweepableMeetingsSQL` names: never of a meeting
-    /// journaling or waiting for its final pass outside Trash, and of a failed one only after its grace.
+    /// journaling or waiting for its final pass outside Trash, and of a failed one only after its grace. A
+    /// conversation keeps its own limits (`applyHeardRetention`).
     public func applyMeetingRetention(
         track: MeetingTrack? = nil, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
     ) async throws {
@@ -644,6 +648,7 @@ extension LocalStore {
                     sql: """
                         UPDATE recording SET audio_expires_at = \(window)
                         WHERE subject_kind = 'meeting' AND (? IS NULL OR track = ?)
+                          AND subject_id IN (SELECT id FROM meeting WHERE origin = 'meeting')
                           AND audio_expires_at IS NOT \(window)
                         """,
                     arguments: [
@@ -678,11 +683,11 @@ extension LocalStore {
 
     /// Delete All Meeting Audio (D17): crypto-shreds the audio of every meeting that is not recording and not waiting
     /// for its final pass, in the existing delete order. A meeting in Trash is never waiting: no pass writes to it
-    /// (#193). Titles and transcripts stay.
+    /// (#193). Titles and transcripts stay, and so does the audio of conversations.
     public func deleteAllMeetingAudio() async throws {
         let filter = """
             subject_kind = 'meeting' AND subject_id NOT IN (
-              SELECT id FROM meeting WHERE state IN ('recording', 'paused')
+              SELECT id FROM meeting WHERE origin = 'heard' OR state IN ('recording', 'paused')
                 OR (trashed_at IS NULL AND state IN ('processing', 'interrupted')))
             """
         try await exclusive {
@@ -706,7 +711,7 @@ extension LocalStore {
                           title = CASE WHEN title IS NULL OR trim(title) = '' THEN ? ELSE title END,
                           calendar_series_key = COALESCE(calendar_series_key, ?),
                           occurrence_date = COALESCE(occurrence_date, ?)
-                        WHERE id = ?
+                        WHERE id = ? AND origin = 'meeting'
                         """,
                     arguments: [title, seriesKey, occurrence, id])
             }
@@ -716,7 +721,8 @@ extension LocalStore {
     // MARK: Reads
 
     /// The ids of meetings in `states`, oldest first, trashed ones excluded: launch recovery finds the meetings that
-    /// still wait for their final pass (`interrupted`, `processing`).
+    /// still wait for their final pass (`interrupted`, `processing`). Conversations wait for the same pass, after every
+    /// meeting (add-always-on D7).
     public func meetingIDs(in states: [MeetingState]) async throws -> [String] {
         guard !states.isEmpty else { return [] }
         let marks = Array(repeating: "?", count: states.count).joined(separator: ", ")
@@ -726,7 +732,7 @@ extension LocalStore {
                     db,
                     sql: """
                         SELECT id FROM meeting WHERE state IN (\(marks)) AND trashed_at IS NULL
-                        ORDER BY created_at, id
+                        ORDER BY origin = 'heard', created_at, id
                         """,
                     arguments: StatementArguments(states.map(\.rawValue)))
             }
@@ -861,8 +867,8 @@ extension LocalStore {
     // MARK: Recovery
 
     /// Recovers one meeting left `recording` or `paused` (the wake path, D5): closes its open journals, keeps every
-    /// complete frame, drops torn tails, finishes the files and sets the meeting `interrupted`. False when the
-    /// meeting was not journaling.
+    /// complete frame, drops torn tails, finishes the files and sets the meeting `interrupted`, or a conversation
+    /// `processing`: it ended there, and nobody resumes one. False when the meeting was not journaling.
     @discardableResult
     public func recoverMeeting(id: String) async throws -> Bool {
         try await exclusive {
@@ -871,17 +877,23 @@ extension LocalStore {
     }
 
     /// Every meeting left journaling at the last stop, recovered at open. One meeting's failure leaves it for the
-    /// next launch and never stops the library from opening.
+    /// next launch and never stops the library from opening. A conversation is recovered the same way and not counted:
+    /// nobody is told "Recovered 1 meeting." for one (add-always-on D8).
     func recoverMeetingsNow() async throws -> MeetingRecoveryBatch? {
-        let ids = try await read { db in
-            try String.fetchAll(
-                db, sql: "SELECT id FROM meeting WHERE state IN ('recording', 'paused') ORDER BY created_at, id")
+        let interrupted = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, origin = 'heard' AS is_heard FROM meeting WHERE state IN ('recording', 'paused')
+                    ORDER BY created_at, id
+                    """
+            ).map { row in (id: row["id"] as String, isHeard: row["is_heard"] as Bool) }
         }
         var count = 0
         var newestID: String?
-        for id in ids {
+        for (id, isHeard) in interrupted {
             do {
-                if try await recoverMeetingNow(id: id) {
+                if try await recoverMeetingNow(id: id), !isHeard {
                     count += 1
                     newestID = id
                 }
@@ -929,6 +941,7 @@ extension LocalStore {
                 }
             }
         }
+        await dropUnreadableHeardAudio(at: Date())
         return newestID.map { MeetingRecoveryBatch(count: count, newestID: $0) }
     }
 
@@ -987,7 +1000,10 @@ extension LocalStore {
         let recoveredDuration = duration
         try await durableWrite { db in
             try db.execute(
-                sql: "UPDATE meeting SET state = 'interrupted', duration_ms = COALESCE(duration_ms, ?) WHERE id = ?",
+                sql: """
+                    UPDATE meeting SET state = CASE origin WHEN 'heard' THEN 'processing' ELSE 'interrupted' END,
+                      duration_ms = COALESCE(duration_ms, ?) WHERE id = ?
+                    """,
                 arguments: [recoveredDuration, id])
         }
         return true
@@ -1157,10 +1173,19 @@ extension LocalStore {
         }
     }
 
+    /// Whether other people can be on the Me track. Always for a conversation, whatever its flag says, so nothing heard
+    /// is ever first-party (add-always-on D2).
     private static func inPerson(_ db: Database, meetingID: String) throws -> Bool {
-        guard let flag = try Int.fetchOne(db, sql: "SELECT in_person FROM meeting WHERE id = ?", arguments: [meetingID])
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [meetingID])
         else { throw StoreError.invalidJournal }
-        return flag == 1
+        // A store that stopped at an earlier migration (tests) has no origin.
+        return row["in_person"] || (row["origin"] as String?) == MeetingOrigin.heard.rawValue
+    }
+
+    /// `AND <alias>origin='meeting'`: leaves conversations out (add-always-on D8). Empty in a store that stopped at an
+    /// earlier migration (tests), which has none. For the queries such a store still runs.
+    static func meetingsOnly(_ db: Database, alias: String = "") throws -> String {
+        try db.columns(in: "meeting").contains { $0.name == "origin" } ? "AND \(alias)origin='meeting'" : ""
     }
 
     private static func insertSegment(
@@ -1243,9 +1268,13 @@ extension LocalStore {
         let state: String = row["state"]
         let others: String = row["others_captured"]
         let inPerson: Int = row["in_person"]
+        // A store that stopped at an earlier migration (tests) has no such column.
+        let origin: String? = row["origin"]
         return MeetingRecord(
             id: row["id"], createdAt: createdAt, title: row["title"], startedAt: date("started_at"),
-            endedAt: date("ended_at"), state: MeetingState(rawValue: state) ?? .done, sourceApp: row["source_app"],
+            endedAt: date("ended_at"), state: MeetingState(rawValue: state) ?? .done,
+            origin: origin.flatMap(MeetingOrigin.init(rawValue:)) ?? .meeting, heardExpiresAt: date("heard_expires_at"),
+            sourceApp: row["source_app"],
             inPerson: inPerson == 1, calendarSeriesKey: row["calendar_series_key"],
             occurrenceDate: date("occurrence_date"), othersCaptured: OthersCaptured(rawValue: others) ?? .unknown,
             autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],

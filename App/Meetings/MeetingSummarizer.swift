@@ -241,10 +241,10 @@ enum MeetingSummaryModel: Equatable {
     private func write(
         _ job: Job, started: ContinuousClock.Instant, mayRepeat: Bool
     ) async throws -> (changeSet: String?, lines: Int, dropped: Int) {
-        // A meeting in Trash, or one whose transcript is being written again, has nothing to summarize.
-        guard let input = try await dependencies.store.meetingSummaryInput(id: job.id) else {
-            throw CancellationError()
-        }
+        // A meeting in Trash, or one whose transcript is being written again, has nothing to summarize. What Always-on
+        // heard never gets a summary, whichever way it came here (add-always-on D7, D8).
+        guard let input = try await dependencies.store.meetingSummaryInput(id: job.id), input.record.origin == .meeting
+        else { throw CancellationError() }
         let turns = input.segments.map {
             MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
         }

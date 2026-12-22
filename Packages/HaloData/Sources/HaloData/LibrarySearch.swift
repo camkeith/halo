@@ -207,7 +207,8 @@ enum LibrarySearch {
         // Trashed notes and templates are not library results (add-notes-editor D16).
         if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
         if meetings {
-            clauses.append("meeting.trashed_at IS NULL")
+            // What Always-on heard is a `meeting` row too, and is no meeting to anyone who looks for one (add-always-on D8).
+            clauses.append("meeting.trashed_at IS NULL AND meeting.origin = 'meeting'")
             if finalMeetingsOnly { clauses.append("meeting.state = 'done'") }
         }
         // A dictation still recording has no text yet (add-dictation-history D2).

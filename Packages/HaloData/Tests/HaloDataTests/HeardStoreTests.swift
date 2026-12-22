@@ -1,0 +1,569 @@
+import CryptoKit
+import Foundation
+import GRDB
+import HaloCore
+import Synchronization
+import Testing
+
+@testable import HaloData
+
+/// What Always-on heard, as the store keeps it (add-always-on D2, D6.8, D7).
+@Suite struct HeardStoreTests {
+    private func withStore(_ body: (StoreFixture, LocalStore) async throws -> Void) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await body(fixture, store)
+        await store.close()
+    }
+
+    private func audio(_ store: LocalStore, _ id: String) async throws -> [[Float]] {
+        var pieces: [[Float]] = []
+        for recording in try #require(try await store.meeting(id: id)).recordings {
+            pieces.append(try await store.readSamples(recordingID: recording.id))
+        }
+        return pieces
+    }
+
+    private func silenced(_ samples: [Float], _ range: Range<Int>) -> [Float] {
+        var samples = samples
+        for index in range.clamped(to: 0..<samples.count) { samples[index] = 0 }
+        return pcm16(samples)
+    }
+
+    private func recordingFiles(_ fixture: StoreFixture) -> [String] {
+        ["Audio", "Staging"].flatMap { regularFiles(under: fixture.root.appending(path: $0)) }.map(\.lastPathComponent)
+            .sorted()
+    }
+
+    private func markers(_ store: LocalStore) async throws -> Int {
+        try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM heard_zero_pending") ?? -1 }
+    }
+
+    // MARK: A conversation
+
+    @Test func twoPiecesWithAGapBecomeOneMixedConversation() async throws {
+        try await withStore { fixture, store in
+            let start = try meetingDate("2026-12-01T14:00:00Z")
+            let expires = start.addingTimeInterval(90 * 86_400)
+            let id = try await store.createHeard(startedAt: start, language: "de", textExpiresAt: expires)
+            try await heardPiece(store, id, samples: sineSamples(2 * 16_000), createdAt: start)
+            try await heardPiece(store, id, at: 10, samples: rampSamples(3 * 16_000), createdAt: start)
+            try await store.finishHeard(id: id, endedAt: start.addingTimeInterval(13))
+
+            var record = try #require(try await store.meeting(id: id))
+            #expect(record.origin == .heard && record.state == .processing && record.inPerson)
+            #expect(record.title == nil && record.sourceApp == nil && !record.comparesVoices)
+            #expect(record.language == "de" && record.startedAt == start && record.durationMs == 13_000)
+            #expect(record.heardExpiresAt == expires && record.endedAt == start.addingTimeInterval(13))
+            #expect(record.recordings.map(\.startOffsetMs) == [0, 10_000])
+            #expect(record.recordings.map(\.track) == [.me, .me])
+            #expect(try await audio(store, id) == [pcm16(sineSamples(32_000)), pcm16(rampSamples(48_000))])
+
+            // In person or not, nothing heard is ever first-party.
+            _ = try await store.setInPerson(id: id, false, at: start)
+            try await heardWords(store, id, [(0, 900, "pineapple harvest"), (10_500, 12_000, "blueberry market")])
+            record = try #require(try await store.meeting(id: id))
+            #expect(record.state == .done)
+            let segments = try await store.meetingSegments(id: id)
+            #expect(segments.count == 2 && segments.allSatisfy { $0.taint == .mixed })
+        }
+    }
+
+    @Test func finishingNeedsAConversationThatRecords() async throws {
+        try await withStore { _, store in
+            let meeting = try await startMeeting(store)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.finishHeard(id: meeting, endedAt: Date())
+            }
+            #expect(try await store.meeting(id: meeting)?.state == .recording)
+            // No piece reached the disk, so there is no length to store.
+            let empty = try await store.createHeard(startedAt: Date(), language: nil, textExpiresAt: nil)
+            try await store.finishHeard(id: empty, endedAt: Date())
+            #expect(try await store.meeting(id: empty)?.durationMs == nil)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.finishHeard(id: empty, endedAt: Date())
+            }
+        }
+    }
+
+    @Test func dictationSpansAreKeptAsTheirUnion() async throws {
+        try await withStore { _, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            func spans() async throws -> [Range<Int>] {
+                try #require(try await store.meeting(id: id)).spans.map {
+                    #expect($0.reason == .dictation && $0.track == .me)
+                    return $0.startMs..<$0.endMs
+                }
+            }
+            try await store.addHeardDictation(id: id, samples: 16_000..<32_000)
+            try await store.addHeardDictation(id: id, samples: 16_000..<32_000)
+            #expect(try await spans() == [1_000..<2_000])
+            try await store.addHeardDictation(id: id, samples: 80_000..<96_000)
+            try await store.addHeardDictation(id: id, samples: 24_000..<48_001)
+            #expect(try await spans() == [1_000..<3_001, 5_000..<6_000])
+            try await store.addHeardDictation(id: id, samples: 0..<160_000)
+            #expect(try await spans() == [0..<10_000])
+            // Nothing to mark, and nowhere to mark it.
+            try await store.addHeardDictation(id: id, samples: 5..<5)
+            let meeting = try await startMeeting(store)
+            try await store.addHeardDictation(id: meeting, samples: 0..<16_000)
+            try await store.addHeardDictation(id: "gone", samples: 0..<16_000)
+            #expect(try await spans() == [0..<10_000])
+            #expect(try await store.meeting(id: meeting)?.spans.isEmpty == true)
+        }
+    }
+
+    // MARK: Late zeros
+
+    @Test func aZeroInAnOpenPieceMovesTheJournalToANewKeyAndRecordingGoesOn() async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let input = rampSamples(5 * 16_000)
+            try await heardPiece(store, id, samples: Array(input.prefix(3 * 16_000)), finish: false)
+            let before = try #require(try await store.meeting(id: id)?.recordings.first)
+            let file = fixture.root.appending(path: "Staging/\(before.id).haloaudio")
+            let old = try Data(contentsOf: file)
+            let oldKey = try #require(try await wrappedKey(store, recordingID: before.id))
+
+            // From the middle of the first second into the last sealed one.
+            try await store.zeroHeard(id: id, samples: 8_000..<40_000)
+
+            let after = try #require(try await store.meeting(id: id)?.recordings.first)
+            #expect(after.id != before.id && after.frameCount == 0)
+            #expect(try await store.meeting(id: id)?.state == .recording)
+            let replaced = try Data(contentsOf: fixture.root.appending(path: "Staging/\(after.id).haloaudio"))
+            #expect(replaced.count == old.count)
+            #expect(replaced[36..<40] != old[36..<40], "the nonce prefix is new")
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            #expect(recordingFiles(fixture) == ["\(after.id).haloaudio"])
+            let audioKey = try #require(await fixture.keys.audioKey())
+            let newKey = try unwrapFileKey(
+                try #require(try await wrappedKey(store, recordingID: after.id)), audioKey: audioKey)
+            #expect(newKey != (try unwrapFileKey(oldKey, audioKey: audioKey)))
+            #expect(!contains(oldKey, in: try await decryptedPages(store)))
+            #expect(try Data(contentsOf: fixture.root.appending(path: "halo.db-wal")).isEmpty)
+            #expect(try await markers(store) == 0)
+
+            try await store.appendMeetingAudio(id: id, track: .me, samples: Array(input.suffix(2 * 16_000)))
+            try await store.finishMeetingJournal(id: id, track: .me)
+            #expect(try await audio(store, id) == [silenced(input, 8_000..<40_000)])
+            #expect(try await store.meeting(id: id)?.recordings.first?.frameCount == 5)
+        }
+    }
+
+    /// Samples that are not sealed yet are silenced where they wait, in the same call as the sealed ones.
+    @Test func aZeroReachesTheUnsealedTail() async throws {
+        try await withStore { _, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let input = rampSamples(24_000)
+            try await heardPiece(store, id, samples: input, finish: false)
+            try await store.zeroHeard(id: id, samples: 20_000..<22_000)
+            try await store.zeroHeard(id: id, samples: 15_000..<17_000)
+            // Past everything written: nothing to change, and nothing lost.
+            try await store.zeroHeard(id: id, samples: 400_000..<500_000)
+            try await store.finishMeetingJournal(id: id, track: .me)
+            var expected = input
+            for index in 20_000..<22_000 { expected[index] = 0 }
+            for index in 15_000..<17_000 { expected[index] = 0 }
+            #expect(try await audio(store, id) == [pcm16(expected)])
+        }
+    }
+
+    @Test func aZeroOnAnEndedConversationCoversEveryPieceItTouchesAndMayRepeat() async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let first = sineSamples(3 * 16_000)
+            let second = rampSamples(3 * 16_000)
+            let third = sineSamples(16_000)
+            try await heardPiece(store, id, samples: first)
+            try await heardPiece(store, id, at: 10, samples: second)
+            try await heardPiece(store, id, at: 20, samples: third)
+            try await store.finishHeard(id: id, endedAt: Date())
+            let before = try #require(try await store.meeting(id: id)).recordings
+            for _ in 0..<2 {
+                // The last second of the first piece, the gap, and the first half second of the next.
+                try await store.zeroHeard(id: id, samples: 32_000..<168_000)
+                #expect(
+                    try await audio(store, id) == [
+                        silenced(first, 32_000..<48_000), silenced(second, 0..<8_000), pcm16(third),
+                    ])
+            }
+            let after = try #require(try await store.meeting(id: id)).recordings
+            #expect(after.map(\.startOffsetMs) == before.map(\.startOffsetMs))
+            #expect(after[0].id != before[0].id && after[1].id != before[1].id && after[2].id == before[2].id)
+            for recording in before.prefix(2) { #expect(try await wrappedKey(store, recordingID: recording.id) == nil) }
+            #expect(recordingFiles(fixture) == after.map { "\($0.id).haloaudio" }.sorted())
+        }
+    }
+
+    /// The library as a crash leaves it at each step of a zero, opened again: silence there, never the range.
+    @Test(arguments: [HeardZeroStep.marked, .resealed], [false, true])
+    func aCrashDuringAZeroNeverBringsTheRangeBack(step: HeardZeroStep, ended: Bool) async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let input = rampSamples(3 * 16_000)
+            try await heardPiece(store, id, samples: input, finish: ended)
+            if ended { try await store.finishHeard(id: id, endedAt: Date()) }
+            let crashed = StoreFixture()
+            defer { crashed.remove() }
+            await store.setHeardZeroStep { reached in
+                guard reached == step else { return }
+                try FileManager.default.createDirectory(
+                    at: crashed.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: fixture.root, to: crashed.root)
+            }
+            try await store.zeroHeard(id: id, samples: 8_000..<24_000)
+
+            let reopened = LocalStore(root: crashed.root, keys: fixture.keys)
+            try await reopened.open()
+            #expect(try await markers(reopened) == 0)
+            let record = try #require(try await reopened.meeting(id: id))
+            #expect(record.state == .processing && record.durationMs == 3_000)
+            #expect(record.redactionGeneration == 1)
+            #expect(record.recordings.map(\.frameCount) == [3])
+            #expect(try await audio(reopened, id) == [silenced(input, 8_000..<24_000)])
+            #expect(recordingFiles(crashed) == record.recordings.map { "\($0.id).haloaudio" })
+            await reopened.close()
+        }
+    }
+
+    @Test func aCrashAfterAZeroRecoversSilence() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        let input = rampSamples(4 * 16_000)
+        try await heardPiece(store, id, samples: Array(input.prefix(48_000)), finish: false)
+        try await store.zeroHeard(id: id, samples: 16_000..<32_000)
+        try await store.appendMeetingAudio(id: id, track: .me, samples: Array(input.suffix(16_000)))
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await audio(reopened, id) == [silenced(input, 16_000..<32_000)])
+        await reopened.close()
+    }
+
+    /// A range that cannot be sealed again at the next open costs the conversation its audio, not the promise.
+    @Test func aMarkerOnAnUnreadablePieceLeavesNoAudio() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        try await heardPiece(store, id, samples: rampSamples(3 * 16_000), finish: false)
+        let kept = try await finishedHeard(store, words: "raspberry")
+        let piece = try #require(try await store.meeting(id: id)?.recordings.first?.id)
+        try await store.withWrite { db in
+            try db.execute(sql: "INSERT INTO heard_zero_pending VALUES (?, 0, 16000)", arguments: [id])
+        }
+        await store.close()
+        try flipByte(fixture.root.appending(path: "Staging/\(piece).haloaudio"), at: AudioFile.headerLength + 20)
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        let record = try #require(try await reopened.meeting(id: id))
+        #expect(record.recordings.isEmpty && record.state == .processing)
+        #expect(try await markers(reopened) == 0)
+        let other = try #require(try await reopened.meeting(id: kept)?.recordings.first?.id)
+        #expect(recordingFiles(fixture) == ["\(other).haloaudio"])
+        await reopened.close()
+    }
+
+    @Test(arguments: [false, true]) func aFailedZeroLeavesTheRowAndNoReadableAudio(ended: Bool) async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            try await heardPiece(store, id, samples: sineSamples(16_000))
+            try await heardPiece(store, id, at: 5, samples: rampSamples(2 * 16_000), finish: ended)
+            if ended {
+                try await store.finishHeard(id: id, endedAt: Date())
+                try await heardWords(store, id, [(5_000, 5_900, "cloudberry"), (6_200, 6_900, "gooseberry")])
+            }
+            let keys = try await store.withDatabase {
+                try Data.fetchAll($0, sql: "SELECT wrapped_file_key FROM recording")
+            }
+            await store.setHeardZeroStep { step in if step == .resealed { throw StoreError.diskFull } }
+            await #expect(throws: StoreError.diskFull) {
+                try await store.zeroHeard(id: id, samples: 80_000..<95_000)
+            }
+            await store.setHeardZeroStep(nil)
+
+            let record = try #require(try await store.meeting(id: id))
+            #expect(record.recordings.isEmpty && record.redactionGeneration == 1)
+            #expect(record.state == (ended ? .done : .recording))
+            #expect(recordingFiles(fixture).isEmpty)
+            let pages = try await decryptedPages(store)
+            for key in keys { #expect(!contains(key, in: pages)) }
+            #expect(try await markers(store) == 0)
+            #expect(try await store.meetingSegments(id: id).map(\.text) == (ended ? ["gooseberry"] : []))
+            if !ended {
+                await #expect(throws: StoreError.invalidJournal) {
+                    try await store.appendMeetingAudio(id: id, track: .me, samples: sineSamples(16_000))
+                }
+                // The recorder's ends still settle the row, so its pass can run and find nothing.
+                try await store.finishHeard(id: id, endedAt: Date())
+            }
+        }
+    }
+
+    /// The disk filled up in the middle of a frame, so the piece's journal failed before the late zero came.
+    @Test func aZeroAfterAFailedWriteStillSilencesTheFramesThatLanded() async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let input = rampSamples(3 * 16_000)
+            try await heardPiece(store, id, samples: Array(input.prefix(32_000)), finish: false)
+            await store.failNextFrameHalfway()
+            await #expect(throws: StoreError.diskFull) {
+                try await store.appendMeetingAudio(id: id, track: .me, samples: Array(input.suffix(16_000)))
+            }
+            try await store.zeroHeard(id: id, samples: 8_000..<16_000)
+            try await store.finishMeetingJournal(id: id, track: .me)
+            #expect(try await audio(store, id) == [silenced(Array(input.prefix(32_000)), 8_000..<16_000)])
+            #expect(recordingFiles(fixture).count == 1)
+        }
+    }
+
+    /// A piece whose finish could not move its file has no frame count until something salvages it.
+    @Test func aZeroSalvagesAPieceThatWasNeverFinished() async throws {
+        try await withStore { fixture, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            let input = rampSamples(2 * 16_000)
+            try await heardPiece(store, id, samples: input)
+            let piece = try #require(try await store.meeting(id: id)?.recordings.first?.id)
+            try FileManager.default.moveItem(
+                at: fixture.root.appending(path: "Audio/\(piece).haloaudio"),
+                to: fixture.root.appending(path: "Staging/\(piece).haloaudio"))
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "UPDATE recording SET frame_count = 0, relative_path = ?",
+                    arguments: ["Staging/\(piece).haloaudio"])
+            }
+            try await store.zeroHeard(id: id, samples: 0..<16_000)
+            #expect(try await audio(store, id) == [silenced(input, 0..<16_000)])
+        }
+    }
+
+    @Test func aZeroWorksInTrashAndIgnoresWhatIsGone() async throws {
+        try await withStore { _, store in
+            let id = try await finishedHeard(store, seconds: 2, words: "elderberry")
+            try await store.trashMeeting(id: id, at: Date())
+            try await store.zeroHeard(id: id, samples: 0..<16_000)
+            _ = try await store.restoreMeeting(id: id, at: Date())
+            #expect(try await audio(store, id) == [silenced(sineSamples(32_000), 0..<16_000)])
+            #expect(try await store.meetingSegments(id: id).isEmpty)
+
+            try await store.deleteMeetingNow(id: id)
+            try await store.zeroHeard(id: id, samples: 0..<16_000)
+            #expect(try await store.meeting(id: id) == nil)
+
+            let meeting = try await finishedMeeting(store, at: Date())
+            let kept = try #require(try await store.meeting(id: meeting))
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.zeroHeard(id: meeting, samples: 0..<16_000)
+            }
+            #expect(try await store.meeting(id: meeting) == kept)
+        }
+    }
+
+    /// The pass read the old audio, so its words are refused; the next pass keeps the words beside the silence.
+    @Test func aZeroDuringATranscriptionLeavesNoWordFromTheRange() async throws {
+        try await withStore { _, store in
+            let id = try await finishedHeard(store, seconds: 3)
+            let generation = try #require(try await store.meeting(id: id)).redactionGeneration
+            try await store.zeroHeard(id: id, samples: 16_000..<32_000)
+            await #expect(throws: StoreError.conflict) {
+                try await heardWords(store, id, [(0, 2_900, "one secret three")], redactionGeneration: generation)
+            }
+            await #expect(throws: StoreError.conflict) {
+                try await store.markFinalDone(id: id, redactionGeneration: generation)
+            }
+            await #expect(throws: (any Error).self) {
+                try await store.markFinalFailed(id: id, stoppedMs: 0, redactionGeneration: generation)
+            }
+            #expect(try await store.meetingSegments(id: id).isEmpty)
+            #expect(try await store.meetingIDs(in: [.processing, .interrupted]) == [id])
+
+            // Its lines may touch the silent range: nothing in them can come from it.
+            try await heardWords(store, id, [(0, 1_100, "one"), (1_900, 2_900, "three")])
+            #expect(try await store.meetingSegments(id: id).map(\.text) == ["one", "three"])
+        }
+    }
+
+    @Test func aZeroRemovesOnlyTheWordsItTouches() async throws {
+        try await withStore { _, store in
+            let id = try await finishedHeard(store, seconds: 3)
+            try await heardWords(
+                store, id, [(0, 900, "blackcurrant"), (1_000, 1_900, "loganberry"), (2_000, 2_900, "whitecurrant")])
+            // One sample into the second line's last millisecond.
+            try await store.zeroHeard(id: id, samples: (1_899 * 16)..<(1_899 * 16 + 1))
+            #expect(try await store.meetingSegments(id: id).map(\.text) == ["blackcurrant", "whitecurrant"])
+            #expect(try await textHit(store, token: "loganberry") == nil)
+            #expect(!contains(Data("loganberry".utf8), in: try await decryptedPages(store)))
+            #expect(try await store.meeting(id: id)?.state == .done)
+        }
+    }
+
+    @Test func aCancelledCallerStillGetsItsZero() async throws {
+        try await withStore { _, store in
+            let id = try await finishedHeard(store, seconds: 2)
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await store.zeroHeard(id: id, samples: 0..<16_000)
+            }
+            try await task.value
+            #expect(try await audio(store, id) == [silenced(sineSamples(32_000), 0..<16_000)])
+        }
+    }
+
+    // MARK: Recovery
+
+    @Test func aCutOffConversationKeepsItsSecondsAndIsNotAnnounced() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        try await heardPiece(store, id, samples: sineSamples(16_000))
+        try await heardPiece(store, id, at: 4, samples: rampSamples(3 * 16_000), finish: false)
+        await store.close()
+
+        var reopened = fixture.store()
+        try await reopened.open()
+        #expect(await reopened.lastMeetingRecoveryBatch == nil)
+        let record = try #require(try await reopened.meeting(id: id))
+        #expect(record.state == .processing && record.origin == .heard && record.durationMs == 7_000)
+        #expect(try await audio(reopened, id) == [pcm16(sineSamples(16_000)), pcm16(rampSamples(48_000))])
+
+        // Beside a meeting that was cut off too, only the meeting is counted and named.
+        let meeting = try await startMeeting(reopened, at: Date(timeIntervalSinceNow: -60))
+        try await reopened.beginMeetingJournal(
+            id: meeting, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+        try await reopened.appendMeetingAudio(id: meeting, track: .me, samples: sineSamples(16_000))
+        let later = try await reopened.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        try await heardPiece(reopened, later, samples: sineSamples(16_000), finish: false)
+        await reopened.close()
+        reopened = fixture.store()
+        try await reopened.open()
+        #expect(await reopened.lastMeetingRecoveryBatch == MeetingRecoveryBatch(count: 1, newestID: meeting))
+        #expect(try await reopened.meeting(id: meeting)?.state == .interrupted)
+        #expect(try await reopened.meeting(id: later)?.state == .processing)
+        await reopened.close()
+    }
+
+    @Test func waitingConversationsComeAfterEveryMeeting() async throws {
+        try await withStore { _, store in
+            let start = try meetingDate("2026-12-01T09:00:00Z")
+            let heard = try await finishedHeard(store, at: start)
+            let laterHeard = try await finishedHeard(store, at: start.addingTimeInterval(10))
+            let meeting = try await finishedMeeting(store, at: start.addingTimeInterval(20), state: .processing)
+            #expect(try await store.meetingIDs(in: [.processing]) == [meeting, heard, laterHeard])
+        }
+    }
+
+    // MARK: Delete
+
+    @Test func trashUndoPutBackAndDeleteNowWorkAsForAMeeting() async throws {
+        try await withStore { fixture, store in
+            let id = try await finishedHeard(store, words: "huckleberry")
+            let words = try await store.meetingSegments(id: id)
+            let set = try await store.trashMeeting(id: id, at: Date())
+            #expect(try await store.trashRows().map(\.id) == [id])
+            _ = try await store.undoChangeSet(id: set, at: Date())
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.meetingSegments(id: id) == words)
+            #expect(try await audio(store, id) == [pcm16(sineSamples(16_000))])
+            try await store.trashMeeting(id: id, at: Date())
+            _ = try await store.restoreMeeting(id: id, at: Date())
+            #expect(try await store.meeting(id: id)?.trashedAt == nil)
+
+            try await store.deleteMeetingNow(id: id)
+            #expect(try await store.meeting(id: id) == nil)
+            #expect(try await textHit(store, token: "huckleberry") == nil)
+            #expect(recordingFiles(fixture).isEmpty)
+        }
+    }
+
+    @Test func aConversationThatRecordsCannotBeTrashedOrErased() async throws {
+        try await withStore { _, store in
+            let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            try await heardPiece(store, id, samples: sineSamples(16_000), finish: false)
+            await #expect(throws: StoreError.invalidJournal) { try await store.trashMeeting(id: id, at: Date()) }
+            await #expect(throws: StoreError.invalidJournal) { try await store.deleteMeetingNow(id: id) }
+            #expect(try await store.trashAllHeard(at: Date()).isEmpty)
+            #expect(try await store.deleteAllHeardNow() == 0)
+            #expect(try await store.discardHeard(id: id) == false)
+            #expect(try await store.meeting(id: id)?.recordings.count == 1)
+        }
+    }
+
+    @Test func onlyAConversationWithoutWordsIsDiscarded() async throws {
+        try await withStore { fixture, store in
+            let silent = try await finishedHeard(store)
+            try await heardWords(store, silent, [])
+            let spoken = try await finishedHeard(store, words: "mulberry")
+            let meeting = try await finishedMeeting(store, at: Date())
+            #expect(try await store.discardHeard(id: spoken) == false)
+            #expect(try await store.discardHeard(id: meeting) == false)
+            #expect(try await store.discardHeard(id: "gone") == false)
+            #expect(try await store.discardHeard(id: silent))
+            #expect(try await store.meeting(id: silent) == nil)
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.meeting(id: spoken)?.recordings.count == 1)
+            #expect(recordingFiles(fixture).count == 3)
+        }
+    }
+
+    @Test func deleteAllTakesEveryConversationAndNoMeeting() async throws {
+        try await withStore { fixture, store in
+            let first = try await finishedHeard(store, words: "boysenberry")
+            let second = try await finishedHeard(store)
+            let meeting = try await finishedMeeting(store, at: Date())
+            let kept = try #require(try await store.meeting(id: meeting))
+            #expect(try await store.hasHeard())
+            #expect(
+                try await store.heardBytes() == 2
+                    * (AudioFile.headerLength + AudioFile.frameLength(samples: 16_000, format: .int16)))
+
+            let sets = try await store.trashAllHeard(at: Date())
+            #expect(sets.count == 2)
+            #expect(try await store.hasHeard() == false)
+            #expect(Set(try await store.trashRows().map(\.id)) == [first, second])
+            for set in sets { _ = try await store.undoChangeSet(id: set, at: Date()) }
+            #expect(try await store.hasHeard())
+            #expect(try await store.trashRows().isEmpty)
+
+            try await store.trashMeeting(id: first, at: Date())
+            #expect(try await store.deleteAllHeardNow() == 2)
+            for id in [first, second] { #expect(try await store.meeting(id: id) == nil) }
+            #expect(try await store.heardBytes() == 0)
+            #expect(try await store.meeting(id: meeting) == kept)
+            #expect(recordingFiles(fixture) == kept.recordings.map { "\($0.id).haloaudio" }.sorted())
+        }
+    }
+}
+
+extension LocalStore {
+    fileprivate func setHeardZeroStep(_ step: (@Sendable (HeardZeroStep) throws -> Void)?) { afterHeardZeroStep = step }
+
+    /// The next frame lands halfway and throws what `FileHandle` throws on a full disk; later ones land.
+    fileprivate func failNextFrameHalfway() {
+        let failed = Mutex(false)
+        journalFrameWriter = { handle, data in
+            guard
+                failed.withLock({ failed in
+                    defer { failed = true }
+                    return !failed
+                })
+            else {
+                return try handle.write(contentsOf: data)
+            }
+            try handle.write(contentsOf: data.prefix(data.count / 2))
+            throw NSError(
+                domain: NSCocoaErrorDomain, code: CocoaError.fileWriteUnknown.rawValue,
+                userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+        }
+    }
+}

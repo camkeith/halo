@@ -164,6 +164,101 @@ import Testing
         #expect(count == 1)
     }
 
+    /// add-always-on D3: every meeting stays one, and only a meeting reaches the graph and search by meaning.
+    @Test func alwaysOnAddsAnOriginAndKeepsConversationsOutOfTheGraph() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let start = try meetingDate("2026-12-01T09:00:00Z")
+        func row(_ store: LocalStore, _ id: String) async throws -> [String] {
+            try await store.withDatabase { db in
+                try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
+                    .map { row in row.databaseValues.map(\.description) } ?? []
+            }
+        }
+        /// Each trigger's text, with white space folded.
+        func triggers(_ store: LocalStore) async throws -> [String: String] {
+            try await store.withDatabase { db in
+                Dictionary(
+                    uniqueKeysWithValues: try Row.fetchAll(
+                        db, sql: "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'"
+                    ).map { row in
+                        (
+                            row["name"] as String,
+                            (row["sql"] as String).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                        )
+                    })
+            }
+        }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v46-meeting-speakers")
+        try await old.open()
+        let meeting = try await finishedMeeting(old, at: start, title: "Before")
+        let before = try await row(old, meeting)
+        let oldTriggers = try await triggers(old)
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await row(store, meeting) == before + ["\"meeting\"", "NULL"])
+        let record = try #require(try await store.meeting(id: meeting))
+        #expect(record.origin == .meeting && record.heardExpiresAt == nil && record.recordings.count == 2)
+
+        // Six triggers changed, each only by its condition. One rebuilt from an older text would undo a later migration.
+        let newTriggers = try await triggers(store)
+        #expect(Set(newTriggers.keys) == Set(oldTriggers.keys))
+        let changed = newTriggers.filter { $0.value != oldTriggers[$0.key] }
+        #expect(
+            Set(changed.keys) == [
+                "graph_meeting_root_insert", "graph_meeting_root_update", "graph_meeting_work_insert",
+                "graph_meeting_work_update", "retrieval_project_meeting", "meeting_summary_generation",
+            ])
+        for (name, sql) in changed {
+            var stripped = sql
+            for condition in [" AND new.origin='meeting'", " OR new.origin<>'meeting'", " AND origin='meeting'"] {
+                stripped = stripped.replacingOccurrences(of: condition, with: "")
+            }
+            #expect(stripped == oldTriggers[name], "\(name)")
+        }
+
+        let stamp = StoreTime.string(from: start)
+        for origin in ["heard", "meeting"] {
+            try await store.withWrite { db in
+                // One that arrives done, and one that gets there as a recording does.
+                for (id, state) in [("\(origin)-inserted", "done"), ("\(origin)-finished", "recording")] {
+                    try db.execute(
+                        sql: "INSERT INTO meeting(id,created_at,started_at,state,origin) VALUES (?,?,?,?,?)",
+                        arguments: [id, stamp, stamp, state, origin])
+                }
+                try db.execute(sql: "UPDATE meeting SET state='done' WHERE id=?", arguments: ["\(origin)-finished"])
+            }
+        }
+        func sources(_ sql: String) async throws -> Set<String> {
+            try await store.withDatabase { try String.fetchSet($0, sql: sql) }
+        }
+        #expect(
+            try await sources("SELECT substr(key,9) FROM graph_node WHERE kind='meeting'")
+                == [meeting, "meeting-inserted", "meeting-finished"])
+        #expect(
+            try await sources("SELECT source_id FROM graph_work WHERE kind='meeting'").isSuperset(
+                of: ["meeting-inserted", "meeting-finished"]))
+        #expect(
+            try await sources("SELECT source_id FROM graph_work UNION SELECT source_id FROM retrieval_projection")
+                .isDisjoint(with: ["heard-inserted", "heard-finished"]))
+        #expect(try await sources("SELECT source_id FROM retrieval_projection").contains("meeting-finished"))
+        // A row that stops being a meeting leaves the queues with its next change.
+        try await store.withWrite { db in
+            try db.execute(sql: "UPDATE meeting SET origin='heard' WHERE id='meeting-finished'")
+            try db.execute(
+                sql: "UPDATE meeting SET retrieval_revision=retrieval_revision+1 WHERE id='meeting-finished'")
+        }
+        #expect(
+            try await !sources("SELECT source_id FROM graph_work UNION SELECT source_id FROM retrieval_projection")
+                .contains("meeting-finished"))
+        await #expect(throws: DatabaseError.self) {
+            try await store.withWrite { try $0.execute(sql: "UPDATE meeting SET origin='other'") }
+        }
+        await store.close()
+    }
+
     @Test func meetingTablesAndTriggerExist() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

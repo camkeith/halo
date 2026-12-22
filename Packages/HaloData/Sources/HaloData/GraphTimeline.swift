@@ -82,7 +82,7 @@ extension GraphTimelinePage {
                   LEFT JOIN graph_lineage l ON l.id=link.lineage_id
                   LEFT JOIN graph_membership m ON m.id=l.primary_member
                   LEFT JOIN note_version v ON v.id=CASE WHEN l.id IS NULL THEN ev.episode_id ELSE m.revision END
-                  LEFT JOIN meeting ON m.kind='meeting' AND meeting.id=m.source_id
+                  LEFT JOIN meeting ON m.kind='meeting' AND meeting.id=m.source_id AND meeting.origin='meeting'
                   LEFT JOIN transcript_segment s ON s.id=m.block_id AND s.meeting_id=meeting.id AND s.pass='final'
                   WHERE (e.src_key=:root OR e.dst_key=:root) AND e.src_key<>e.dst_key
                     AND e.status IN ('accepted','ended','superseded')

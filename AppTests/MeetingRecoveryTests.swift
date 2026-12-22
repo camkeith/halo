@@ -103,4 +103,53 @@ import Testing
         #expect(announced.count == 1)
         await store.close()
     }
+
+    /// add-always-on: a conversation cut off by a crash gets its words after every waiting meeting, even one that began
+    /// later, and is not announced. The meeting's notice does not wait for it.
+    @Test func aCutOffConversationIsTranscribedLastAndSilently() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = rig.temporary.store
+        let heard = try await first.createHeard(
+            startedAt: Date(timeIntervalSinceNow: -600), language: "en", textExpiresAt: nil)
+        try await first.beginMeetingJournal(
+            id: heard, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+        try await first.appendMeetingAudio(id: heard, track: .me, samples: [Float](repeating: 0.1, count: 16_000))
+        let (store, meeting) = try await crashedMeeting(rig)
+        #expect(try await store.meeting(id: heard)?.state == .processing)
+        #expect(await store.lastMeetingRecoveryBatch == MeetingRecoveryBatch(count: 1, newestID: meeting))
+
+        let postPass = MeetingPostPass(store: store, speech: rig.speech)
+        var ended: [String] = []
+        postPass.onFinished = { id, written in ended.append(written ? id : "failed") }
+        var announced: [(count: Int, after: [String])] = []
+        let recovery = MeetingRecovery(store: store, postPass: postPass) { count, _ in
+            announced.append((count, ended))
+        }
+        await recovery.run()
+
+        #expect(ended == [meeting, heard])
+        #expect(announced.map(\.count) == [1] && announced.first?.after == [meeting])
+        #expect(try await store.meeting(id: heard)?.state == .done)
+        let segments = try await store.meetingSegments(id: heard)
+        #expect(segments.map(\.text) == ["final me"] && segments.allSatisfy { $0.taint == .mixed })
+        await store.close()
+    }
+
+    @Test func onlyConversationsWaitingSayNothing() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = rig.temporary.store
+        let heard = try await first.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        await first.close()
+        let store = try await rig.temporary.reopened()
+        var announced = 0
+        let recovery = MeetingRecovery(
+            store: store, postPass: MeetingPostPass(store: store, speech: rig.speech)
+        ) { _, _ in announced += 1 }
+        await recovery.run()
+        #expect(try await store.meeting(id: heard)?.state == .done)
+        #expect(announced == 0)
+        await store.close()
+    }
 }

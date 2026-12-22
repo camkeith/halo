@@ -136,6 +136,7 @@ enum GraphInboxJournal {
                     AND n.trashed_at IS NULL AND n.is_template=0
                 LEFT JOIN meeting g ON m.kind='meeting' AND g.id=m.source_id
                     AND CAST(g.retrieval_revision AS TEXT)=m.revision AND g.state='done' AND g.trashed_at IS NULL
+                    AND g.origin='meeting'
                 WHERE r.kind='note-name' AND coalesce(n.id,g.id) IS NOT NULL AND (?1 IS NULL OR r.dedup_key=?1)
                 ORDER BY m.observed_at DESC,m.source_id,m.block_id,m.start_utf16,r.dedup_key
                 """, arguments: [key])
@@ -329,7 +330,7 @@ enum GraphWorkPriority {
             ? "SELECT 'note',id,current_version_id,0,1 FROM note WHERE id=?1 AND trashed_at IS NULL AND is_template=0 "
                 + "AND current_version_id IS NOT NULL"
             : "SELECT 'meeting',id,CAST(retrieval_revision AS TEXT),0,1 FROM meeting WHERE id=?1 AND state='done' "
-                + "AND trashed_at IS NULL AND started_at IS NOT NULL"
+                + "AND trashed_at IS NULL AND started_at IS NOT NULL \(try LocalStore.meetingsOnly(db))"
         try db.execute(
             sql: """
                 INSERT INTO graph_work(kind,source_id,revision,generation,priority) \(eligible)
@@ -354,6 +355,7 @@ enum GraphWorkPriority {
                 db,
                 sql: """
                     SELECT DISTINCT s.meeting_id FROM transcript_fts JOIN transcript_segment s ON s.rowid=transcript_fts.rowid
+                    JOIN meeting m ON m.id=s.meeting_id \(try LocalStore.meetingsOnly(db, alias: "m."))
                     WHERE transcript_fts MATCH ? ORDER BY s.rowid DESC LIMIT 32
                     """, arguments: [phrase])
             for id in notes { try raise(db, source: NoteGraph.noteKey(id)) }

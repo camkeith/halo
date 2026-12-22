@@ -80,7 +80,8 @@ private enum RetrievalBackfillWork: Sendable {
         var eligibility: String {
             switch self {
             case .note: "trashed_at IS NULL AND is_template=0 AND current_version_id IS NOT NULL"
-            case .meeting: "trashed_at IS NULL AND state='done'"
+            // A conversation stays out of search by meaning and Ask (add-always-on D8).
+            case .meeting: "trashed_at IS NULL AND state='done' AND origin='meeting'"
             }
         }
 

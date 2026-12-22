@@ -13,6 +13,14 @@ public enum MeetingState: String, Sendable, Equatable, CaseIterable {
     case failed
 }
 
+/// What made a `meeting` row (add-always-on D2): a meeting the owner recorded, or one stretch of speech Always-on
+/// heard. A conversation uses the meetings' journal, recovery, final pass, playback, search, Redact, Trash and audio
+/// retention, and is kept out of the graph, search by meaning, summaries, action items and the calendar (D8).
+public enum MeetingOrigin: String, Sendable, Equatable, CaseIterable {
+    case meeting
+    case heard
+}
+
 /// Whether the Others track heard anything: `no` after the silent-tap rule fired, `unknown` before the probe.
 public enum OthersCaptured: String, Sendable, Equatable, CaseIterable {
     case yes
@@ -146,6 +154,10 @@ public struct MeetingRecord: Equatable, Sendable {
     public let startedAt: Date?
     public let endedAt: Date?
     public let state: MeetingState
+    /// A meeting, or a conversation Always-on heard (add-always-on D2).
+    public let origin: MeetingOrigin
+    /// When a conversation's words are erased; nil keeps them. Always nil for a meeting.
+    public let heardExpiresAt: Date?
     /// A display name, never logged.
     public let sourceApp: String?
     public let inPerson: Bool

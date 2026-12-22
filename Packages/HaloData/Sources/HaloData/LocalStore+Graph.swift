@@ -395,7 +395,7 @@ enum GraphEvidenceReader {
                         SELECT m.started_at,s.start_ms,s.end_ms,s.text,s.taint
                         FROM transcript_segment s JOIN meeting m ON m.id=s.meeting_id
                         \(RetrievalMeetingProjection.originalBlockJoin)
-                        WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL
+                        WHERE m.id=? AND m.state='done' AND m.trashed_at IS NULL AND m.origin='meeting'
                           AND m.retrieval_revision=? AND s.pass='final' AND b.id=?
                         """), arguments: [id, revision, block]),
             let stamp: String = row["started_at"], let meetingStart = StoreTime.date(from: stamp),

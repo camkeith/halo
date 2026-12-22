@@ -186,7 +186,8 @@ extension LocalStore {
                         WHERE EXISTS (SELECT 1 FROM note WHERE ?1 GLOB 'note:*' AND id=substr(?1,6)
                                       AND current_version_id=?2 AND trashed_at IS NULL AND is_template=0)
                            OR EXISTS (SELECT 1 FROM meeting WHERE ?1 GLOB 'meeting:*' AND id=substr(?1,9)
-                                      AND CAST(retrieval_revision AS TEXT)=?2 AND trashed_at IS NULL)
+                                      AND CAST(retrieval_revision AS TEXT)=?2 AND trashed_at IS NULL
+                                      AND origin='meeting')
                         ON CONFLICT(source_key) DO UPDATE SET revision=excluded.revision
                         """, arguments: [source, revision])
                 guard db.changesCount == 1 else { return }
@@ -344,7 +345,7 @@ enum GraphSuggestionJournal {
                 LEFT JOIN note n ON c.source_key='note:'||n.id AND n.current_version_id=c.revision
                     AND n.trashed_at IS NULL AND n.is_template=0
                 LEFT JOIN meeting g ON c.source_key='meeting:'||g.id AND CAST(g.retrieval_revision AS TEXT)=c.revision
-                    AND g.state='done' AND g.trashed_at IS NULL
+                    AND g.state='done' AND g.trashed_at IS NULL AND g.origin='meeting'
                 WHERE c.name_hash=? AND coalesce(n.id,g.id) IS NOT NULL
                 ORDER BY coalesce(g.started_at,n.created_at) DESC,c.source_key,c.block_id LIMIT 400
                 """, arguments: [hash])

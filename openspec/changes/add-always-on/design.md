@@ -40,9 +40,18 @@ ALTER TABLE meeting ADD COLUMN origin TEXT NOT NULL DEFAULT 'meeting' CHECK (ori
 -- When a heard conversation's words are erased; NULL keeps them. Always NULL for a meeting.
 ALTER TABLE meeting ADD COLUMN heard_expires_at TEXT;
 CREATE INDEX meeting_origin ON meeting(origin, created_at);
+-- A late zero that is not finished (D6.8), in samples from the conversation's first.
+CREATE TABLE heard_zero_pending (
+  meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
+  start_sample INTEGER NOT NULL CHECK (start_sample >= 0),
+  end_sample INTEGER NOT NULL CHECK (end_sample > start_sample),
+  PRIMARY KEY (meeting_id, start_sample, end_sample)
+) STRICT, WITHOUT ROWID;
 ```
 
 Then drop and create these triggers with the same body plus `AND new.origin = 'meeting'` (in the `WHEN` for the root and insert triggers, in the `SELECT ... WHERE` for the two that also delete, so their deletes still run): `graph_meeting_root_insert`, `graph_meeting_root_update` (v31), `graph_meeting_work_insert`, `graph_meeting_work_update` (v27), `retrieval_project_meeting` (v24). `graph_meeting_seed` is a cursor, so `seedGraphMeetingWork` gets the condition in Swift. Check any trigger on `meeting` added after this commit (v44 included) the same way.
+
+Built 2026-12-21 as `v48-always-on`: the five triggers from their text on develop `52ee18610`, and `meeting_summary_generation` (v39) with the same condition, so the database itself refuses a summary of a conversation. No later trigger adds a row for a meeting; the others only delete. `MigrationTests` compares each rebuilt trigger with the one it replaces and allows only the condition to differ, so a rebuild from an older text fails.
 
 ## D4. States and reasons
 
@@ -156,6 +165,12 @@ Rule: a conversation appears only where this table says so. `M` means add `origi
 | `RetrievalMeetingProjection.read` and `isCurrent`, `RetrievalLexicalSearch`, `LocalStore+SemanticIndex`, `AskRetrievalBindings`, `LocalStore+Ask` 417, `AskRetriever` | M | slice 5 opens these |
 | `meeting(id:)`, segments, playback, redaction, `MeetingJournal`, `MeetingPostPass` | - | by id |
 | Calendar's Halo items, Home's meeting count, note insert picker (`NoteInsertSource`), the Inbox | M | read through library rows, so the new kind keeps them out; check each `switch` over `ItemKind` |
+| `completeRetrievalSources`, `SemanticUnit.read`, `finishGraphNameScan`, `MeetingCalendarProof.recordedMeetingIDs` | M | found by the second grep on 2026-12-21; none was named above |
+| `meetingIDs(in:)` order | H | meetings first, then conversations, so both places that fill the pass queue follow D7's rule without their own sort |
+| `MeetingSummarizer` (any way in: a finished pass, launch, a caller by id) | M | one check in `write`, on the record it reads; `meeting_summary_generation` refuses the row as well |
+| Forget's list of places (`MemoryMentions.places`, `MemoryEarlierText`) | H | Forget says where the library still holds the words. Leaving conversations out would make that sentence false. A place is listed as a call until 5.8 gives it its own word |
+| `MemoryStore.source`, `MemoryStore.trashed`, `MemorySources.willRemove` | - | by id; every heard segment is mixed (D14) |
+| `TrashRow.eraseAt` | H | the earlier of 30 days in Trash and the words' limit |
 
 `MeetingRecord` gains `origin`. The compiler finds every `switch` over `ItemKind`, `SearchScope` and `TrashKind` once the new case exists; the SQL is what it cannot find, and some of it is built from strings (`FROM \(kind)`, `"meeting"`), so a grep for `FROM meeting` is not enough. The test inserts one `done` conversation with a word used nowhere else and asserts, per row of this table, that it is absent or present.
 
@@ -266,6 +281,23 @@ The writer never approves this text: an independent auditor compares it with the
 **terms.md line 29:** delete the Background recording item from the "are not in this build" sentence, and add "It can also record the speech around your Mac while you have Always-on turned on." **Line 66:** "Halo is designed to record only after you turn it on, to show that it is recording, and to let you" becomes "Halo records only after you turn it on and agree to its notice, shows that it is recording, and lets you". This does not touch Disputes and arbitration, so `TermsAssent.currentVersion` stays; the Always-on consent sheet is the notice.
 
 **Slice 3** adds, with the sheet version raised to 2: "With Only my voice, Halo compares each few seconds of speech with your voiceprint on your Mac and drops other people's speech before it is written or transcribed. For that moment Halo works out numbers that describe each voice, uses them once and keeps none of them. It can make mistakes both ways: it can keep some of another person's words, above all when you speak at the same time, and it can drop yours." **Slice 4** adds the paragraph about Forget. **Slice 5** adds Always-on to the sources Ask reads.
+
+## Lead decisions 2026-12-21 (slice 1a, the store and speech halves)
+
+Adopted while building, with the reason and what would change each.
+
+1. **`v48-always-on`.** develop ended at `v46-meeting-speakers`. The lead may renumber it at the merge: the file, `Migrations.sha256`, the migrator entry and the five tests that list migrations change together.
+2. **A zero keeps no redaction span.** Redact stores its span, and later passes drop every line that touches it. A zeroed range is silent in the audio, so nothing a later pass writes can come from it, and dropping lines that touch it would lose the words just before and after a dictation. The raised `redaction_generation` still refuses a pass that read the old audio. Changes if a pass ever makes words from anything but this audio.
+3. **A zero cannot be cancelled by its caller.** A cancelled zero would count as failed and cost the conversation its audio.
+4. **A failed zero drops the conversation's audio, all pieces, in one commit with the words of the range.** When that commit fails too (a full disk) the files are unlinked, and the next open removes the rows that point at nothing. A piece that cannot be read counts as failed, since its length is unknown.
+5. **The cleanup after a zero may wait.** Once the row names the new file and key, a checkpoint or unlink that fails is retried by the next sweep or open, from the same receipt a redaction uses. It does not fail the zero.
+6. **A piece that no open can read goes when its audio limit has passed.** A meeting keeps such a file as evidence. D9 promises a time, so a conversation's is dropped at the first open after the limit. At run time a piece without a frame count is still skipped (task 2.3).
+7. **`finishHeard` stores the length** from the pieces' offsets and frames, so the caller never sends one.
+8. **`discardHeard` checks for itself** that the conversation has no words and is not recording, and says whether it erased it. A caller that is wrong about the words loses nothing.
+9. **`heardCount` answers one number,** the conversations that lose words or audio, because the question names one number and one setting changes at a time.
+10. **`hasHeard` leaves out Trash.** The sidebar's list would be empty when every conversation is there, and Trash shows them.
+11. **`applyHeardRetention` is the one way in for the settings** (the build plan also calls it `purgeHeard(olderThan:)`): it takes both windows, sweeps once, and returns the counts for the log line in D11.
+12. **Recovery announces meetings before it transcribes conversations.** The passes run one at a time and conversations come last, so the notice would otherwise wait for hours of them.
 
 ## Risks
 

@@ -104,7 +104,7 @@ public struct LibraryRow: Equatable, Sendable {
 /// `runRetention` applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its
 /// audio window erases it first (add-meeting-capture D6). A dictation keeps its audio, encrypted, until then, or
 /// earlier when its own retention window (`expiresAt`) ends first: retention expiry skips Trash
-/// (add-trash-everywhere D4).
+/// (add-trash-everywhere D4). So does what Always-on heard, by the limit of its words (add-always-on D9).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let kind: TrashKind
@@ -252,6 +252,8 @@ public actor LocalStore {
     var expiredDictations: Set<String> = []
     /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
     var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    /// Tests only: what runs after each step of a late zero, to copy the library there as a crash would leave it.
+    var afterHeardZeroStep: (@Sendable (HeardZeroStep) throws -> Void)?
     /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
     var lastJournalFailure: StoreError?
     /// Tests only: when true, durable writes record `PRAGMA synchronous` inside and after the transaction.
@@ -768,7 +770,7 @@ public actor LocalStore {
                         FROM note
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
-                        SELECT id, 'meeting' AS kind, trashed_at, NULL AS expires_at,
+                        SELECT id, 'meeting' AS kind, trashed_at, heard_expires_at AS expires_at,
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
                         FROM meeting
                         WHERE trashed_at IS NOT NULL
@@ -1152,7 +1154,7 @@ public actor LocalStore {
             count: count, total: row.frames)
     }
     public func runRetention(at instant: Date) async throws {
-        try await exclusive {
+        _ = try await exclusive {
             try await self.retainNow(at: instant)
         }
     }
@@ -1697,12 +1699,12 @@ public actor LocalStore {
             sql = """
                 SELECT meeting.id FROM meeting
                 JOIN meeting_fts ON meeting.rowid = meeting_fts.rowid
-                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL
+                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = 'meeting'
                 UNION
                 SELECT segment.meeting_id FROM transcript_segment AS segment
                 JOIN transcript_fts ON segment.rowid = transcript_fts.rowid
                 JOIN meeting ON meeting.id = segment.meeting_id
-                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL
+                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = 'meeting'
                   AND (
                     segment.pass = 'final'
                     OR NOT EXISTS (
@@ -1815,7 +1817,7 @@ public actor LocalStore {
                   CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title,
                   source_app, duration_ms, state, in_person
                 FROM meeting
-                WHERE trashed_at IS NULL
+                WHERE trashed_at IS NULL AND origin = 'meeting'
                 ORDER BY created_at DESC, id DESC
                 """
         case .note:
@@ -2018,8 +2020,10 @@ public actor LocalStore {
     /// in Trash, without deleting their text. Restore returns only the audio that has not expired. A dictation in
     /// Trash is erased when its own window ends or 30 days after it was trashed (add-trash-everywhere D4). A
     /// dictation recording now, a journaling meeting and their journals are never touched; a stale `recording`
-    /// dictation row expires like any other (#176).
-    func retainNow(at instant: Date, reconciled: Bool = false) async throws {
+    /// dictation row expires like any other (#176). Conversations go through the same steps under their own two
+    /// limits (`sweepHeard`, add-always-on D9); returns what those erased.
+    @discardableResult
+    func retainNow(at instant: Date, reconciled: Bool = false) async throws -> HeardRetention {
         guard pool != nil else { throw StoreError.notOpen }
         if !reconciled { try await reconcileDictationJournals(includeStale: true) }
         let stamp = StoreTime.string(from: instant)
@@ -2038,17 +2042,18 @@ public actor LocalStore {
             return (sourcesDue, expired)
         }
         if purgesGraphSources || !expiredIdentities.isEmpty {
-            try await withGraphPresentationWithdrawal {
+            return try await withGraphPresentationWithdrawal {
                 try await self.sweepRetention(
                     stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
             }
         } else {
-            try await sweepRetention(stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
+            return try await sweepRetention(
+                stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
         }
     }
 
     private func sweepRetention(stamp: String, trashCutoff: String, expiredIdentities: [GraphOwnerIdentity])
-        async throws
+        async throws -> HeardRetention
     {
         let live = liveJournalIDs
         let notLive = Self.notLive("id", live)
@@ -2064,8 +2069,9 @@ public actor LocalStore {
         let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
         try await invalidateMeetingPlayback(
             sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
-        let (paths, askPaths, deleted, shredded, expired) = try await write {
-            db -> ([String], [String], Int, Int, Set<String>) in
+        try await invalidateMeetingPlayback(sql: Self.heardDueSQL, arguments: [stamp, stamp])
+        let (paths, askPaths, deleted, shredded, expired, heard) = try await write {
+            db -> ([String], [String], Int, Int, Set<String>, HeardRetention) in
             _ = try GraphIdentityJournal.purgeTrash(db, expired: expiredIdentities)
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -2114,6 +2120,7 @@ public actor LocalStore {
             }
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp, stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp, stamp])
+            let heard = try Self.sweepHeard(db, at: stamp, handlers: handlers)
             let trashedNotes = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
@@ -2130,7 +2137,7 @@ public actor LocalStore {
             }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
-            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired, heard)
         }
         expiredDictations.formUnion(expired)
         // The chats are erased. If a step below fails, the next retention sweeps their files.
@@ -2149,6 +2156,8 @@ public actor LocalStore {
             await deferringCleanup("chats") { try await sweepAttachments() }
         }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
+        if heard != HeardRetention() { HaloLog.store.notice("\(heard.logLine, privacy: .public)") }
+        return heard
     }
 
     /// Runs a file cleanup that follows a committed erase. The rows and the wrapped keys are gone, so a file that
@@ -2267,6 +2276,7 @@ public actor LocalStore {
         try await repairRecordingPaths()
         await retryVaultRecoveryRetirement()
         registerJournalHandler()
+        await redoHeardZerosNow()
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")

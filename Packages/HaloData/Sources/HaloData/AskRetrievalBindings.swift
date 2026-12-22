@@ -127,7 +127,7 @@ enum AskRetrievalBindings {
                               ) SELECT id FROM folder_scope
                             )
                         )) OR
-                        (m.id IS NOT NULL AND m.state='done' AND m.trashed_at IS NULL
+                        (m.id IS NOT NULL AND m.state='done' AND m.trashed_at IS NULL AND m.origin='meeting'
                          AND c.revision=CAST(m.retrieval_revision AS TEXT) AND c.generation=m.redaction_generation)
                       )
                     """, arguments: [replyID, number])
