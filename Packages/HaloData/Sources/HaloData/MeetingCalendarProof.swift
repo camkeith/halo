@@ -82,7 +82,7 @@ extension LocalStore {
                     JOIN meeting_calendar_proof p ON p.revision=a.revision AND p.source_id=o.source_id
                       AND p.calendar_id=o.calendar_id AND p.item_id=o.item_id AND p.original IS o.original
                     JOIN meeting m ON m.id=p.meeting_id
-                    WHERE o.generation=? AND o.id=? AND m.trashed_at IS NULL AND m.state='done'
+                    WHERE o.generation=? AND o.id=? AND m.trashed_at IS NULL AND m.state='done' AND m.origin='meeting'
                       AND (? IS NULL OR m.id IN (SELECT value FROM json_each(?)))
                     ORDER BY m.id LIMIT ?
                     """, arguments: [generation.uuidString, occurrenceID, meetingIDs, meetingIDs, max(0, limit)]

@@ -107,7 +107,8 @@ import UniformTypeIdentifiers
         switch scope {
         case .meeting: .meeting
         case .dictation: .dictation
-        case .note, .chat: .note
+        // The picker never asks for chats or conversations.
+        case .note, .chat, .heard: .note
         }
     }
 }

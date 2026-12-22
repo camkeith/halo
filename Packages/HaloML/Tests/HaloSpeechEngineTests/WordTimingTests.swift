@@ -87,8 +87,13 @@ import Testing
         await eventually("ultra ready") { await engine.status.engines[.ultra] == .ready }
         let (_, dictation) = try await engine.beginSession(language: .en, kind: .dictation, wordTimes: true).get()
         #expect(dictation is DictationSession)
-        let (_, alwaysOn) = try await engine.beginSession(language: .en, kind: .alwaysOn, wordTimes: true).get()
-        #expect(alwaysOn is DictationSession)
+        // Always-on never opens a dictation session (add-always-on D7); it goes through `beginMeetingSession`.
+        guard case .failure(let error) = await engine.beginSession(language: .en, kind: .alwaysOn, wordTimes: true)
+        else {
+            Issue.record("an always-on session opened as a dictation session")
+            return
+        }
+        #expect(error == .engineFailed(description: "meeting session kind"))
         let (_, history) = try await engine.beginSession(language: .en, kind: .history).get()
         #expect(history is DictationSession)
     }

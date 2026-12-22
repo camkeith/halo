@@ -163,7 +163,7 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 }
 
 /// Which client owns a speech session. Dictation and always-on may run together; each kind has at most one open
-/// session (add-speech-service D2; always-on live jobs use `AneScheduler.alwaysOnLive`).
+/// session (add-speech-service D2; an always-on session is speech flags only, with no decode, add-always-on D7).
 public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
     case dictation
     case alwaysOn

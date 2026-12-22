@@ -56,7 +56,7 @@ struct SemanticUnit: Sendable {
                 sql: """
                     SELECT c.body AS text, COALESCE(n.title, m.title) AS title FROM retrieval_chunk c
                     LEFT JOIN note n ON n.id = c.note_id LEFT JOIN meeting m ON m.id = c.meeting_id
-                    WHERE c.id = ? AND c.valid_until IS NULL
+                    WHERE c.id = ? AND c.valid_until IS NULL AND m.origin IS NOT 'heard'
                     """, arguments: [id])
         case .dictation(let id):
             row = try Row.fetchOne(

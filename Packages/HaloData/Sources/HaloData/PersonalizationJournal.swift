@@ -549,7 +549,7 @@ enum PersonalizationTrash {
         case .spelling: table = .dictionaryAlias
         case .suggestion: table = .learnCandidate
         case .snippet: table = .snippet
-        case .note, .meeting, .chat, .dictation: return false
+        case .note, .meeting, .heard, .chat, .dictation: return false
         }
         guard
             try String.fetchOne(

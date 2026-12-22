@@ -954,7 +954,7 @@ final class LibraryWindowModel {
                 switch kind {
                 case .note: notes.append(item)
                 case .dictation: dictations.append(item)
-                case .meeting, .chat, .word, .spelling, .suggestion, .snippet: break
+                case .meeting, .heard, .chat, .word, .spelling, .suggestion, .snippet: break
                 }
             } else {
                 notes.append(id)
@@ -1048,7 +1048,7 @@ final class LibraryWindowModel {
             switch kind {
             case .note: notes.append(id)
             case .dictation: dictations.append(id)
-            case .meeting, .chat, .word, .spelling, .suggestion, .snippet: break
+            case .meeting, .heard, .chat, .word, .spelling, .suggestion, .snippet: break
             }
         }
         guard !notes.isEmpty || !dictations.isEmpty else { return }
@@ -1095,7 +1095,7 @@ final class LibraryWindowModel {
                         ).changeSetID
                     case .item(let kind):
                         switch kind {
-                        case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
+                        case .meeting, .heard: set = try await store.restoreMeeting(id: row.itemID, at: now)
                         case .note: set = try await store.restoreNote(id: row.itemID, at: now)
                         case .dictation:
                             guard let restored = try await store.restoreDictations(ids: [row.itemID], at: now) else {
@@ -1119,8 +1119,8 @@ final class LibraryWindowModel {
                 let name = rows.allSatisfy(\.target.usesPutBack) ? "Put Back" : "Restore"
                 registerUndo(name: name) { [sets] in sets }
             }
-            // Trash cancelled a restored meeting's final pass.
-            if rows.contains(where: { $0.target.itemKind == .meeting }) {
+            // Trash cancelled the final pass of a restored meeting or conversation.
+            if rows.contains(where: { $0.target.itemKind == .meeting || $0.target.itemKind == .heard }) {
                 await meetingPages?.coordinator?.queueWaitingPasses()
             }
             if rows.contains(where: { $0.target.itemKind?.isTrashOnly == true }) { host.personalizationChanged() }
@@ -1579,6 +1579,7 @@ final class LibraryWindowModel {
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
+        case .heard: .heard
         case .word, .spelling, .suggestion, .snippet: nil
         }
     }
@@ -1589,6 +1590,7 @@ final class LibraryWindowModel {
         switch trash {
         case .note: .note
         case .meeting: .meeting
+        case .heard: .heard
         case .chat: .chat
         case .dictation: .dictation
         case .word: .word
@@ -1602,6 +1604,7 @@ final class LibraryWindowModel {
         switch kind {
         case .note: .note
         case .meeting: .meeting
+        case .heard: .heard
         case .chat: .chat
         case .word: .word
         case .spelling: .spelling
@@ -1615,6 +1618,7 @@ final class LibraryWindowModel {
         switch scope {
         case .note: .note
         case .meeting: .meeting
+        case .heard: .heard
         case .dictation: .dictation
         case .chat: .chat
         }

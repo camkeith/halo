@@ -38,9 +38,11 @@ import Testing
         store = try FakeStore()
         try store.install(.ultra)
         loader = FakeLoader(runners: [.ultra: runner])
+        try store.install(store.voiceSpec)
         let (boostModel, deadline) = (boostModel, deadline)
         engine = SpeechEngine(
             loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {},
+            voiceSpec: store.voiceSpec, voiceLoader: { @Sendable _ in FakeVoice() },
             boostBackend: FakeBoostBackend(makeModel: { boostModel }), boostSpec: store.boostSpec,
             boostDeadline: { await deadline.wait() })
         responder = SpeechServiceResponder(
@@ -154,48 +156,52 @@ import Testing
         await client.cancelSession(sessionID: second)
     }
 
+    /// Always-on is speech flags only (add-always-on D7): its session answers flags while a dictation runs, and it
+    /// never reaches the runner or the scheduler.
     @Test func dictationAndAlwaysOnCanRunTogether() async throws {
-        let gate = Gate()
-        defer {
-            gate.open()
-            runner.appends.gate.withLock { $0 = nil }
-            tearDown()
-        }
+        defer { tearDown() }
         try await ultraReady()
-        runner.appends.gate.withLock { $0 = gate }
         let dictation = UUID()
         let alwaysOn = UUID()
         _ = try await client.beginSession(
             SpeechSessionRequest(sessionID: dictation, language: .en, kind: .dictation))
         _ = try await client.beginSession(
             SpeechSessionRequest(sessionID: alwaysOn, language: .en, kind: .alwaysOn))
-        // One sample past the 15 s batch limit (240,000), so each session opens a sliding window
-        // and the append is the call that would otherwise run streamAudio outside the scheduler.
-        let chunk = [Float](repeating: 0.25, count: 240_001)
-        let observed = runner
-        await client.appendAudio(sessionID: alwaysOn, samples: chunk)
-        await eventually("always-on append is inside the scheduler") {
-            observed.appends.counts.withLock { $0.started } == 1
-        }
-        await client.appendAudio(sessionID: dictation, samples: chunk)
-        await eventually("dictation promoted while the always-on append still holds the runner") {
-            observed.calls.withLock { $0.slidingSessions.count } == 2
-        }
-        try await Task.sleep(for: .milliseconds(100))
-        let whileBlocked = runner.appends.counts.withLock { $0 }
-        #expect(whileBlocked.started == 1)
-        #expect(whileBlocked.current == 1)
-        #expect(whileBlocked.max == 1)
-        gate.open()
+        // The fake detector calls a window speech when its first sample is 0.3 or more.
+        let second = [Float](repeating: 0.5, count: SpeechAudioFormat.sampleRate)
+        let update = try await client.appendAudioForUpdate(sessionID: alwaysOn, samples: second)
+        #expect(update.speech == [Bool](repeating: true, count: SpeechAudioFormat.sampleRate / 4_096))
+        #expect(update.confirmed.isEmpty)
+        #expect(update.volatile.isEmpty)
+        #expect(runner.appends.counts.withLock { $0.started } == 0)
+        #expect(runner.calls.withLock { $0.slidingSessions.isEmpty })
+        // The dictation beside it still transcribes, and the always-on session answers nothing to `finishSession`.
+        await client.appendAudio(sessionID: dictation, samples: second)
         let dictationText = try await client.finishSession(sessionID: dictation)
-        let alwaysOnText = try await client.finishSession(sessionID: alwaysOn)
-        #expect(dictationText.mode == .slidingWindow)
-        #expect(alwaysOnText.mode == .slidingWindow)
-        #expect(dictationText.text == "sliding 240001")
-        #expect(alwaysOnText.text == "sliding 240001")
-        let after = runner.appends.counts.withLock { $0 }
-        #expect(after.started == 2)
-        #expect(after.max == 1)
+        #expect(dictationText.mode == .batch)
+        #expect(dictationText.text == Self.fakeText(second))
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: alwaysOn)
+        }
+        await client.cancelSession(sessionID: alwaysOn)
+    }
+
+    /// A second always-on session replaces the first, as each kind has one slot.
+    @Test func aSecondAlwaysOnSessionReplacesTheFirst() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let first = UUID()
+        let second = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: first, language: .en, kind: .alwaysOn))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: second, language: .en, kind: .alwaysOn))
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.appendAudioForUpdate(
+                sessionID: first, samples: [Float](repeating: 0.5, count: 4_096))
+        }
+        let update = try await client.appendAudioForUpdate(
+            sessionID: second, samples: [Float](repeating: 0.5, count: 4_096))
+        #expect(update.speech == [true])
+        await client.cancelSession(sessionID: second)
     }
 
     /// Opens `first`, then `second`, sends each one chunk, and finishes both: a new session of one kind never

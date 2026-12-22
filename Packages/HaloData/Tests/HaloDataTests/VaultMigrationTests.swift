@@ -59,6 +59,7 @@ import Testing
             "v44-agent-memory",
             "v46-meeting-speakers",
             "v47-ask-steps",
+            "v48-always-on",
             "v49-mcp-servers",
             "v53-writing-signs",
         ]

@@ -84,6 +84,7 @@ extension LocalStore {
                         INSERT INTO graph_work(kind,source_id,revision,generation)
                         SELECT 'meeting',id,CAST(retrieval_revision AS TEXT),0 FROM meeting
                         WHERE id>? AND id<=? AND state='done' AND trashed_at IS NULL AND started_at IS NOT NULL
+                          AND origin='meeting'
                         ON CONFLICT(kind,source_id) DO UPDATE SET
                           revision=excluded.revision,generation=graph_work.generation+1,cursor=0,block_id=''
                         """, arguments: [after, last])

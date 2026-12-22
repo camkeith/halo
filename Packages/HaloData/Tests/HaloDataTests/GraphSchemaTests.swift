@@ -11,7 +11,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(
             root: fixture.root, keys: fixture.keys,
-            migrationTarget: ask ? "v22-note-retrieval-revisions" : nil, includesAsk: ask)
+            migrationTarget: ask ? "v22-note-retrieval-revisions" : "v16-meeting-redaction", includesAsk: ask)
         try await old.open()
         if !ask {
             #expect(try await old.migrationIdentifiers().last == "v16-meeting-redaction")
@@ -49,6 +49,7 @@ import Testing
             "v44-agent-memory",
             "v46-meeting-speakers",
             "v47-ask-steps",
+            "v48-always-on",
             "v49-mcp-servers",
             "v53-writing-signs",
         ]

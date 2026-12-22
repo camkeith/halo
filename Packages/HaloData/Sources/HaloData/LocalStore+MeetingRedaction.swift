@@ -4,21 +4,75 @@ import Foundation
 import GRDB
 import HaloCore
 
-private struct RedactionRecording: Equatable, Sendable {
+/// One stored recording to seal again with a part of it silent: for Redact, or a late zero of a conversation
+/// (add-always-on D6.8).
+struct RedactionRecording: Equatable, Sendable {
     let id: String
     let path: String
     let wrappedKey: Data
     let frames: Int
     let offset: Int
+
+    init(_ row: Row) {
+        id = row["id"]
+        path = row["relative_path"]
+        wrappedKey = row["wrapped_file_key"]
+        frames = row["frame_count"]
+        offset = row["start_offset_ms"]
+    }
+
+    init(id: String, path: String, wrappedKey: Data, frames: Int, offset: Int) {
+        self.id = id
+        self.path = path
+        self.wrappedKey = wrappedKey
+        self.frames = frames
+        self.offset = offset
+    }
 }
 
-private struct RedactionReplacement: Sendable {
+struct RedactionReplacement: Sendable {
     let previous: RedactionRecording
     let id: String
     let bytes: Int
     let wrappedKey: Data
+    /// `Audio`, or `Staging` for a journal that goes on in the new file.
+    let directory: String
 
     var filename: String { "\(id).haloaudio" }
+    var path: String { "\(directory)/\(filename)" }
+}
+
+/// What a journal needs to go on in the file that replaced its own.
+struct ResealedJournal {
+    let id: UUID
+    let handle: FileHandle
+    let fileKey: Data
+    let noncePrefix: Data
+}
+
+/// The library's `Audio` and `Staging` folders, held open so a path that changes meanwhile leads nowhere else.
+struct RecordingFolders {
+    let audio: Int32
+    let staging: Int32
+
+    init(root: URL) throws {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let library = Darwin.open(root.path, flags)
+        guard library >= 0 else { throw StoreError.fileSystem }
+        defer { _ = Darwin.close(library) }
+        audio = openat(library, "Audio", flags)
+        guard audio >= 0 else { throw StoreError.fileSystem }
+        staging = openat(library, "Staging", flags)
+        guard staging >= 0 else {
+            _ = Darwin.close(audio)
+            throw StoreError.fileSystem
+        }
+    }
+
+    func close() {
+        _ = Darwin.close(audio)
+        _ = Darwin.close(staging)
+    }
 }
 
 /// Why a redaction threw and what it left behind. After any other error nothing was erased; `StoreError.conflict` then means
@@ -42,24 +96,19 @@ extension LocalStore {
                 let (span, recordings) = try Self.redactionInputs(db, meeting: meetingID, segment: segmentID)
                 return (span, recordings, try Self.meetingRedactionGeneration(db, meeting: meetingID))
             }
-            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            let library = Darwin.open(root.path, flags)
-            guard library >= 0 else { throw StoreError.fileSystem }
-            defer { _ = Darwin.close(library) }
-            let audio = openat(library, "Audio", flags)
-            guard audio >= 0 else { throw StoreError.fileSystem }
-            defer { _ = Darwin.close(audio) }
-            let staging = openat(library, "Staging", flags)
-            guard staging >= 0 else { throw StoreError.fileSystem }
-            defer { _ = Darwin.close(staging) }
+            let folders = try RecordingFolders(root: root)
+            defer { folders.close() }
 
             var staged: [RedactionReplacement] = []
             var isWriting = false
             do {
                 for recording in recordings {
                     try Task.checkCancellation()
-                    if let replacement = try resealForRedaction(
-                        recording, span: span, audioKey: audioKey, audio: audio, staging: staging)
+                    let samplesPerMs = SpeechAudioFormat.sampleRate / 1_000
+                    let lower = max(0, span.lowerBound - recording.offset) * samplesPerMs
+                    let upper = (span.upperBound - recording.offset) * samplesPerMs
+                    if let (replacement, _) = try reseal(
+                        recording, silencing: lower..<upper, audioKey: audioKey, in: folders)
                     {
                         staged.append(replacement)
                     }
@@ -83,7 +132,7 @@ extension LocalStore {
                             db, sql: "SELECT EXISTS(SELECT 1 FROM recording WHERE id = ?)", arguments: [id])
                     }
                     // A writer can report an error after committing. Keep any replacement whose commit is uncertain.
-                    if referenced == false { _ = unlinkat(audio, replacement.filename, 0) }
+                    if referenced == false { _ = unlinkat(folders.audio, replacement.filename, 0) }
                 }
                 guard isWriting else { throw error }
                 // Only this write raises the generation. A segment that is gone proves nothing: a new final transcript
@@ -132,24 +181,24 @@ extension LocalStore {
                 SELECT id, relative_path, wrapped_file_key, frame_count, start_offset_ms FROM recording
                 WHERE subject_kind = 'meeting' AND subject_id = ? AND start_offset_ms < ? ORDER BY id
                 """, arguments: [meeting, end]
-        ).map {
-            RedactionRecording(
-                id: $0["id"], path: $0["relative_path"], wrappedKey: $0["wrapped_file_key"],
-                frames: $0["frame_count"], offset: $0["start_offset_ms"])
-        }
+        ).map(RedactionRecording.init)
         return (start..<end, recordings)
     }
 
-    private func resealForRedaction(
-        _ recording: RedactionRecording, span: Range<Int>, audioKey: Data, audio: Int32, staging: Int32
-    ) throws -> RedactionReplacement? {
+    /// Writes the recording again under a new key and a new nonce prefix with `samples` of it silent, durably, and
+    /// returns what the caller commits in place of the old row; nil when nothing in it is covered. AES-GCM frames are
+    /// sealed with the prefix and the frame index under one file key, so sealing the same file again would reuse a
+    /// nonce. A finished recording's new file goes to `Audio/`; `journaling` leaves it open in `Staging/` for the
+    /// journal that goes on in it.
+    func reseal(
+        _ recording: RedactionRecording, silencing samples: Range<Int>, audioKey: Data, in folders: RecordingFolders,
+        journaling: Bool = false
+    ) throws -> (RedactionReplacement, ResealedJournal?)? {
+        let (audio, staging) = (folders.audio, folders.staging)
         guard recording.offset >= 0, recording.frames > 0, UInt32(exactly: recording.frames) != nil,
             let sourceID = UUID(uuidString: recording.id)
         else { throw StoreError.invalidAudio }
-        let samplesPerMs = SpeechAudioFormat.sampleRate / 1_000
-        let lower = max(0, span.lowerBound - recording.offset) * samplesPerMs
-        guard lower < recording.frames * AudioFile.samplesPerFrame else { return nil }
-        let upper = (span.upperBound - recording.offset) * samplesPerMs
+        guard samples.lowerBound < recording.frames * AudioFile.samplesPerFrame else { return nil }
         let name = "\(recording.id).haloaudio"
         guard recording.path == "Audio/\(name)" || recording.path == "Staging/\(name)" else {
             throw StoreError.invalidPath
@@ -179,13 +228,24 @@ extension LocalStore {
         defer { sourceKey.resetBytes(in: 0..<sourceKey.count) }
         var replacementKey = try randomBytes(32)
         defer { replacementKey.resetBytes(in: 0..<replacementKey.count) }
+        let prefix = try randomBytes(4)
         let silenced = try AudioFile.writeRedactedMeetingAudio(
             from: source, sourceID: sourceID, sourceKey: SymmetricKey(data: sourceKey), frameCount: recording.frames,
             to: target, replacementID: replacementID, replacementKey: SymmetricKey(data: replacementKey),
-            replacementPrefix: try randomBytes(4), silencing: lower..<upper)
+            replacementPrefix: prefix, silencing: samples)
         guard silenced > 0 else { return nil }
         let wrapped = try wrap(fileKey: replacementKey, audioKey: audioKey)
         guard let bytes = Int(exactly: try target.offset()) else { throw StoreError.invalidAudio }
+        if journaling {
+            guard fcntl(output, F_FULLFSYNC) == 0, fsync(staging) == 0 else { throw StoreError.fileSystem }
+            completed = true
+            return (
+                RedactionReplacement(
+                    previous: recording, id: id, bytes: bytes, wrappedKey: wrapped, directory: "Staging"),
+                ResealedJournal(
+                    id: replacementID, handle: target, fileKey: Data(Array(replacementKey)), noncePrefix: prefix)
+            )
+        }
         try protect(try fileURL("Staging/\(filename)"), complete: Self.canApplyClassA, excludeBackup: false)
         guard fcntl(output, F_FULLFSYNC) == 0,
             renameatx_np(staging, filename, audio, filename, UInt32(RENAME_EXCL)) == 0
@@ -195,20 +255,29 @@ extension LocalStore {
             throw StoreError.fileSystem
         }
         completed = true
-        return RedactionReplacement(previous: recording, id: id, bytes: bytes, wrappedKey: wrapped)
+        return (
+            RedactionReplacement(previous: recording, id: id, bytes: bytes, wrappedKey: wrapped, directory: "Audio"),
+            nil
+        )
     }
 
-    private static func commitRedaction(
-        _ db: Database, meeting: String, span: Range<Int>, replacements: [RedactionReplacement]
+    /// `refusingLaterWords` keeps the span, so words a pass makes later from another track are refused there too. A
+    /// late zero does not: its audio is silent now, and the words beside it must come back when the pass runs again
+    /// (add-always-on D6.8).
+    static func commitRedaction(
+        _ db: Database, meeting: String, span: Range<Int>, replacements: [RedactionReplacement],
+        refusingLaterWords: Bool = true
     ) throws {
         let arguments: StatementArguments = [meeting, span.upperBound, span.lowerBound]
         try GraphLifecycle.redactMeeting(db, id: meeting, span: span)
         try db.execute(
             sql: "UPDATE meeting SET redaction_generation = redaction_generation + 1 WHERE id = ?",
             arguments: [meeting])
-        try db.execute(
-            sql: "INSERT INTO meeting_redaction_span VALUES (?, ?, ?)",
-            arguments: [meeting, span.lowerBound, span.upperBound])
+        if refusingLaterWords {
+            try db.execute(
+                sql: "INSERT INTO meeting_redaction_span VALUES (?, ?, ?)",
+                arguments: [meeting, span.lowerBound, span.upperBound])
+        }
         try db.execute(
             sql: """
                 DELETE FROM transcript_block WHERE id IN (
@@ -238,8 +307,7 @@ extension LocalStore {
                     UPDATE recording SET id = ?, byte_count = ?, relative_path = ?, wrapped_file_key = ? WHERE id = ?
                     """,
                 arguments: [
-                    replacement.id, replacement.bytes, "Audio/\(replacement.filename)", replacement.wrappedKey,
-                    prior.id,
+                    replacement.id, replacement.bytes, replacement.path, replacement.wrappedKey, prior.id,
                 ])
             guard db.changesCount == 1 else { throw StoreError.conflict }
         }

@@ -159,7 +159,8 @@ extension LocalStore {
                     JOIN retrieval_chunk c ON c.source_id=wanted.value AND c.kind=? AND c.valid_until IS NULL
                     LEFT JOIN note n ON n.id=c.note_id
                     LEFT JOIN meeting m ON m.id=c.meeting_id
-                    WHERE (n.current_version_id=c.revision OR CAST(m.retrieval_revision AS TEXT)=c.revision)
+                    WHERE (n.current_version_id=c.revision
+                        OR (CAST(m.retrieval_revision AS TEXT)=c.revision AND m.origin='meeting'))
                       AND NOT EXISTS (
                         SELECT 1 FROM retrieval_projection p WHERE p.kind=c.kind AND p.source_id=c.source_id
                       )
@@ -249,7 +250,7 @@ struct RetrievalLexicalPlan: Sendable {
         if query.meetings {
             scopes.append(
                 """
-                (m.id IS NOT NULL AND m.state = 'done' AND m.trashed_at IS NULL
+                (m.id IS NOT NULL AND m.state = 'done' AND m.trashed_at IS NULL AND m.origin = 'meeting'
                  AND c.revision = CAST(m.retrieval_revision AS TEXT) AND c.generation = m.redaction_generation)
                 """)
         }

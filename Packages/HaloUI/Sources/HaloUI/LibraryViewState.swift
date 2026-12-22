@@ -124,6 +124,7 @@ public struct LibrarySnapshot: Equatable, Sendable {
         case .note: notes
         case .meeting: meetings
         case .dictation: dictations
+        case .heard: []  // Not read into the snapshot until its section ships (add-always-on 5.8).
         case .word, .spelling, .suggestion, .snippet: []
         }
     }

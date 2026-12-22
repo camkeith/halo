@@ -84,6 +84,16 @@ import Testing
                 false
             }
         }
+        // A conversation Always-on heard is no recording of an event (add-always-on D8).
+        for (origin, expected) in [("heard", []), ("meeting", [id])] {
+            try await store.withWrite { db in
+                try db.execute(sql: "UPDATE meeting SET origin = ? WHERE id = ?", arguments: [origin, id])
+            }
+            let ids = try await store.recordedMeetingIDs(
+                generation: generation, occurrenceID: occurrenceID, scope: scope, limit: 20
+            ) { true }
+            #expect(ids == expected)
+        }
         _ = try await store.trashMeeting(id: id, at: now)
         let hidden = try await store.recordedMeetingIDs(
             generation: generation, occurrenceID: occurrenceID, scope: scope, limit: 20

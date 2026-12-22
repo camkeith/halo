@@ -1,7 +1,7 @@
 import Foundation
 
 /// A sidebar destination in the library window, in the fixed brain-first order (design.md D2): the ten primary
-/// sections (Calendar after Home, add-calendar-views D2), then the Library group (Memory, Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
+/// sections (Calendar after Home, add-calendar-views D2), then the Library group (Memory, Always-on, Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
 public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     case home
     case calendar
@@ -14,6 +14,8 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     case actionItems
     case inbox
     case memory
+    /// What Always-on heard (add-always-on D11). Not shipped before its controls and its page.
+    case heard
     case folders
     case tags
     case trash
@@ -27,7 +29,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     public var group: Group {
         switch self {
         case .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox: .primary
-        case .memory, .folders, .tags, .trash: .library
+        case .memory, .heard, .folders, .tags, .trash: .library
         case .sources: .sources
         }
     }
@@ -45,6 +47,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .actionItems: "Action items"
         case .inbox: "Inbox"
         case .memory: "Memory"
+        case .heard: "Always-on"
         case .folders: "Folders"
         case .tags: "Tags"
         case .trash: "Trash"
@@ -66,6 +69,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .actionItems: "checklist"
         case .inbox: "tray"
         case .memory: "brain"
+        case .heard: "ear"
         case .folders: "folder"
         case .tags: "number"
         case .trash: "trash"
@@ -81,6 +85,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .notes, .folders, .tags: .note
         case .meetings: .meeting
         case .dictations: .dictation
+        case .heard: .heard
         case .home, .calendar, .trash, .people, .graph, .actionItems, .inbox, .memory, .sources: nil
         }
     }
@@ -92,6 +97,8 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
     case note
     case meeting
     case dictation
+    /// A conversation Always-on heard (add-always-on D10). It is shown only where its own section is shipped.
+    case heard
     /// A dictionary word in Trash (issue 169). Not a library collection.
     case word
     /// A learned spelling in Trash whose word stayed.
@@ -102,23 +109,23 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
     case snippet
 
     /// Lower case singular, as row labels read it ("dictation").
-    public var singular: String { rawValue }
+    public var singular: String { self == .heard ? "conversation" : rawValue }
 
     /// Shown in Trash, and nowhere else in the library.
     public var isTrashOnly: Bool {
         switch self {
         case .word, .spelling, .suggestion, .snippet: true
-        case .chat, .note, .meeting, .dictation: false
+        case .chat, .note, .meeting, .dictation, .heard: false
         }
     }
 
-    /// Trash uses Put Back for chats and for dictionary and snippet rows.
+    /// Trash uses Put Back for chats, dictations, conversations, and dictionary and snippet rows.
     public var usesPutBack: Bool {
-        self == .chat || self == .dictation || isTrashOnly
+        self == .chat || self == .dictation || self == .heard || isTrashOnly
     }
 
     /// Lower case plural, as sentences read it ("dictations").
-    public var plural: String { rawValue + "s" }
+    public var plural: String { singular + "s" }
 
     /// The kind as a column value and a Timeline second line ("Dictation").
     public var title: String { singular.prefix(1).uppercased() + singular.dropFirst() }
@@ -138,6 +145,7 @@ public enum ItemKind: String, CaseIterable, Hashable, Sendable, Comparable {
         case .note: .notes
         case .meeting: .meetings
         case .dictation: .dictations
+        case .heard: .heard
         case .word, .spelling, .suggestion, .snippet: .trash
         }
     }
@@ -204,9 +212,10 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         return primary[digit - 1]
     }
 
-    /// The kinds a section can list in this build. Chats stay off Home's collection (add-ask proposal).
+    /// The kinds a section can list in this build. Chats stay off Home's collection (add-ask proposal), and so do
+    /// conversations until their own change puts them there (add-always-on D13).
     public func kinds(in section: LibrarySection) -> Set<ItemKind> {
-        if section == .home { return visibleKinds.subtracting([.chat]) }
+        if section == .home { return visibleKinds.subtracting([.chat, .heard]) }
         guard let kind = section.itemKind, visibleKinds.contains(kind) else { return [] }
         return [kind]
     }

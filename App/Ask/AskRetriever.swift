@@ -440,6 +440,8 @@ nonisolated struct AskRetriever: Sendable {
             // Dictations and the owner's chat messages are the owner's words.
             var taint: (Range<Int>) -> TaintLabel = { _ in .firstParty }
             switch hit.kind {
+            // Ask reads no conversation before its own change (add-always-on D13).
+            case .heard: continue
             case .dictation:
                 text = dictations[hit.id]
                 label = "Dictation"

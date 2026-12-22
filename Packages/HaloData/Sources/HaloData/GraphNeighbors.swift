@@ -267,7 +267,10 @@ enum GraphNeighborReader {
             guard scope.meetings.contains(meeting),
                 let row = try Row.fetchOne(
                     db.cachedStatement(
-                        sql: "SELECT title,started_at FROM meeting WHERE id=? AND state='done' AND trashed_at IS NULL"),
+                        sql: """
+                            SELECT title,started_at FROM meeting
+                            WHERE id=? AND state='done' AND trashed_at IS NULL AND origin='meeting'
+                            """),
                     arguments: [meeting]),
                 existed(row["started_at"], at: time)
             else { return nil }

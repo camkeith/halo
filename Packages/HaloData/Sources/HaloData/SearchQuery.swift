@@ -78,12 +78,12 @@ public struct SearchQuery: Equatable, Sendable {
     /// The operator examples for the hint row, only those that can match a visible kind.
     public static func hints(visibleKinds: Set<SearchScope>) -> [String] {
         let notes = visibleKinds.contains(.note)
-        let titled = notes || visibleKinds.contains(.meeting)
-        let audio = visibleKinds.contains(.dictation) || visibleKinds.contains(.meeting)
+        let titled = !visibleKinds.isDisjoint(with: [.note, .meeting, .heard])
+        let audio = !visibleKinds.isDisjoint(with: [.dictation, .meeting, .heard])
         var hints = ["\"exact phrase\"", "-word"]
         if titled { hints.append("file:title") }
         if notes { hints += ["content:words", "tag:work", "path:Work/Clients"] }
-        if visibleKinds.count >= 2 { hints.append("type:\(orderedKinds(visibleKinds)[0].rawValue)") }
+        if visibleKinds.count >= 2 { hints.append("type:\(orderedKinds(visibleKinds)[0].typeName)") }
         hints.append("after:2026-12-01")
         if audio { hints.append("has:audio") }
         return hints
@@ -91,7 +91,7 @@ public struct SearchQuery: Equatable, Sendable {
 
     /// The `type:` problem, naming the accepted values among the visible kinds.
     static func typeProblem(visibleKinds: Set<SearchScope>) -> String {
-        let names = orderedKinds(visibleKinds).map(\.rawValue)
+        let names = orderedKinds(visibleKinds).map(\.typeName)
         guard let last = names.last else { return "type: matches no kind here." }
         let list = names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " or " + last
         return "type: takes \(list)."
@@ -99,9 +99,9 @@ public struct SearchQuery: Equatable, Sendable {
 
     static func dateProblem(_ field: String) -> String { "\(field): takes a date like 2026-12-01." }
 
-    /// Notes, meetings, dictations, chats: the order of result groups and of every list of kinds.
+    /// Notes, meetings, dictations, conversations, chats: the order of result groups and of every list of kinds.
     static func orderedKinds(_ kinds: Set<SearchScope>) -> [SearchScope] {
-        [.note, .meeting, .dictation, .chat].filter(kinds.contains)
+        [.note, .meeting, .dictation, .heard, .chat].filter(kinds.contains)
     }
 
     /// The FTS5 text for `kind`, the negated FTS5 texts, and the filters, or nil when the kind cannot match.
@@ -136,7 +136,7 @@ public struct SearchQuery: Equatable, Sendable {
             let quoted = "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"" + (prefix ? "*" : "")
             switch (column, kind) {
             case (nil, _): return quoted
-            case (.title, .dictation), (.content, .meeting): return nil
+            case (.title, .dictation), (.content, .meeting), (.content, .heard): return nil
             case (.title, _): return "{title} : " + quoted
             case (.content, .note): return "{body} : " + quoted
             case (.content, .chat): return "{your_words halo_words} : " + quoted
@@ -478,7 +478,7 @@ private struct Resolver {
                 add(SearchQuery.personProblem)
                 return nil
             case "file":
-                if visibleKinds.contains(.note) || visibleKinds.contains(.meeting) {
+                if !visibleKinds.isDisjoint(with: [.note, .meeting, .heard]) {
                     return Self.term(value, column: .title, prefix: false)
                 }
                 add(SearchQuery.titleProblem)
@@ -519,7 +519,7 @@ private struct Resolver {
         case "type":
             let lowered = trimmed.lowercased()
             let singular = lowered.hasSuffix("s") ? String(lowered.dropLast()) : lowered
-            kind = SearchScope(rawValue: singular).flatMap { visibleKinds.contains($0) ? .type($0) : nil }
+            kind = visibleKinds.first { $0.typeName == singular }.map { .type($0) }
             problem = SearchQuery.typeProblem(visibleKinds: visibleKinds)
         case "after", "before":
             kind = SearchQuery.Day(trimmed).map { name == "after" ? .after($0) : .before($0) }

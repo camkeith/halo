@@ -36,7 +36,7 @@ struct RetrievalMeetingProjection: Sendable {
         try Int.fetchOne(
             db,
             sql: """
-                SELECT 1 FROM meeting WHERE id = ? AND state = 'done' AND trashed_at IS NULL
+                SELECT 1 FROM meeting WHERE id = ? AND state = 'done' AND trashed_at IS NULL AND origin = 'meeting'
                   AND retrieval_revision = ? AND redaction_generation = ?
                 """, arguments: [meetingID, revision, redactionGeneration]) != nil
     }
@@ -57,7 +57,7 @@ struct RetrievalMeetingProjection: Sendable {
                 db,
                 sql: """
                     SELECT started_at, retrieval_revision, redaction_generation FROM meeting
-                    WHERE id = ? AND state = 'done' AND trashed_at IS NULL
+                    WHERE id = ? AND state = 'done' AND trashed_at IS NULL AND origin = 'meeting'
                     """, arguments: [meetingID]),
             let stamp: String = meeting["started_at"], let startedAt = StoreTime.date(from: stamp)
         else { return nil }

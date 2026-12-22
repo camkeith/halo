@@ -255,6 +255,8 @@ public enum TrashKind: String, Equatable, Sendable {
     case note
     /// A deleted meeting (add-meeting-capture D6).
     case meeting
+    /// A deleted conversation Always-on heard (add-always-on D8): a `meeting` row by its origin.
+    case heard
     case chat
     /// A deleted dictation (add-trash-everywhere D1).
     case dictation
@@ -271,7 +273,7 @@ public enum TrashKind: String, Equatable, Sendable {
     public var isPersonalization: Bool {
         switch self {
         case .word, .spelling, .suggestion, .snippet: true
-        case .note, .meeting, .chat, .dictation: false
+        case .note, .meeting, .heard, .chat, .dictation: false
         }
     }
 }

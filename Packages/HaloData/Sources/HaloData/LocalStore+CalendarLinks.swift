@@ -73,6 +73,7 @@ extension LocalStore {
                     sql: """
                         SELECT id, COALESCE(started_at, created_at) AS started, state, duration_ms FROM meeting
                         WHERE calendar_series_key = ? AND (? IS NULL OR occurrence_date = ?) AND trashed_at IS NULL
+                          AND origin = 'meeting'
                         ORDER BY started DESC, id DESC
                         """,
                     arguments: [seriesKey, stamp, stamp]

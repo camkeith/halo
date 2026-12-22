@@ -40,12 +40,17 @@ private enum ClassAProbe {
     }
 }
 
-public enum SearchScope: String, Sendable {
+public enum SearchScope: String, Sendable, CaseIterable {
     case dictation
     case meeting
+    /// A conversation Always-on heard (add-always-on D8): the `meeting` rows of that origin, which `meeting` leaves out.
+    case heard
     case note
     /// Ask chats (add-ask D14). A hit is the conversation; `SearchHit.versionID` names the matching message.
     case chat
+
+    /// What `type:` takes.
+    var typeName: String { self == .heard ? "conversation" : rawValue }
 }
 
 public enum SubjectKind: String, Sendable {
@@ -100,16 +105,16 @@ public struct LibraryRow: Equatable, Sendable {
     }
 }
 
-/// One note, meeting, chat or dictation in Trash. Halo erases it 30 days after `trashedAt`, the retention rule
+/// One note, meeting, conversation, chat or dictation in Trash. Halo erases it 30 days after `trashedAt`, the retention rule
 /// `runRetention` applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its
 /// audio window erases it first (add-meeting-capture D6). A dictation keeps its audio, encrypted, until then, or
 /// earlier when its own retention window (`expiresAt`) ends first: retention expiry skips Trash
-/// (add-trash-everywhere D4).
+/// (add-trash-everywhere D4). So does what Always-on heard, by the limit of its words (add-always-on D9).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let kind: TrashKind
-    /// Display text: a note's title or Note, a meeting's title or Meeting, a chat's title or Chat, a dictation's
-    /// preview (empty before it is transcribed).
+    /// Display text: a note's title or Note, a meeting's title or Meeting, a conversation's title or Conversation, a
+    /// chat's title or Chat, a dictation's preview (empty before it is transcribed).
     public let title: String
     public let trashedAt: Date
     public let eraseAt: Date
@@ -254,6 +259,8 @@ public actor LocalStore {
     var expiredDictations: Set<String> = []
     /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
     var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    /// Tests only: what runs after each step of a late zero, to copy the library there as a crash would leave it.
+    var afterHeardZeroStep: (@Sendable (HeardZeroStep) throws -> Void)?
     /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
     var lastJournalFailure: StoreError?
     /// Tests only: when true, durable writes record `PRAGMA synchronous` inside and after the transaction.
@@ -736,7 +743,7 @@ public actor LocalStore {
         }
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal(when: kind == .note || kind == .meeting) {
-            if kind == .meeting {
+            if kind == .meeting || kind == .heard {
                 try await self.invalidateMeetingPlayback(
                     sql: "SELECT id FROM meeting WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
             }
@@ -749,7 +756,7 @@ public actor LocalStore {
                     else { return false }
                     try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
                     return true
-                case .meeting:
+                case .meeting, .heard:
                     guard
                         try String.fetchOne(db, sql: "SELECT trashed_at FROM meeting WHERE id = ?", arguments: [id])
                             != nil
@@ -765,7 +772,7 @@ public actor LocalStore {
             guard deleted else { return false }
             await onErase?()
             try await self.requireFullTruncate()
-            if kind == .meeting { try await self.finishMeetingPurgesAfterTruncate() }
+            if kind == .meeting || kind == .heard { try await self.finishMeetingPurgesAfterTruncate() }
             // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
             if kind == .note { try await self.sweepAttachmentFiles() }
             return true
@@ -777,7 +784,8 @@ public actor LocalStore {
         try await deleteTrashedItem(id: id, kind: .note)
     }
 
-    /// Trashed notes, meetings, chats and dictations, newest trash first. An empty title is Note, Meeting or Chat.
+    /// Trashed notes, meetings, conversations, chats and dictations, newest trash first. An empty title is Note,
+    /// Meeting, Conversation or Chat.
     /// A dictation's title is its preview (empty before it is transcribed) and its `eraseAt` is the earlier of the
     /// purge and its own expiry. No body, transcript or message is read.
     public func trashRows() async throws -> [TrashRow] {
@@ -802,8 +810,9 @@ public actor LocalStore {
                         FROM note
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
-                        SELECT id, 'meeting' AS kind, trashed_at, NULL AS expires_at,
-                          CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
+                        SELECT id, origin AS kind, trashed_at, heard_expires_at AS expires_at,
+                          CASE WHEN title IS NOT NULL AND trim(title) != '' THEN title
+                            WHEN origin = 'heard' THEN 'Conversation' ELSE 'Meeting' END AS title
                         FROM meeting
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
@@ -1186,7 +1195,7 @@ public actor LocalStore {
             count: count, total: row.frames)
     }
     public func runRetention(at instant: Date) async throws {
-        try await exclusive {
+        _ = try await exclusive {
             try await self.retainNow(at: instant)
         }
     }
@@ -1713,6 +1722,11 @@ public actor LocalStore {
         }
     }
 
+    /// The origin of the `meeting` rows a scope lists. A literal from the enum, so it can stand in SQL text.
+    static func origin(_ scope: SearchScope) -> String {
+        (scope == .heard ? MeetingOrigin.heard : .meeting).rawValue
+    }
+
     func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
         guard pool != nil else { throw StoreError.notOpen }
         if scope == .chat, !includesAsk { return [] }
@@ -1725,18 +1739,19 @@ public actor LocalStore {
                 JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
                 WHERE dictation_fts MATCH ? AND dictation.trashed_at IS NULL
                 """
-        case .meeting:
+        case .meeting, .heard:
+            let origin = Self.origin(scope)
             // The one meeting search path (add-meeting-capture D6): titles, or transcript text from the final pass,
             // or from live captions while that track has no final pass. Trashed meetings are hidden.
             sql = """
                 SELECT meeting.id FROM meeting
                 JOIN meeting_fts ON meeting.rowid = meeting_fts.rowid
-                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL
+                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = '\(origin)'
                 UNION
                 SELECT segment.meeting_id FROM transcript_segment AS segment
                 JOIN transcript_fts ON segment.rowid = transcript_fts.rowid
                 JOIN meeting ON meeting.id = segment.meeting_id
-                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL
+                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = '\(origin)'
                   AND (
                     segment.pass = 'final'
                     OR NOT EXISTS (
@@ -1843,13 +1858,14 @@ public actor LocalStore {
                 WHERE state != 'recording' AND trashed_at IS NULL
                 ORDER BY created_at DESC, created_at_fraction DESC, id DESC
                 """
-        case .meeting:
+        case .meeting, .heard:
             sql = """
                 SELECT id, created_at,
-                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title,
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN '\(scope == .heard ? "Conversation" : "Meeting")'
+                    ELSE title END AS title,
                   source_app, duration_ms, state, in_person
                 FROM meeting
-                WHERE trashed_at IS NULL
+                WHERE trashed_at IS NULL AND origin = '\(Self.origin(scope))'
                 ORDER BY created_at DESC, id DESC
                 """
         case .note:
@@ -1895,7 +1911,7 @@ public actor LocalStore {
                             outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
                     continue
                 }
-                if scope == .meeting {
+                if scope == .meeting || scope == .heard {
                     let state: String = row["state"]
                     let inPerson: Int = row["in_person"]
                     items.append(
@@ -2052,8 +2068,10 @@ public actor LocalStore {
     /// in Trash, without deleting their text. Restore returns only the audio that has not expired. A dictation in
     /// Trash is erased when its own window ends or 30 days after it was trashed (add-trash-everywhere D4). A
     /// dictation recording now, a journaling meeting and their journals are never touched; a stale `recording`
-    /// dictation row expires like any other (#176).
-    func retainNow(at instant: Date, reconciled: Bool = false) async throws {
+    /// dictation row expires like any other (#176). Conversations go through the same steps under their own two
+    /// limits (`sweepHeard`, add-always-on D9); returns what those erased.
+    @discardableResult
+    func retainNow(at instant: Date, reconciled: Bool = false) async throws -> HeardRetention {
         guard pool != nil else { throw StoreError.notOpen }
         if !reconciled { try await reconcileDictationJournals(includeStale: true) }
         let stamp = StoreTime.string(from: instant)
@@ -2072,17 +2090,18 @@ public actor LocalStore {
             return (sourcesDue, expired)
         }
         if purgesGraphSources || !expiredIdentities.isEmpty {
-            try await withGraphPresentationWithdrawal {
+            return try await withGraphPresentationWithdrawal {
                 try await self.sweepRetention(
                     stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
             }
         } else {
-            try await sweepRetention(stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
+            return try await sweepRetention(
+                stamp: stamp, trashCutoff: trashCutoff, expiredIdentities: expiredIdentities)
         }
     }
 
     private func sweepRetention(stamp: String, trashCutoff: String, expiredIdentities: [GraphOwnerIdentity])
-        async throws
+        async throws -> HeardRetention
     {
         let live = liveJournalIDs
         let notLive = Self.notLive("id", live)
@@ -2098,8 +2117,9 @@ public actor LocalStore {
         let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
         try await invalidateMeetingPlayback(
             sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
-        let (paths, askPaths, deleted, shredded, expired) = try await write {
-            db -> ([String], [String], Int, Int, Set<String>) in
+        try await invalidateMeetingPlayback(sql: Self.heardDueSQL, arguments: [stamp, stamp])
+        let (paths, askPaths, deleted, shredded, expired, heard) = try await write {
+            db -> ([String], [String], Int, Int, Set<String>, HeardRetention) in
             _ = try GraphIdentityJournal.purgeTrash(db, expired: expiredIdentities)
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -2148,6 +2168,7 @@ public actor LocalStore {
             }
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp, stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp, stamp])
+            let heard = try Self.sweepHeard(db, at: stamp, handlers: handlers)
             let trashedNotes = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
@@ -2164,7 +2185,7 @@ public actor LocalStore {
             }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
-            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired, heard)
         }
         expiredDictations.formUnion(expired)
         // The chats are erased. If a step below fails, the next retention sweeps their files.
@@ -2183,6 +2204,8 @@ public actor LocalStore {
             await deferringCleanup("chats") { try await sweepAttachments() }
         }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
+        if heard != HeardRetention() { HaloLog.store.notice("\(heard.logLine, privacy: .public)") }
+        return heard
     }
 
     /// Runs a file cleanup that follows a committed erase. The rows and the wrapped keys are gone, so a file that
@@ -2302,6 +2325,7 @@ public actor LocalStore {
         try await repairRecordingPaths()
         await retryVaultRecoveryRetirement()
         registerJournalHandler()
+        try await redoHeardZerosNow()
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
@@ -2459,6 +2483,7 @@ public actor LocalStore {
         let agentMemory = try migrationSQL(name: "v44-agent-memory")
         let meetingSpeakers = try migrationSQL(name: "v46-meeting-speakers")
         let askSteps = try migrationSQL(name: "v47-ask-steps")
+        let alwaysOn = try migrationSQL(name: "v48-always-on")
         let connectedServers = try migrationSQL(name: "v49-mcp-servers")
         let writingSigns = try migrationSQL(name: "v53-writing-signs")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
@@ -2739,6 +2764,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v47-ask-steps") { db in
                 try db.execute(sql: askSteps)
+            }
+            migrator.registerMigration("v48-always-on") { db in
+                try db.execute(sql: alwaysOn)
             }
             migrator.registerMigration("v49-mcp-servers") { db in
                 try db.execute(sql: connectedServers)

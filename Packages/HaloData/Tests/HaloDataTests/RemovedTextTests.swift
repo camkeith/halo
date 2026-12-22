@@ -634,13 +634,14 @@ import Testing
         graph_review: dedup_key kind lineage_id
         graph_source_generation: id source revision state remaining contact_count
         graph_work: kind source_id revision generation cursor block_id priority
+        heard_zero_pending: meeting_id start_sample end_sample
         learn_candidate: id count first_seen_at last_seen_at dismissed
         learned_source: object_kind object_id dictation_id forgotten_at
         mcp_server: id kind created_at connected_at
         mcp_tool: server_id digest
         meeting: id created_at started_at ended_at state calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
-          retrieval_revision compares_voices
+          retrieval_revision compares_voices origin heard_expires_at
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
@@ -817,6 +818,7 @@ import Testing
         "meeting_purge_pending": "a file name made of ids, gone when the purge ends",
         "dictation_publication": "two ids, gone when the dictation is published",
         "retrieval_work": "a queue of ids and revisions",
+        "heard_zero_pending": "an id and two sample counts, gone when the late zero ends",
         "vault_recovery_confirmation": "a digest and a proof of the recovery key",
     ]
 

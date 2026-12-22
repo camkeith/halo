@@ -875,3 +875,71 @@ extension PurgeScanTests {
                 lines: [.init(kind: .action, text: task, owner: owner, segmentIDs: [cited])]), for: input, at: time)
     }
 }
+
+/// Every way a conversation goes for good (add-always-on D9).
+enum HeardErasing: String, CaseIterable, Sendable {
+    case deleteNow, deleteAll, emptyTrash, trashPurge, textLimit, audioLimit, audioLimitUntranscribed
+}
+
+extension PurgeScanTests {
+    /// Its words, its old and new titles, its audio and its keys are in no table, page, log or file afterwards, and the
+    /// same scan finds each of them before. The audio limit takes the audio and its keys and leaves the words.
+    @Test(arguments: HeardErasing.allCases) func anErasedConversationLeavesNothing(_ erasing: HeardErasing) async throws
+    {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        // In the future: writing the words sweeps at the real time.
+        let start = try meetingDate("2100-04-01T09:00:00Z")
+        let limit = start.addingTimeInterval(86_400)
+        let (spoken, oldTitle, newTitle) = (purgeToken(), purgeToken(), purgeToken())
+        let id = try await store.createHeard(
+            startedAt: start, language: "en", textExpiresAt: erasing == .textLimit ? limit : nil)
+        let expires = [.audioLimit, .audioLimitUntranscribed].contains(erasing) ? limit : nil
+        try await heardPiece(store, id, samples: rampSamples(48_000), createdAt: start, audioExpiresAt: expires)
+        // A late zero moved this piece to a second file and key; the first pair is gone already.
+        try await heardPiece(store, id, at: 9, samples: sineSamples(48_000), createdAt: start, audioExpiresAt: expires)
+        try await store.zeroHeard(id: id, samples: 150_000..<160_000)
+        try await store.finishHeard(id: id, endedAt: start.addingTimeInterval(12))
+        if erasing != .audioLimitUntranscribed { try await heardWords(store, id, [(0, 900, spoken)]) }
+        _ = try await store.renameMeeting(id: id, title: oldTitle, at: start)
+        _ = try await store.renameMeeting(id: id, title: newTitle, at: start)
+        let words = [oldTitle, newTitle] + (erasing == .audioLimitUntranscribed ? [] : [spoken])
+        let keys = try await store.withDatabase { try Data.fetchAll($0, sql: "SELECT wrapped_file_key FROM recording") }
+        func files() -> [URL] {
+            ["Audio", "Staging"].flatMap { regularFiles(under: fixture.root.appending(path: $0)) }
+        }
+        let sealed = try files().map { try Data(contentsOf: $0).dropFirst(AudioFile.headerLength + 100).prefix(64) }
+        #expect(keys.count == 2 && sealed.count == 2)
+        func remains() async throws -> (words: Int, keys: Int, audio: Int) {
+            let pages = try await decryptedPages(store)
+            let contents = try files().map { try Data(contentsOf: $0) }
+            return (
+                words.count { contains(Data($0.utf8), in: pages) }, keys.count { contains($0, in: pages) },
+                sealed.count { contains(Data($0), in: contents) }
+            )
+        }
+        #expect(try await remains() == (words.count, 2, 2))
+
+        switch erasing {
+        case .deleteNow: try await store.deleteMeetingNow(id: id)
+        case .deleteAll: #expect(try await store.deleteAllHeardNow() == 1)
+        case .emptyTrash:
+            try await store.trashMeeting(id: id, at: start)
+            try await store.emptyTrash()
+        case .trashPurge:
+            try await store.trashMeeting(id: id, at: start)
+            try await store.runRetention(at: start.addingTimeInterval(StoreTime.retentionSeconds))
+        case .textLimit, .audioLimit, .audioLimitUntranscribed: try await store.runRetention(at: limit)
+        }
+
+        let keepsWords = erasing == .audioLimit
+        #expect(try await remains() == (keepsWords ? words.count : 0, 0, 0))
+        #expect(files().isEmpty)
+        #expect(try Data(contentsOf: fixture.root.appending(path: "halo.db-wal")).isEmpty)
+        #expect(try await (store.meeting(id: id) != nil) == keepsWords)
+        for word in words { #expect(try await (textHit(store, token: word) != nil) == keepsWords) }
+        await store.close()
+    }
+}

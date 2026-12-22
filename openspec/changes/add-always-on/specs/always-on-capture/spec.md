@@ -83,7 +83,7 @@ While Halo plays its own sound, Always-on SHALL store silence, from each own-sou
 - **THEN** the recording after the Resume is silent until the sound stops, and the speech after it is stored
 
 ### Requirement: Dictation comes first
-Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal is at most 5 minutes late: a key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, except as "A late zero at quit or crash" allows, whether Always-on still records, stopped, or records again. A signal later than that SHALL be logged, codes only (`beyond=1`). The policy text SHALL NOT promise more than this (tasks 5.13, 6.2).
+Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal is at most 5 minutes late: a key-down whose signal comes after part of the dictation was written SHALL zero that part in the store, whether Always-on still records, stopped, or records again. Exceptions: "A late zero at quit or crash" and "A late zero on a full disk". A later signal SHALL be logged, codes only (`beyond=1`). The policy text SHALL NOT promise more (tasks 5.13, 6.2).
 
 #### Scenario: Dictating
 - **WHEN** the owner dictates while Always-on records
@@ -111,6 +111,13 @@ A late zero the store has not made durable when Halo quits, after the quit's 2 s
 #### Scenario: Quit with a zero not yet durable
 - **WHEN** the owner quits while a late zero waits for a store that has not written its marker
 - **THEN** Halo quits within 2 s and logs `alwaysOn drain timedOut=1`, and that zero may be lost
+
+### Requirement: A late zero on a full disk
+A late zero that fails SHALL leave no audio of that conversation to read. When the disk is too full to write even its pending-zero marker, words already transcribed from that part MAY stay until the zero is repeated or the conversation is erased.
+
+#### Scenario: No room for the marker
+- **WHEN** a late zero reaches a transcribed conversation and neither its marker nor the removal of the audio can be written
+- **THEN** the conversation's audio files are deleted at once, and its words stay
 
 ### Requirement: Transcripts on the Mac
 Halo SHALL write a conversation's transcript on the Mac after it ends, after any waiting meeting, and recover a conversation cut off by a crash.
