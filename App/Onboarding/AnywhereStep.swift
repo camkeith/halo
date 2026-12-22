@@ -171,7 +171,7 @@ struct AnywhereSource {
         _ settled: DictationOutcome, milliseconds: Int?, engine: SpeechEngineID?, cleanupModel: String?
     ) {
         let target = source.targetApp()
-        if target?.pid == ownPID, settled != .cancelled, settled != .discarded {
+        if target?.pid == ownPID, settled != .cancelled, settled != .discarded, settled != .command {
             outcome = .message(.ownWindow)
             return
         }
@@ -213,7 +213,7 @@ struct AnywhereSource {
         case .failed(.microphoneUnavailable): outcome = .message(.microphoneUnavailable)
         case .failed(.noSpeechEngine): outcome = .message(.noEngine)
         case .discarded: outcome = .message(.tooShort)
-        case .cancelled: outcome = .ready
+        case .cancelled, .command: outcome = .ready
         }
     }
 

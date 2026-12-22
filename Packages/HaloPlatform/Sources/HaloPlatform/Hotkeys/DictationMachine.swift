@@ -22,6 +22,8 @@ public enum MachineInput: Sendable, Equatable {
     case keyUp(at: UInt64)
     /// A non-modifier key went down while the key or chord was held.
     case otherKey(at: UInt64)
+    /// The command key joined the hold, or was already down at the key-down (add-voice-commands D1).
+    case commandJoined(at: UInt64)
     /// Space while Fn is held (the `fnSpace` Carbon hotkey).
     case space
     /// Esc (Carbon, session only).
@@ -54,6 +56,8 @@ public enum MachineEffect: Sendable, Equatable {
     case prewarm
     /// Begin a speech session with the stored language.
     case beginSession(SessionNumber, DictationMode)
+    /// The session is a voice command from now on: its words are never dictation (add-voice-commands D2).
+    case beginCommand(SessionNumber)
     /// Stop the audio unit and keep the session (D7).
     case pauseCapture(SessionNumber)
     /// Start the audio unit again into the same session.
@@ -89,6 +93,8 @@ public struct ActiveSession: Sendable, Equatable {
     public var isPaused: Bool
     /// Started by the Control and Option chord.
     public var startedByChord: Bool
+    /// A voice command: a hold that the command key joined in its first second (add-voice-commands D1).
+    public var isCommand = false
 
     public init(id: SessionNumber, mode: DictationMode, isPaused: Bool = false, startedByChord: Bool = false) {
         self.id = id
@@ -129,6 +135,8 @@ public struct DictationMachine: Sendable {
         /// Listening time cap, paused time excluded.
         public var cap: Duration
         public var pauseExpiry: Duration
+        /// How long after the key-down the command key can still make the hold a command.
+        public var commandJoinWindow: Duration = .seconds(1)
 
         public init(
             keyBehavior: DictationKeyBehavior = .hold, fnSpace: Bool = true,
@@ -184,6 +192,7 @@ public struct DictationMachine: Sendable {
         case .keyDown(_, let chord): return keyDown(chord: chord, at: time)
         case .keyUp: return keyUp(at: time)
         case .otherKey: return otherKey(at: time)
+        case .commandJoined: return commandJoined(at: time)
         case .space: return space()
         case .escape: return escape(at: time)
         case .pause: return pause(at: time)
@@ -211,6 +220,7 @@ public struct DictationMachine: Sendable {
             guard let pausedAt = active?.pausedAt, time - pausedAt >= configuration.pauseExpiry else { return [] }
             return finish(holding: .pausedTooLong)
         case .sleep:
+            if let active, active.session.isCommand { return drop(.cancel(active.session.id), outcome: .cancelled) }
             return active == nil ? [] : finish(holding: .interrupted)
         case .settled(let id, let outcome):
             guard let index = finalizing.firstIndex(of: id) else { return [] }
@@ -237,6 +247,8 @@ public struct DictationMachine: Sendable {
         press = nil
         guard ended?.swallowed != true, var active, active.session.mode == .pushToTalk else { return [] }
         guard time - active.startedAt < configuration.minimumHold else { return finish(holding: nil) }
+        // A short command is no tap: it neither toggles nor counts toward a double-tap.
+        if active.session.isCommand { return drop(.cancel(active.session.id), outcome: .discarded) }
         if configuration.keyBehavior == .tap {
             active.session.mode = .toggle
             self.active = active
@@ -248,13 +260,25 @@ public struct DictationMachine: Sendable {
 
     private mutating func otherKey(at time: Duration) -> [MachineEffect] {
         guard let active, active.session.mode == .pushToTalk, press?.swallowed != true else { return [] }
-        guard active.session.startedByChord || time - active.startedAt < configuration.minimumHold else { return [] }
+        guard
+            active.session.isCommand || active.session.startedByChord
+                || time - active.startedAt < configuration.minimumHold
+        else { return [] }
         return drop(.cancel(active.session.id), outcome: .discarded)
+    }
+
+    private mutating func commandJoined(at time: Duration) -> [MachineEffect] {
+        guard var active, active.session.mode == .pushToTalk, !active.session.isPaused, !active.session.isCommand,
+            press?.swallowed == false, time - active.startedAt <= configuration.commandJoinWindow
+        else { return [] }
+        active.session.isCommand = true
+        self.active = active
+        return [.beginCommand(active.session.id)]
     }
 
     private mutating func space() -> [MachineEffect] {
         guard configuration.fnSpace, var active, active.session.mode == .pushToTalk,
-            !active.session.startedByChord, let press, !press.chord, !press.swallowed
+            !active.session.startedByChord, !active.session.isCommand, let press, !press.chord, !press.swallowed
         else { return [] }
         active.session.mode = .handsFree
         self.active = active
@@ -265,7 +289,7 @@ public struct DictationMachine: Sendable {
     private mutating func escape(at time: Duration) -> [MachineEffect] {
         if let active {
             let id = active.session.id
-            let keeps = time - active.startedAt >= configuration.minimumHold
+            let keeps = time - active.startedAt >= configuration.minimumHold && !active.session.isCommand
             return drop(keeps ? .cancelKeepingTranscript(id) : .cancel(id), outcome: .cancelled)
         }
         let cancelled = finalizing

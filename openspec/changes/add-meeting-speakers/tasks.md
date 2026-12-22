@@ -178,6 +178,9 @@ Start after `feature/engine-qwen4` is merged, because it changes the model the c
 - [ ] 3.3 **Ask.** (Citations and the task list moved to task 1.17.) `AskMeetingTranscript` carries the speakers, and `AskRetriever.meetingText` breaks and labels turns by display id. Its taint rule stays. `RetrievalMeetingProjection` stays as it is, because its windows hold no label and changing them would rebuild every index.
   Verify: `AskRetriever` tests: "What did Jon say about the budget?" gets a passage with "Jon:"; a joined speaker has one label.
 
+- [ ] 3.3a **Removed text** (speed-up-answers D6). Once Ask labels turns with a linked person's name, that name is a label: in `HaloData`'s `RemovedText.tables`, put `entity.display_name` in `hides` as well as `words`, as `meeting_speaker.name` is, so a rename that keeps the old name at its beginning ("Jon" to "Jonas") counts too. Add the same for any new column 3.3 puts in a prompt.
+  Verify: `RemovedTextTests.meetings` (or a graph case): renaming the linked person "Jon" to "Jonas" raises the count; `everyWatchedColumnCountsAlone` passes.
+
 - [ ] 3.4 **Snapshots:** re-render `meeting-summary*` and `meeting-action-items` with a named speaker.
   Verify: looked at in light and dark.
 

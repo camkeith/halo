@@ -7,6 +7,7 @@ public protocol ChatTemplateTokenizer: Sendable {
     /// Renders the chat template with thinking off and the generation prompt, as token ids.
     func render(_ messages: [[String: any Sendable]], tools: [Value]?) throws -> [Int]
     func decode(tokenIds: [Int], skipSpecialTokens: Bool) -> String
+    func encode(text: String, addSpecialTokens: Bool) -> [Int]
 }
 
 extension TokenizerBridge: ChatTemplateTokenizer {
