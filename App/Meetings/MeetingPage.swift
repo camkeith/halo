@@ -37,6 +37,12 @@ extension LocalStore: MeetingPageStore {}
     /// The speaker model's state and its download (add-meeting-speakers).
     var speakerModel: @MainActor () -> MeetingEchoState = { .notDownloaded }
     var downloadSpeakerModel: @MainActor () -> Void = {}
+    /// A linked person's page; nil where People is not offered.
+    var openPerson: (@MainActor @Sendable (String) -> Void)? = nil
+    /// A person was added to People from the Speakers sheet: the library looks for their name.
+    var onPersonAdded: @MainActor () -> Void = {}
+    /// An Undo (or a Redo, when true) of a speaker change could not put everything back.
+    var onUndoProblem: @MainActor (MeetingSpeakerUndoProblem, Bool) -> Void = { _, _ in }
     /// Nil in a build or a snapshot without a language model service: the page is the transcript alone.
     var summaries: MeetingSummaries? = nil
     var now: @MainActor () -> Date = { Date() }
@@ -70,7 +76,7 @@ extension LocalStore: MeetingPageStore {}
     @ObservationIgnored var onDeleted: (@MainActor (String) -> Void)?
     /// Called as the page builds a transcript row (the long-meeting test counts them).
     @ObservationIgnored var rowAppeared: (@MainActor @Sendable (String) -> Void)?
-    @ObservationIgnored private let context: MeetingPageContext
+    @ObservationIgnored let context: MeetingPageContext
     @ObservationIgnored private let playbackOwner = UUID()
     @ObservationIgnored private var mounted = false
     @ObservationIgnored private var readToken = UUID()
@@ -218,7 +224,7 @@ extension LocalStore: MeetingPageStore {}
     }
 
     var actions: MeetingViewActions {
-        MeetingViewActions(
+        var actions = MeetingViewActions(
             rename: { [weak self] title in self?.run { await $0.rename(title) } },
             setLanguage: { [weak self] raw in self?.run { await $0.setLanguage(raw) } },
             setInPerson: { [weak self] on in self?.run { await $0.setInPerson(on) } },
@@ -234,6 +240,8 @@ extension LocalStore: MeetingPageStore {}
             tellSpeakersApart: { [weak self] in self?.run { await $0.tellSpeakersApart() } },
             downloadSpeakerModel: { [weak self] in self?.context.downloadSpeakerModel() },
             rowAppeared: rowAppeared)
+        actions.speakers = speakerActions
+        return actions
     }
 
     /// Runs an action and reads the page again after it.
@@ -506,7 +514,8 @@ extension LocalStore: MeetingPageStore {}
     nonisolated static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
         MeetingSpeakerNames.Speaker(
             id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
-            personName: record.personName, isOwner: record.isOwner, mergedInto: record.mergedInto)
+            personName: record.personName, personID: record.personID, isOwner: record.isOwner,
+            mergedInto: record.mergedInto)
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {
