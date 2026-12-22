@@ -44,6 +44,9 @@ print(policy.serviceRequirement(.llm))
             settings = [argument for argument in command if argument.startswith("OTHER_SWIFT_FLAGS=")]
             self.assertEqual(len(settings), 1)
             self.assertEqual(settings[0].split("=", 1)[1].split()[:2], ["$(inherited)", "-DHALO_DISTRIBUTION"])
+            # Both archives leave out MLX's debug checks (speed-up-answers D9).
+            self.assertEqual([argument for argument in command if argument.startswith("GCC_PREPROCESSOR_DEFINITIONS")],
+                             ["GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1"])
         scratch = ROOT / "build/release-peer-boundary"
         subprocess.run([
             "swift", "build", "--package-path", "Packages/HaloCore", "--scratch-path", str(scratch),
