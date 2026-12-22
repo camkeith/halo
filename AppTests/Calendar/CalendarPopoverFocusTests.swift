@@ -118,6 +118,9 @@ struct CalendarPopoverFocusTests {
         guard let picture = try await picture(of: child, until: { $0.run(x: edge) >= 12 }) else { return }
         #expect(picture.run(x: edge) >= 12, "The selected row has no outline.")
         #expect(picture.run(x: edge) < 32, "One row is outlined, not the list.")
+        // The heading is ink, as an event's title is, not the popover's grey.
+        let list = try #require(picture.runs(x: [edge]).first { $0.count >= 14 }?.lowerBound)
+        #expect(picture.darkest(rows: 16..<(list - 8)) < 48)
         expectNoSystemFrame(picture)
     }
 
@@ -160,6 +163,12 @@ struct CalendarPopoverFocusTests {
                 }
             }
             return runs
+        }
+
+        /// The darkest channel of any pixel in the content's columns, 0 to 255: the full color of the text there.
+        func darkest(rows: Range<Int>) -> Int {
+            let columns = stride(from: HaloTokens.Spacing.lg, to: size.width / 2, by: 0.5)
+            return rows.flatMap { y in columns.map { x in rgb(x, CGFloat(y)).max() ?? 255 } }.min() ?? 255
         }
 
         private func rgb(_ x: CGFloat, _ y: CGFloat) -> [Int] {

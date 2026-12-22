@@ -81,6 +81,7 @@ struct CalendarDictationClusterView: View {
                     "\(items.count) dictations, \(CalendarTimeText.range(first.start, last.start, calendar: rows.calendar))"
                 )
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
             }
             ScrollViewReader { proxy in

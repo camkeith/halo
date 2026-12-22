@@ -1302,6 +1302,7 @@ private struct CalendarOverflowView: View {
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             Text([day.formatted(dateStyle), span].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
             if let openDay {
                 Button(action: openDay) {
                     Label("Open in Day View", systemImage: "chevron.right")
