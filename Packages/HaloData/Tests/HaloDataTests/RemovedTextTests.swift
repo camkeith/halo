@@ -542,6 +542,9 @@ import Testing
           frame_count byte_count relative_path wrapped_file_key track start_offset_ms
         retrieval_chunk: id kind source_id revision generation ordinal note_id meeting_id taint observed_at \
           valid_from valid_until
+        retrieval_eval_evidence: question_id note_id meeting_id dictation_id
+        retrieval_eval_question: id created_at
+        retrieval_eval_result: run_id question_id variant rank ran_at
         retrieval_projection: kind source_id revision version_id piece_offset
         retrieval_seed: kind after_id
         retrieval_span: chunk_id window_start source_start utf16_length section_ordinal section_hash block_id \
@@ -750,6 +753,9 @@ import Testing
         try await store.addAttachment(
             noteID: note, name: "\(word).png", contentType: "image/png", data: Data([1]), taint: .firstParty, at: start)
         try await f.edit(note, text + "\nmore \(word)", title: "\(word) new")
+        let question = try await store.addRetrievalQuestion(
+            "What about \(word)?", evidence: [.init(kind: .note, id: note)], at: start)
+        try await store.saveRetrievalResults(run: "run", variant: .words, ranks: [question: 1], at: start)
         // Dictations and personalization.
         let id = UUID()
         try await store.beginDictationJournal(

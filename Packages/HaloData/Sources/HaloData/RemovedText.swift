@@ -91,6 +91,7 @@ public final class RemovedText: Sendable {
         "graph_node": Columns(words: ["key", "label"]),
         "graph_alias_revision": Columns(words: ["spelling", "lookup_key"]),
         "graph_named_view": Columns(words: ["descriptor"]),
+        "retrieval_eval_question": Columns(words: ["prompt"]),
         "calendar_graph_occurrence": Columns(words: ["title"]),
         "calendar_graph_invitee": Columns(words: ["name"]),
         "calendar_graph_cursor": Columns(words: ["pending_page"]),
