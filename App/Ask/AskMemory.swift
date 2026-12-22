@@ -116,17 +116,19 @@ nonisolated enum AskMemory {
             versions.compactMap { read.held[$0.id] }.max().map { (count: $0, versions: versions) }
         }
         guard !memories.isEmpty else { return recalled }
-        // Every day the question names. Swift decides which versions may have been true then, and the model is told (D3).
-        let days = query.range.map { range in
-            Array(
-                sequence(first: range.start) { calendar.date(byAdding: .day, value: 1, to: $0) }
-                    .prefix { $0 < range.end }.map { MemoryDate.day(of: $0, in: calendar.timeZone) })
+        // The days the question names. Swift decides which versions may have been true then, and the model is told (D3).
+        func name(_ day: Date) -> String { MemoryDate.day(of: day, in: calendar.timeZone) }
+        let last = query.range.map { max($0.start, $0.end.addingTimeInterval(-1)) }
+        let days = query.range.flatMap { range in last.map { name(range.start)...name($0) } }
+        /// Newest day first, back to when the memory began: "until today" starts in 1970, before any memory.
+        func wasCertain(_ version: MemoryVersion) -> Bool {
+            guard let days, let last else { return true }
+            let start = max(days.lowerBound, version.from.day)
+            return sequence(first: calendar.startOfDay(for: last)) { calendar.date(byAdding: .day, value: -1, to: $0) }
+                .lazy.map(name).prefix { $0 >= start }.contains { version.standing(on: $0) == .certain }
         }
         let matched = memories.compactMap { count, versions -> (count: Int, versions: [MemoryVersion])? in
-            let then = versions.filter { version in
-                guard let first = days?.first, let last = days?.last else { return true }
-                return version.touches(first...last)
-            }
+            let then = versions.filter { version in days.map(version.touches) ?? true }
             guard !then.isEmpty else { return nil }
             return (count, then.sorted { ($0.isOpen ? 1 : 0, $0.from.day) > ($1.isOpen ? 1 : 0, $1.from.day) })
         }.sorted {
@@ -138,9 +140,7 @@ nonisolated enum AskMemory {
             let (who, day) = origin(of: version)
             let origin = "\(who) on \(said(day, locale))"
             var dates = dates(of: version) { said($0, locale) }
-            if let days, !days.contains(where: { version.standing(on: $0) == .certain }) {
-                dates += ", unknown for the time asked about"
-            }
+            if !wasCertain(version) { dates += ", unknown for the time asked about" }
             // "Already true on November 12" already says the day it was told.
             let isSameDay = version.from.precision == .by && version.from.day == day.day
             let taint = version.taint == .firstParty ? "" : " · \(version.taint.rawValue) evidence"

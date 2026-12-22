@@ -214,6 +214,19 @@ import Testing
         let anyYear = try await sources("Who led the Harbor project in October?")
         #expect(anyYear.count == 2 && anyYear.values.allSatisfy { !$0.contains(unknown) })
         #expect(try await Set(sources("Who leads the Harbor project?").keys) == ["Jon leads the Harbor project"])
+        // A real range asks about each of its days, and an open start reaches back past every memory.
+        for (question, words) in [
+            ("Who led the Harbor project since October 12, 2026?", ["Cameron leads", "Jon leads"]),
+            ("Who led the Harbor project from October 12, 2026 until today?", ["Cameron leads", "Jon leads"]),
+            ("Who led the Harbor project until today?", ["Cameron leads", "Jon leads"]),
+            ("Who led the Harbor project before October 12, 2026?", ["Cameron leads"]),
+            ("Who led the Harbor project since November 20, 2026?", ["Jon leads"]),
+            ("Who led the Harbor project before June 12, 2026?", []),
+        ] {
+            let then = try await sources(question)
+            #expect(Set(then.keys) == Set(words.map { $0 + " the Harbor project" }), "\(question)")
+            #expect(then.values.allSatisfy { !$0.contains(unknown) }, "\(question)")
+        }
 
         try await tell("The alarm company is Sentrix", since: nil, at: day(2026, 11, 12))
         let alarm = try await sources("What was the alarm company on October 12, 2026?")
@@ -224,6 +237,14 @@ import Testing
             "My dentist is at Mill Square", since: MemoryDate(day(2024, 3, 1), .month, in: .gmt), at: day(2026, 11, 12))
         let dentist = try await sources("Which dentist did I have on March 10, 2024?")
         #expect(dentist["My dentist is at Mill Square"]?.contains("true since March 2024, \(unknown)") == true)
+        // Nobody knows which day of March it began, and by April it was so.
+        for (question, isUnknown) in [
+            ("Which dentist did I have until March 10, 2024?", true),
+            ("Which dentist did I have until April 2, 2024?", false),
+        ] {
+            let line = try #require(try await sources(question)["My dentist is at Mill Square"], "\(question)")
+            #expect(line.contains(unknown) == isUnknown, "\(question)")
+        }
     }
 
     /// On a Mac below 48 GB whose library holds nothing else, a saved fact reaches the model, and its corrected words do
