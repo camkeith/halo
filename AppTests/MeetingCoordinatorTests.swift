@@ -1238,11 +1238,11 @@ import Testing
             rig.pasteboard.string(forType: .string)
                 == "I'm recording this call on my Mac for my notes. The app tells speakers apart by their voices.")
         // VoiceOver hears what the copied message says, voices included.
-        let toast = try #require(MeetingToasts.toast(for: notice) { _ in true })
+        let toast = MeetingToasts.toast(for: notice) { _ in true }
         #expect(
             toast.primary?.hint
                 == "Copies a message that says you're recording and that Halo tells speakers apart by their voices.")
-        let plain = try #require(MeetingToasts.toast(for: .consentReminder(tellsSpeakersApart: false)) { _ in true })
+        let plain = MeetingToasts.toast(for: .consentReminder(tellsSpeakersApart: false)) { _ in true }
         #expect(plain.primary?.hint == "Copies a message that says you're recording.")
         await stopAndSettle(rig, id)
     }

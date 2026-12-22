@@ -1107,12 +1107,12 @@ enum MeetingStartSource: Sendable, Equatable {
         // In line with the other writes: after the state a Start or Resume just wrote, because the store marks only a
         // recording meeting, and before a Stop that follows at once.
         let previous = writes
-        let work = Task {
+        let work = Task { [weak self] in
             await previous?.value
             do {
                 guard let mark = try await store.addMeetingMark(meetingID: id, atMs: at, at: now) else { return }
                 HaloLog.app.notice("meeting mark ok=1")
-                _ = onToast?(nil, MeetingToasts.momentMarked { [weak self] in self?.unmark(mark) ?? false })
+                _ = self?.onToast?(nil, MeetingToasts.momentMarked { [weak self] in self?.unmark(mark) ?? false })
             } catch {
                 HaloLog.app.notice("meeting journal failed reason=mark")
             }
