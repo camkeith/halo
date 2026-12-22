@@ -13,6 +13,7 @@ public enum InvisibleText {
     ///   sequence;
     /// - the tag characters of the flags of England, Scotland and Wales.
     public static func visible(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isHidden) else { return text }
         let parts = split(text)
         guard !parts.hidden.isEmpty else { return text }
         var view = String.UnicodeScalarView()
@@ -22,6 +23,30 @@ public enum InvisibleText {
 
     /// Whether `visible(_:)` would leave anything out.
     public static func contains(_ text: String) -> Bool { !split(text).hidden.isEmpty }
+
+    /// `visible(text)` in UTF-16 units, and where each of them stands in `text`, for a caller that looks for a passage
+    /// as a person sees it and changes the text itself.
+    static func visibleUnits(of text: String) -> (units: [UInt16], offsets: [Int]) {
+        let parts = split(text)
+        var units: [UInt16] = []
+        var offsets: [Int] = []
+        units.reserveCapacity(parts.visible.count)
+        offsets.reserveCapacity(parts.visible.count)
+        var offset = 0
+        var next = 0
+        for (index, scalar) in parts.visible.enumerated() {
+            while next < parts.hidden.count, parts.hidden[next].at == index {
+                offset += UTF16.width(parts.hidden[next].scalar)
+                next += 1
+            }
+            for unit in scalar.utf16 {
+                units.append(unit)
+                offsets.append(offset)
+                offset += 1
+            }
+        }
+        return (units, offsets)
+    }
 
     /// `edited` with the hidden characters of `original` put back where the text around them is unchanged: in the start
     /// and the end that `edited` shares with `visible(original)`. Direction embeddings, overrides and isolates stay
@@ -89,7 +114,7 @@ public enum InvisibleText {
 
     private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 9, 10, 13: false
+        case 9, 10, 13, 0x20...0x7E: false
         // The interlinear annotation characters are format characters that are not default-ignorable.
         case 0xFFF9...0xFFFB: true
         default: scalar.properties.generalCategory == .control || scalar.properties.isDefaultIgnorableCodePoint

@@ -121,18 +121,19 @@ public struct AgentRun: Equatable, Sendable {
         finished[call]
     }
 
-    /// Adds the answer to one call. `call` is nil for one that the service could not read.
+    /// Adds the answer to one call, without the characters that nobody sees (task 1.15a). `call` is nil for one that
+    /// the service could not read.
     public mutating func answer(_ call: LLMToolCall?, _ result: Result<String, AgentCallError>) {
         let text: String
         switch result {
         case .success(let value):
             wrongCalls = 0
             let limit = call?.name == AgentToolName.searchLibrary.rawValue ? Self.searchTokens : Self.pageTokens
-            text = String(value.prefix(Int(Double(limit) * AskPrompt.charactersPerToken)))
+            text = String(AskPrompt.seen(value).prefix(Int(Double(limit) * AskPrompt.charactersPerToken)))
             if let call, finished[call] == nil { finished[call] = text }
         case .failure(let error):
             wrongCalls += 1
-            text = "Error: " + error.message
+            text = "Error: " + AskPrompt.seen(error.message)
         }
         exchange.append(LLMMessage(role: .tool, content: text))
     }
