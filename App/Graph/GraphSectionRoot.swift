@@ -41,6 +41,15 @@ final class GraphWindowSettings {
     #endif
     var localDates: [UUID: GraphTimeFilter] = [:]
 
+    /// Everything a saved view keeps except its Lens, which belongs to the library.
+    func open(_ view: GraphNamedViewSettings) {
+        asOf = view.asOf
+        layoutChosen = true
+        layout = view.layout == .web ? .web : .strata
+        hideHubs = view.hideHubs
+        showsCanvas = view.mode == .canvas
+    }
+
     /// The committed dates of the global Graph.
     func globalTime(in state: LibraryWindowState) -> GraphTimeFilter {
         asOf.map(GraphTimeFilter.asOf) ?? .during(state.effectiveLens.range)
@@ -253,7 +262,7 @@ struct GraphSectionRoot: View {
                     result: result, reader: playReader, admission: admission, calendarAccess: request.calendarAccess,
                     generation: { try await model.preparePlayback(presentationID: result.presentationID) },
                     calendar: request.calendar, layout: settings.layout, hideHubs: settings.hideHubs,
-                    now: library.state.clock,
+                    webPins: model.webPins, strataPins: model.strataPins, now: library.state.clock,
                     isCurrent: {
                         playback == session && settings.layoutID == layoutID && settings.showsCanvas
                             && library.state.path.isEmpty && library.state.section == .graph
@@ -299,11 +308,7 @@ struct GraphSectionRoot: View {
     private func openNamedView(_ view: GraphNamedViewSettings) {
         draft = nil
         selectedID = nil
-        settings.asOf = view.asOf
-        settings.layoutChosen = true
-        settings.layout = view.layout == .web ? .web : .strata
-        settings.hideHubs = view.hideHubs
-        settings.showsCanvas = view.mode == .canvas
+        settings.open(view)
         library.state.lens = view.lens
     }
 
@@ -1099,6 +1104,10 @@ struct GraphLocalInspector: View {
                         library.state.open(.localGraph(local))
                     }
                     .accessibilityIdentifier("graph.local.open")
+                    if !showsCanvas, admission != nil {
+                        Button("Show Canvas") { showsCanvas = true }
+                            .accessibilityIdentifier("graph.local.canvas")
+                    }
                     GraphBrowser(
                         result: result, model: model, library: library, admission: admission,
                         calendar: request.calendar,
@@ -1227,6 +1236,9 @@ private struct GraphPlayOverlay: View {
     let calendar: Calendar
     let layout: GraphCanvasScene.Layout
     let hideHubs: Bool
+    /// A full month keeps its pinned items here too.
+    let webPins: [String: SIMD2<Double>]
+    let strataPins: [String: Double]
     let now: Date
     let isCurrent: @MainActor @Sendable () -> Bool
     let finish: (GraphTimeFilter?) -> Void
@@ -1320,7 +1332,8 @@ private struct GraphPlayOverlay: View {
             guard isCurrent() else { return }
             let scene = try await GraphCanvasScene.build(
                 snapshot: prepared.union, calendar: calendar, presentationID: prepared.presentationID,
-                layout: layout, hubIDs: result.hubIDs, hideHubs: hideHubs, wait: admission.layoutWait)
+                layout: layout, hubIDs: result.hubIDs, hideHubs: hideHubs, webPins: webPins,
+                strataPins: strataPins, wait: admission.layoutWait)
             try await admission.wait()
             let candidate = try await GraphCanvasRenderer(
                 scene: scene, snapshot: prepared.union, playMasks: prepared.masks)

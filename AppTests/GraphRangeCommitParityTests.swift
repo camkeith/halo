@@ -288,6 +288,35 @@ import Testing
         #expect(model.strataPositions.count == 2)
     }
 
+    /// A saved layout tells every reader which generation it wrote over. A reader that was not at that generation has
+    /// other evidence, or none of this news, and must not call its snapshot current.
+    @Test func aSnapshotOfAnotherGenerationIsNeverRelabelled() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let plan = try await store.createNote(title: "Plan", body: "Outline", at: Self.day(3, 2))
+        _ = try await store.createNote(title: "Journal", body: "[[Plan]]", at: Self.day(3, 3))
+        let reader = GraphStore(store: store, reusesRange: true)
+        let first = try await reader.load(scope: scope, time: .during(nil)).generation
+        func save(_ x: Double) async throws -> VaultExportGeneration {
+            let presentation = store.graphPresentationFence.presentationID
+            return try await store.checkpointGraphLayout(
+                .strata, positions: [.init(id: NoteGraph.noteKey(plan), x: x, y: nil, pinned: false)],
+                access: GraphLayoutAccess(
+                    scope: scope, time: .during(nil), generation: store.vaultExportGeneration(),
+                    presentationID: #require(presentation)))
+        }
+        // The reader misses the first save, so the second one says nothing about its snapshot.
+        let second = try await save(1)
+        let third = try await save(2)
+        #expect(first != second && second != third)
+        await reader.advance(from: second, to: third)
+        #expect(await reader.residentGeneration == first)
+        await reader.advance(from: first, to: third)
+        #expect(await reader.residentGeneration == third)
+    }
+
     @Test func theKillSwitchReadsTheSameKeyInEveryBuild() throws {
         let defaults = LibraryTestStore.defaults()
         #expect(GraphStore.reusesNarrowerRange(defaults))

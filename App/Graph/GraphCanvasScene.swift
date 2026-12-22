@@ -267,19 +267,21 @@ nonisolated struct GraphCanvasScene: Sendable {
     }
 
     /// Caps each band at `GraphLayout.bandLimit`. Pinned items and the focus of a local Graph come first, then the
-    /// most connected, with ties by id. The rest leave the canvas with the edges that would dangle.
+    /// most connected, with ties by id. Mentions count here, although they never make a hub: they are all that
+    /// connects a person or a company to the notes and meetings that name them. The rest leave the canvas with the
+    /// edges that would dangle.
     private static func cap(
         _ snapshot: GraphSnapshot, mask: inout GraphSnapshot.Visibility, bands: inout [String: GraphLayout.Band],
         first: Set<String>, wait: @Sendable () async throws -> Void
     ) async throws -> Cap {
         let visible = snapshot.nodes.indices.filter { mask.nodes[$0] }
         guard visible.count > GraphLayout.bandLimit else { return Cap() }
-        let degrees = snapshot.acceptedDegrees
+        let connections = snapshot.nodes.indices.map { snapshot.incidentEdges(at: $0).count }
         let kept = snapshot.nodes.map { first.contains($0.id) }
         try await checkpoint(wait)
         let ranked = visible.sorted { left, right in
             if kept[left] != kept[right] { return kept[left] }
-            if degrees[left] != degrees[right] { return degrees[left] > degrees[right] }
+            if connections[left] != connections[right] { return connections[left] > connections[right] }
             return snapshot.nodes[left].id < snapshot.nodes[right].id
         }
         try await checkpoint(wait)

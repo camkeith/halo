@@ -14,9 +14,9 @@ import Testing
     private let scope = GraphEvidenceScope(notes: .all, meetings: .all, ownerIdentities: true)
 
     /// `sources` notes each link to one Plan note, which also mentions Jon Rivera, so Plan's accepted degree is
-    /// `sources` and its only weak edge is the mention.
+    /// `sources` and its only weak edge is the mention. `body` can give the notes other words.
     private func makeLibrary(
-        sources: Int
+        sources: Int, body: (Int) -> String = { _ in "See [[Plan]]" }
     ) async throws -> (fixture: LibraryTestStore, plan: String, person: String, others: [String]) {
         let fixture = try await LibraryTestStore()
         let store = fixture.store
@@ -28,7 +28,7 @@ import Testing
         for index in 0..<sources {
             others.append(
                 try await store.createNote(
-                    title: "Source \(index)", body: "See [[Plan]]", at: start.addingTimeInterval(Double(index + 1))))
+                    title: "Source \(index)", body: body(index), at: start.addingTimeInterval(Double(index + 1))))
         }
         let adapter = GraphMentionAdapter(detect: { _ in [] })
         for _ in 0..<(sources * 4 + 32) {
@@ -103,6 +103,8 @@ import Testing
         // The compacted snapshot measures its own degrees, so it cannot name the hub. The carried set can.
         #expect(neighbourhood.snapshot.hubIDs.isEmpty)
         #expect(neighbourhood.leftOutHubs == 1)
+        // What a local Graph cannot offer: the hub is in neither its list nor its Find. The page names the way there.
+        #expect(!neighbourhood.snapshot.nodes.contains { $0.id == library.plan })
 
         // Its own page still opens: the focus is never excluded by the hub rule.
         let fromHub = try await reader.localNeighborhood(
@@ -122,6 +124,48 @@ import Testing
         #expect(mask.nodes.allSatisfy { $0 })
     }
 
+    /// The rule leaves out a hub only where the depth would have reached it.
+    @Test func aHubPastTheDepthIsNotCountedAsLeftOut() async throws {
+        // Source 25 reaches Plan through Source 24, in two steps.
+        let library = try await makeLibrary(sources: 26) { $0 == 25 ? "See [[Source 24]]" : "See [[Plan]]" }
+        defer { library.fixture.remove() }
+        let reader = GraphStore(store: library.fixture.store)
+        let far = try #require(library.others.last)
+        for (depth, count) in [(GraphLocalRank.Depth.one, 0), (.two, 1), (.three, 1)] {
+            let found = try await reader.localNeighborhood(
+                focusID: far, depth: depth, excluding: [], scope: scope, time: .during(nil))
+            let local = try #require(found)
+            #expect(local.hubIDs == [library.plan])
+            #expect(Set(local.ranking.nodeIDs) == Set(library.others.suffix(2)))
+            #expect(local.leftOutHubs == count, "depth \(depth.rawValue)")
+        }
+    }
+
+    /// Mentions are all that connects a person to the notes that name them. In a month past the cap the person every
+    /// note names is the most connected item, and an item with a link or two is what goes (spec: the global Graph keeps
+    /// a frequent attendee).
+    @Test func aFullRowKeepsThePersonEveryNoteNames() async throws {
+        let library = try await makeLibrary(sources: 44) { index in
+            "Jon Rivera agreed. See [[\(index == 0 ? "Plan" : "Source \(index - 1)")]]"
+        }
+        defer { library.fixture.remove() }
+        let snapshot = try await GraphStore(store: library.fixture.store).load(scope: scope, time: .during(nil))
+        let person = try #require(snapshot.nodes.firstIndex { $0.id == library.person })
+        #expect(snapshot.nodes.count == 46)
+        #expect(snapshot.acceptedDegrees[person] == 0 && snapshot.acceptedDegrees.max() == 2)
+        #expect(snapshot.incidentEdges(at: person).count == 45)
+        // Being named often makes nobody a hub.
+        #expect(snapshot.hubIDs.isEmpty)
+        let scene = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: UUID(), hubIDs: snapshot.hubIDs)
+        #expect(scene.presentation.nodes.count { $0 } == GraphLayout.bandLimit)
+        #expect(scene.strata?.more.values.reduce(0, +) == 6)
+        #expect(scene.presentation.nodes[person])
+        // Every other item the row draws keeps its mention, so the picture shows why Jon is in it.
+        let drawn = snapshot.incidentEdges(at: person).filter { scene.presentation.edges[$0] }
+        #expect(drawn.count == GraphLayout.bandLimit - 1)
+    }
+
     /// O2: a dense Strata band draws forty items and counts the rest. The rest stay in the list and in Find, and
     /// selecting one draws it at the end of its own row.
     @Test func aDenseBandDrawsFortyAndASelectionRevealsAnotherItem() async throws {
@@ -138,17 +182,21 @@ import Testing
         }
         let scene = try await build(.strata)
         let planIndex = try #require(snapshot.nodes.firstIndex { $0.id == library.plan })
-        let personIndex = try #require(snapshot.nodes.firstIndex { $0.id == library.person })
         let pinnedIndex = try #require(snapshot.nodes.firstIndex { $0.id == pinned })
+        // Every item but Plan has one connection, so ids decide which seven go.
+        let leftOut = snapshot.nodes.indices.filter(scene.isCapped)
+        let cappedIndex = try #require(leftOut.first { snapshot.nodes[$0].id != library.person })
+        let capped = snapshot.nodes[cappedIndex]
         #expect(scene.presentation.nodes.count { $0 } == GraphLayout.bandLimit)
         #expect(scene.strata?.more.values.reduce(0, +) == 7)
         #expect(scene.strata?.bands.count == GraphLayout.bandLimit)
         #expect(scene.strata?.points.count == GraphLayout.bandLimit)
-        // The most connected item and a pinned one are kept. The person has no accepted connection, so it goes.
+        // The most connected item and a pinned one are kept.
+        #expect(leftOut.count == 7)
         #expect(scene.presentation.nodes[planIndex])
         #expect(scene.presentation.nodes[pinnedIndex])
         #expect(scene.positions[pinnedIndex].x == 12)
-        #expect(!scene.presentation.nodes[personIndex] && scene.isCapped(personIndex))
+        #expect(leftOut.allSatisfy { !scene.presentation.nodes[$0] })
         #expect(scene.positions.allSatisfy { $0.x.isFinite && $0.y == 0 })
         for (slot, edge) in scene.edges.enumerated() where scene.presentation.edges[slot] {
             #expect(scene.presentation.nodes[edge.source] && scene.presentation.nodes[edge.target])
@@ -156,18 +204,27 @@ import Testing
 
         // Nothing is dropped from the scene's items: the list and Find read the same complete snapshot.
         #expect(scene.nodes.map(\.id) == snapshot.nodes.map(\.id))
-        let found = try await GraphFind("Jon Rivera", presentationID: UUID()).matches(in: snapshot.nodes, admit: {})
-        #expect(found.map(\.id) == [library.person])
-        let revealed = scene.visibility(selected: personIndex, emphasized: [], in: snapshot)
-        #expect(revealed.nodes[personIndex])
+        let found = try await GraphFind(capped.title, presentationID: UUID()).matches(in: snapshot.nodes, admit: {})
+        #expect(found.contains { $0.id == capped.id })
+        let revealed = scene.visibility(selected: cappedIndex, emphasized: [], in: snapshot)
+        #expect(revealed.nodes[cappedIndex])
         #expect(revealed.nodes.count { $0 } == GraphLayout.bandLimit + 1)
-        let mention = try #require(snapshot.edges.firstIndex { $0.layer == .mention })
-        #expect(revealed.edges[mention])
+        let link = try #require(snapshot.incidentEdges(at: cappedIndex).first)
+        #expect(!scene.presentation.edges[link] && revealed.edges[link])
         let rowEnd = try #require(
             scene.positions.indices.filter { scene.presentation.nodes[$0] }.map { scene.positions[$0].x }.max())
-        #expect(scene.positions[personIndex].x == rowEnd + GraphLayout.restingDistance)
+        #expect(scene.positions[cappedIndex].x == rowEnd + GraphLayout.restingDistance)
         // Hovering or focusing cannot draw it, and clearing the selection restores the default picture.
-        #expect(scene.visibility(selected: nil, emphasized: [personIndex], in: snapshot) == scene.presentation)
+        #expect(scene.visibility(selected: nil, emphasized: [cappedIndex], in: snapshot) == scene.presentation)
+
+        // The focus of a local Graph keeps its place in a full row. Without its pin this item ranks last.
+        for (focus, drawn) in [(nil, false), (pinned, true)] as [(String?, Bool)] {
+            let local = try await GraphCanvasScene.build(
+                snapshot: snapshot, calendar: .current, presentationID: UUID(), hubIDs: snapshot.hubIDs,
+                focusID: focus)
+            #expect(local.presentation.nodes[pinnedIndex] == drawn)
+            #expect(local.presentation.nodes.count { $0 } == GraphLayout.bandLimit)
+        }
 
         // Web has no rows, so it has no cap.
         let web = try await build(.web)
@@ -182,6 +239,18 @@ import Testing
         let size = CGSize(width: 400, height: 300)
         let drawn = GraphFit(hidden.nodes.indices.filter(hidden.isPlaced).map { hidden.positions[$0] }, size: size)
         #expect(hidden.fit(in: size).center == drawn.center && hidden.fit(in: size).scale == drawn.scale)
+
+        // The hidden hub stands at the origin. With everything else pinned far from there, a fit that counted it would
+        // show an empty margin and a crowd at the edge.
+        var pins: [String: SIMD2<Double>] = [:]
+        for (index, node) in snapshot.nodes.enumerated() where node.id != library.plan {
+            pins[node.id] = SIMD2(5_000 + Double(index), 5_000)
+        }
+        let far = try await GraphCanvasScene.build(
+            snapshot: snapshot, calendar: .current, presentationID: UUID(), layout: .web, hubIDs: snapshot.hubIDs,
+            hideHubs: true, webPins: pins)
+        #expect(far.positions[planIndex] == .zero)
+        #expect(far.fit(in: size).center.x >= 5_000)
     }
 
     /// A culled edge or an item past the cap is not on screen, so the pointer must not find it.
@@ -221,9 +290,51 @@ import Testing
         #expect(saved.hideHubs)
         let off = GraphNamedViewSettings(name: "Everything", lens: Lens(), window: GraphWindowSettings())
         #expect(!off.hideHubs)
+
+        // Opening a saved view brings the choice back, in either direction.
+        let window = GraphWindowSettings()
+        window.open(saved)
+        #expect(window.hideHubs && window.layoutChosen && window.showsCanvas)
+        window.open(off)
+        #expect(!window.hideHubs)
     }
 
     #if DEBUG
+        /// An item past the cap has no place of its own, so settling saves none for it.
+        @Test func onlyDrawnItemsSaveASettledPlace() async throws {
+            let library = try await makeLibrary(sources: 45)
+            defer { library.fixture.remove() }
+            let store = library.fixture.store
+            let model = GraphSectionModel(store: store, reader: GraphStore(store: store))
+            let request = GraphSectionModel.Request(
+                query: "", tagPaths: [], includeNotes: true, includeMeetings: true, ownerIdentities: true,
+                calendar: .current, time: .during(nil))
+            let reading = Task { await model.observe(request) }
+            defer {
+                reading.cancel()
+                model.clear()
+            }
+            var loaded: GraphSectionModel.Content?
+            try await waitUntil {
+                if case .ready(let content) = model.phase(for: request) { loaded = content }
+                return loaded != nil
+            }
+            let content = try #require(loaded)
+            let scene = try await GraphCanvasScene.build(
+                snapshot: content.snapshot, calendar: .current, presentationID: content.presentationID,
+                hubIDs: content.hubIDs)
+            #expect(scene.nodes.count == 47)
+            model.remember(scene)
+            model.saveSettled(scene) { true }
+            var saved: Int?
+            try await waitUntil {
+                saved = GraphSectionModel.measuredStrataRows(
+                    store: store, scope: content.presentationID, checkpoint: true)
+                return saved != nil
+            }
+            #expect(saved == GraphLayout.bandLimit)
+        }
+
         /// The snapshot entries claim a hub and a row with more items than it draws. This is the library they show.
         @Test func theDenseFixtureHasAHubAndAClippedRow() async throws {
             let window = GraphFixtures.window(.dense)

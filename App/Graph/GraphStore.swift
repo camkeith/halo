@@ -668,7 +668,7 @@ actor GraphStore {
         /// Hubs of the full scope frame the rank was taken in. The compacted snapshot recomputes its degrees
         /// over the retained edges only, so a hub has to be carried, not derived again.
         var hubIDs: Set<String> = []
-        /// Hubs connected to a returned item that the rank left out, so the view can say so.
+        /// Hubs within the depth that the rank left out, so the view can say so.
         var leftOutHubs = 0
     }
 
@@ -687,7 +687,7 @@ actor GraphStore {
             snapshot, focusID: focusID, depth: depth, excluding: excludedIDs)
         {
             result.hubIDs = hubIDs
-            result.leftOutHubs = await Self.leftOut(hubIDs, from: result, in: snapshot)
+            result.leftOutHubs = await Self.leftOut(hubIDs, depth: depth, from: result, in: snapshot)
             try await validate(snapshot, request: request)
             return result
         }
@@ -720,21 +720,34 @@ actor GraphStore {
         return Neighborhood(focusID: focusID, ranking: ranking, snapshot: compact)
     }
 
-    /// Counts the hubs one accepted connection away from the neighborhood that are not in it.
+    /// Counts the hubs an accepted connection reaches within `depth` steps of the focus that the neighborhood does
+    /// not hold.
     @concurrent private nonisolated static func leftOut(
-        _ hubIDs: Set<String>, from local: Neighborhood, in snapshot: GraphSnapshot
+        _ hubIDs: Set<String>, depth: GraphLocalRank.Depth, from local: Neighborhood, in snapshot: GraphSnapshot
     ) async -> Int {
         guard !hubIDs.isEmpty else { return 0 }
         let returned = Set(local.ranking.nodeIDs)
-        return snapshot.nodes.indices.count { index in
-            let id = snapshot.nodes[index].id
-            guard hubIDs.contains(id), !returned.contains(id) else { return false }
-            return snapshot.incidentEdges(at: index).contains { slot in
-                let edge = snapshot.edges[slot]
-                let other = edge.source == index ? edge.target : edge.source
-                return edge.rankEdge.isRankEligible && returned.contains(snapshot.nodes[other].id)
+        var ring = Set(snapshot.nodes.indices.filter { snapshot.nodes[$0].id == local.focusID })
+        var seen = ring
+        var hubs = Set<Int>()
+        for _ in 0..<depth.rawValue {
+            var next = Set<Int>()
+            for index in ring {
+                for slot in snapshot.incidentEdges(at: index) where snapshot.edges[slot].rankEdge.isRankEligible {
+                    let edge = snapshot.edges[slot]
+                    let other = edge.source == index ? edge.target : edge.source
+                    let id = snapshot.nodes[other].id
+                    if returned.contains(id) {
+                        next.insert(other)
+                    } else if hubIDs.contains(id) {
+                        hubs.insert(other)
+                    }
+                }
             }
+            ring = next.subtracting(seen)
+            seen.formUnion(ring)
         }
+        return hubs.count
     }
 
     private func validate(_ snapshot: GraphSnapshot, request: UUID) async throws {
