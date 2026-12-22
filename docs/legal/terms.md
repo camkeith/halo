@@ -151,7 +151,7 @@ We may update Halo to fix problems, improve it, or add, change or remove feature
 
 **To the extent the law allows, Halo and this website are provided "as is" and "as available", without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose, accuracy and non-infringement.**
 
-We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep copies of anything you cannot lose. Halo is designed to recover a dictation that a crash cut off, but it cannot promise to. This build gives you no way to recover the library if your Mac's login keychain is lost or reset, so keep backups of your Mac.
+We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep copies of anything you cannot lose. Halo is designed to recover a dictation that a crash cut off, but it cannot promise to. If your Mac's login keychain is lost or reset, only your verified recovery key, with a copy of the encrypted library and its recovery file, can open the library again, so keep that key and backups of your Mac.
 
 ## Limitation of liability
 
