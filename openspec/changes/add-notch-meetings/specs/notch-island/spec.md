@@ -25,7 +25,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Recording consent stays visible
-A meeting SHALL always be shown at the notch or on the floating bar, except while hidden for presenting or on a locked screen. While Halo's status item is visible, its timer MAY carry the words for a notch that has settled to the dot. While the status item is hidden behind the housing, the notch SHALL keep the mark, the dot and the timer. An always-on capture SHALL always be shown by the menu bar item.
+A meeting SHALL always be shown at the notch or on the floating bar, except while hidden for presenting, on a locked screen, or while a dictation holds the floating bar. During that dictation Halo's menu bar item SHALL carry the meeting's timer. While Halo's status item is visible, its timer MAY carry the words for a notch that has settled to the dot. While the status item is hidden behind the housing, the notch SHALL keep the mark, the dot and the timer. An always-on capture SHALL always be shown by the menu bar item.
 
 #### Scenario: Halo's item hidden by the notch
 - **WHEN** a meeting is recording at the notch and macOS has hidden Halo's menu bar item behind the housing

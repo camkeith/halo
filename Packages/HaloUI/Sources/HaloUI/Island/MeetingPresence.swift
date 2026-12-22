@@ -66,9 +66,10 @@ public struct MeetingPresence: Sendable, Equatable {
 /// Holds Halo's surface while a meeting is open (add-notch-meetings D7). "Show Halo in: Automatic" follows the
 /// pointer's display, and the live link chooses the surface again at every state boundary; a meeting would then jump
 /// between the notch and the bar for an hour. While a meeting is open the surface may be chosen again only when the
-/// meeting starts, pauses, resumes or stops, a dictation ends, "Show Halo in" changes, or the notch becomes available
-/// or unavailable. A dictation keeps the surface it started on (the live link does not choose while one captures),
-/// so the boundary takes effect when it ends. With no meeting open every call allows a choice, as before. Pure.
+/// meeting starts, pauses, resumes or stops, a dictation starts or ends, "Show Halo in" changes, or the notch becomes
+/// available or unavailable. The live link chooses at a dictation's start on the hotkey path, without asking this
+/// value, and does not choose again while the dictation captures. With no meeting open every call allows a choice, as
+/// before. Pure.
 public struct MeetingSurfaceHold: Sendable, Equatable {
     private var phase: MeetingPresence.Phase?
     private var preference: HaloSurfacePreference?
@@ -78,7 +79,8 @@ public struct MeetingSurfaceHold: Sendable, Equatable {
 
     /// Whether the surface may be chosen again now. `available` is whether the notched built-in display can show
     /// Halo (lid open, not mirroring); `dictationBoundary` is true when a dictation started or ended since the last
-    /// call; the live link calls only while no dictation captures, so in practice it marks an end. Every call records the facts it was given, so the next call compares with them.
+    /// call. The live link calls only while no dictation captures, so from there it marks an end; the hotkey path has
+    /// already chosen at the start. Every call records the facts it was given, so the next call compares with them.
     public mutating func mayChoose(
         phase: MeetingPresence.Phase?, preference: HaloSurfacePreference, available: Bool, dictationBoundary: Bool
     ) -> Bool {

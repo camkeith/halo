@@ -38,7 +38,7 @@ Rules for every slice:
   - With Xcode or another app whose menus reach the notch, click the menu title beside the dot. It opens, and its name can still be read. If not, follow D2's next step.
   - Full-screen Zoom: the dot shows in the black band and a click opens the dial.
   - Dictate in the meeting: both the mark and the dot show, and dictation starts as fast as before.
-  - Close the lid with an external display: the meeting moves to the bar. Open it with the pointer on the built-in display: it returns to the notch. Open it with the pointer on the other display: it returns at the next pause, or when a dictation ends with the pointer back.
+  - Close the lid with an external display: the meeting moves to the bar. Open it with the pointer on the built-in display: it returns to the notch. Open it with the pointer on the other display: it returns at the next pause, or when a dictation starts or ends, with the pointer back.
   - Hide Halo for an hour, Hide While Presenting, lock the screen: as the table in D6.
   - Record for 10 minutes while settled and check in Activity Monitor that Halo's own CPU does not rise against the same meeting on the bar.
   Verify: each result written in the pull request.

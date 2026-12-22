@@ -62,7 +62,7 @@ In `IslandHost.render` this means `hitTester.setShape(nil, ...)`, `gapsPeriodic(
 
 ```swift
 // top of render(), runs on every render, also when nothing is committed after it
-canvas.sensorActive = env.sensorOn && bodyFade == nil && (committed == nil || committed == .meetingSettled)
+canvas.sensorActive = env.sensorOn && (committed == nil || committed == .meetingSettled)
 // just before canvas.commit(...)
 canvas.sensorActive = shape == .meetingSettled && env.sensorOn
 ```
@@ -109,13 +109,15 @@ The status item carries the timer in every row. In full screen the menu bar show
 
 ### D7. The surface holds during a meeting
 
-With "Show Halo in: Automatic" the surface follows the pointer's display, and `push()` picks it again on every change. A meeting would jump between notch and bar for an hour. While a meeting is open the surface is chosen again only when: the meeting starts, pauses, resumes or stops; a dictation ends; "Show Halo in" changes; or the notch becomes available or unavailable (lid, mirroring, display).
+With "Show Halo in: Automatic" the surface follows the pointer's display, and `push()` picks it again on every change. A meeting would jump between notch and bar for an hour. While a meeting is open the surface is chosen again only when: the meeting starts, pauses, resumes or stops; a dictation starts or ends; "Show Halo in" changes; or the notch becomes available or unavailable (lid, mirroring, display).
+
+A dictation's start chooses on the hotkey path (`IslandLiveLink.hotkey()`), as it did before this change, so a dictation shows on the display that holds the pointer. That path does not ask the hold. The hold decides in `push()`, which does not choose while a dictation captures.
 
 Opening the lid makes the notch available, so a meeting on the bar returns to the notch at once when the pointer is on the built-in display, and at the next boundary otherwise.
 
 `SurfaceSelector.longRunningCaptureActive` is never set by the app. It is removed with its test.
 
-Known test gap (slice 1): no live link test moves the pointer to another display and checks that a pause moves the meeting to the bar. `IslandLiveLink.currentSurface()` reads `NSEvent.mouseLocation`, which has no seam. The rule is covered by the pure `MeetingSurfaceHold` tests and by a link test that a phase change runs `push()` while ten ticks do not. A pointer seam in the live link would close the gap; it is left for a later change.
+Known test gap (slice 1): no live link test moves the pointer to another display and checks that a pause or a dictation's start moves the meeting to the bar. `IslandLiveLink.currentSurface()` reads `NSEvent.mouseLocation`, which has no seam. The rule is covered by the pure `MeetingSurfaceHold` tests and by a link test that a phase change runs `push()` while ten ticks do not. A pointer seam in the live link would close the gap; it is left for a later change.
 
 ### D8. The meeting dial
 
@@ -237,7 +239,7 @@ An independent review on 2026-12-19 read the plan against commit 3b5e97e42. Noth
 
 1. **The settled notch could not be opened again** (D3, 1.5, 1.9). The plan changed one of the two lines that set the sensor. The other one turns it off on the next render.
 2. **The call offer would have disappeared on notched Macs** between slices 1 and 3 (D6, 1.8). The flag that keeps the meeting off the bar is true with no meeting open too, and it hid the offer as well.
-3. **The surface would not have been chosen again** when a meeting starts, pauses, resumes or stops (D4, D7, 1.7). The new observation loop did not run `push()`, the only place that chooses it.
+3. **The surface would not have been chosen again** when a meeting starts, pauses, resumes or stops (D4, D7, 1.7). The new observation loop did not run `push()`, the place that chooses it at those boundaries.
 4. **VoiceOver would have read an old minute** for the rest of a meeting (D4, D15, 1.5).
 5. **The shelf of recent dictations could open over a recording** through a second Show Halo Controls (D8, 2.4).
 6. **The captions card could show the call's words as "Me"** on speakers (D13, 4.3). The plan filtered by `gated`, which means something else.
