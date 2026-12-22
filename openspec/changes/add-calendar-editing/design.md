@@ -233,6 +233,20 @@ of D9. Still to build in slice 1: the editor (1.10 to 1.12), the Delete button i
 ledger, the Delete key in Month, the accessibility action, New Event's binding and the snapshots. None of it can be
 reached while `CalendarEditing.isAvailable` is false.
 
+**L7. The editor is a sheet, not a popover (changes D5 and the placement part of D6).** A sheet on the library window
+stays up when another app covers the window, keeps the system's Tab order, and takes no outside clicks, so none of
+D5's work to keep a popover's text alive is needed, and `CalendarPopoverController` needs no second presenter. The
+repeat, guest and conflict questions draw inside the same sheet. The draft block is still drawn behind it. Reason: the
+popover wiring could not be compiled or clicked through without an app build. What changes it: a person finds the
+sheet too far from the block and a builder who can run the app moves the same `CalendarEventEditorModel` into a
+popover.
+
+**L8. The Command-K "New Event" row waits.** `CommandOverlay` belongs to another track tonight. New Event is in the
+header, the Event menu, the empty-grid menu, a double-click, Return on the slot cursor and Command-Shift-Option-N.
+
+**L9. Where Month differs.** A double-click on a Month event opens the editor; a double-click on an empty Month day, a
+day header or the all-day strip does not add an event yet.
+
 ## Probe results
 
 Not yet run. `-HaloCalendarWriteProbe <absolute file>` is built (1.1) and `CalendarEditing.isAvailable` stays false

@@ -26,6 +26,9 @@ nonisolated enum CalendarAction: Hashable, Sendable {
     case forgetRecordIntent(OccurrenceKey)
     /// Delete the event through `CalendarWriter` (add-calendar-editing 1.13).
     case deleteEvent(OccurrenceKey)
+    /// Open the editor on the event, or on a copy of it (2.2, 5.3).
+    case editEvent(OccurrenceKey)
+    case duplicateEvent(OccurrenceKey)
 }
 
 /// Whether a surface draws an action. A hidden action is absent everywhere at once, never disabled (D19).
@@ -51,10 +54,11 @@ protocol CalendarLinkRouter: AnyObject {
 enum CalendarEventActions {
     /// Local navigation belongs only to the empty-grid context menu.
     enum GridCommand: Int, CaseIterable {
-        case today, date
+        case newEvent, today, date
 
         var title: String {
             switch self {
+            case .newEvent: "New Event"
             case .today: "Go to Today"
             case .date: "Go to Date…"
             }
@@ -62,7 +66,7 @@ enum CalendarEventActions {
     }
 
     enum Command: Int {
-        case join, copyLink, openInCalendar, openDictation, copyDictation, deleteEvent
+        case join, copyLink, openInCalendar, openDictation, copyDictation, deleteEvent, editEvent, duplicateEvent
 
         var title: String {
             switch self {
@@ -72,6 +76,8 @@ enum CalendarEventActions {
             case .openDictation: "Open in Dictations"
             case .copyDictation: "Copy"
             case .deleteEvent: "Delete Event"
+            case .editEvent: "Edit Event"
+            case .duplicateEvent: "Duplicate"
             }
         }
     }
@@ -96,7 +102,9 @@ enum CalendarEventActions {
                 (.join, callLink.map(CalendarAction.join)),
                 (.copyLink, (callLink ?? eventURL).map(CalendarAction.copyLink)),
                 (.openInCalendar, .openInCalendar),
-                // Read-only calendars, birthdays, holidays, suggestions and invitations offer no Delete (D11).
+                // Read-only calendars, birthdays, holidays, suggestions and invitations offer no change (D11).
+                (.editEvent, event.readOnlyReason == nil ? .editEvent(event.key) : nil),
+                (.duplicateEvent, event.readOnlyReason == nil ? .duplicateEvent(event.key) : nil),
                 (.deleteEvent, event.readOnlyReason == nil ? .deleteEvent(event.key) : nil),
             ], router: router)
     }
@@ -162,6 +170,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
     private let library: LibraryWindowModel
     /// Set only in a build that may change calendars; without it Delete Event is not offered anywhere.
     var deleteEvent: ((OccurrenceKey) -> Void)?
+    var editEvent: ((OccurrenceKey) -> Void)?
+    var duplicateEvent: ((OccurrenceKey) -> Void)?
 
     init(workspace: any CalendarWorkspace, pasteboard: NSPasteboard = .general, library: LibraryWindowModel) {
         self.workspace = workspace
@@ -198,6 +208,10 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             .hidden
         case .deleteEvent:
             deleteEvent == nil ? .hidden : .shown(help: "Deletes the event, with Undo")
+        case .editEvent:
+            editEvent == nil ? .hidden : .shown(help: "Opens the event editor")
+        case .duplicateEvent:
+            duplicateEvent == nil ? .hidden : .shown(help: "Starts a new event from this one")
         }
     }
 
@@ -235,6 +249,10 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             return false
         case .deleteEvent(let key):
             deleteEvent?(key)
+        case .editEvent(let key):
+            editEvent?(key)
+        case .duplicateEvent(let key):
+            duplicateEvent?(key)
         }
         return true
     }

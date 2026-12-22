@@ -82,6 +82,8 @@ nonisolated struct EventKitCalendarFields: Hashable, Sendable {
     var allowsContentModifications: Bool
     /// The calendar's color resolved in the light and dark appearances.
     var color: CalendarColor
+    /// From `supportedEventAvailabilities`.
+    var supportedAvailabilities: [CalendarAvailability] = []
 }
 
 /// One event occurrence's EventKit fields, copied. The notes and participants are read separately, only when the

@@ -127,10 +127,12 @@ public struct CalendarInfo: Hashable, Sendable, Identifiable {
     public var color: CalendarColor
     public var isWritable: Bool
     public var kind: Kind
+    /// The Show as values the calendar takes (add-calendar-editing 2.3); empty hides the row and nothing is written.
+    public var supportedAvailabilities: [CalendarAvailability]
 
     public init(
         id: String, title: String, sourceID: String, accountTitle: String, accountType: AccountType,
-        color: CalendarColor, isWritable: Bool, kind: Kind
+        color: CalendarColor, isWritable: Bool, kind: Kind, supportedAvailabilities: [CalendarAvailability] = []
     ) {
         self.id = id
         self.title = title
@@ -140,6 +142,7 @@ public struct CalendarInfo: Hashable, Sendable, Identifiable {
         self.color = color
         self.isWritable = isWritable
         self.kind = kind
+        self.supportedAvailabilities = supportedAvailabilities
     }
 }
 

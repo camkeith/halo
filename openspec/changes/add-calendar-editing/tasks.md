@@ -73,6 +73,8 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - Save is disabled while the end is before the start, with the line "The event ends before it starts."
   - Field style follows the composer rule: no outlines, soft rounded hover fill, the graphite focus ring only for keyboard focus.
 
+  State: built as a sheet (design L7) with `CalendarEventEditorModel`; `CalendarEventEditorTests` covers the model. The row order and the key handling have no test.
+
   Verify: `CalendarEventEditorTests`: row order, Ends follows Starts, the label for iCloud, Google and local accounts, the disabled Save, Return saves and Escape cancels, an invalid URL keeps the text and shows "That link doesn't look right."
 - [ ] 1.11 Open it through `CalendarPopoverController`: add `showEditor(beside:model:)` next to the event popover, with the outside click and keyboard rules from D5 and the nested date popover rule (add-date-picker D6). `CalendarSection.editor` owns the model; `dismissGridPopovers()` hides the popover and keeps it. Draw the draft block with the key from D6 through `pending`. Verify: `CalendarEditorPopoverTests`: an outside click with no changes closes, with changes does not, Tab moves through the text fields, covering the window and uncovering it brings the editor back with its text, a sheet that is cancelled brings it back, leaving Calendar and returning brings it back, closing the window ends it, Escape in the date popover closes only that, the draft block appears and disappears with the editor, focus returns to the grid.
 - [ ] 1.12 Ways in. All call `CalendarSection.newEvent(at: Date?)`:
@@ -80,9 +82,15 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - the Event menu's first item and the Command-K palette command `.calendarNewEvent` (`CommandOverlay.swift`, only in Calendar);
   - double-click on an empty hour (`CalendarEmptySlotTarget.SlotView`), on a day header or the all-day strip (all-day event) and on a Month day; Return on the slot cursor; New Event in the empty-grid context menu (`CalendarEventActions.GridCommand.newEvent`).
 
+  State: built except the Command-K row (design L8) and the Month day, day header and all-day strip double-clicks (L9).
+
+  State: built as a sheet (design L7), with the draft block; `CalendarSectionEditingTests` covers open, save and cancel.
+
   With no place given: the slot cursor, else the next half hour when today is on screen, else 9:00 on the first day on screen. In Year, go to Day on today first. Verify: `CalendarNewEventTests` covers each way in and each default; `CalendarPointerTests` still passes for a single click.
 - [ ] 1.13 Delete: the Delete key in `DayStripScrollView` and Month with an event selected, the Event menu, the block's context menu, a Delete button in the event popover and the Day ledger, and an accessibility action. Add `CalendarAction.deleteEvent(OccurrenceKey)` and `Command.deleteEvent`; the router shows it only for events that can be changed (D11). Verify: `CalendarRouterTests` and `CalendarEventMenuTests`: shown for an own event, absent for a subscribed calendar, birthday, holiday, invitation, dictation and meeting.
 - [ ] 1.14 Shortcuts in `LibraryShortcuts.swift`: change New Event (⌥⇧⌘N) and Delete Event (⌫, view scope) from `.reserved` to `.bound`. Leave ⌘D and the arrows reserved. Update `LibraryShortcutsTests` (the block that expects all seven reserved). Verify: `LibraryShortcutsTests`, `ShortcutCollisionTests`.
+
+  State: Delete is in the popover, the Day ledger, the context and Event menus, the Delete key in Day, Week and Month, and an accessibility action.
 
 ### Settings, words and review
 
@@ -111,6 +119,12 @@ Useful alone: every field of an existing event can be changed.
 - [ ] 2.5 Update the hidden, today and search views through `pending` when the calendar or day changes. Verify: `CalendarPendingTests`: an event moved to a hidden calendar leaves the grid and the toast says so.
 - [ ] 2.6 Snapshots: `calendar-editor-edit`, `-edit-repeating`, `-edit-loading`, `-conflict`, `-deleted`, `calendar-span-question`, `calendar-span-question-split`, `calendar-guests-question`, `calendar-popover-event-edit`. Docs: README, CLAUDE.md, DESIGN.md. Verify: `make snapshots ONLY=calendar-`, then look at every image; `make docs-check`.
 
+  State: Use Newer Version, Keep Mine and the deleted line are built; the model halves are tested.
+
+  State: Show as and the kept "Other alert" row are built. The Calendar menu lists every writable calendar.
+
+  State: Edit is in the popover, menus, double-click and an accessibility action.
+
 ## Slice 3. Drag on the grid
 
 Useful alone: creating, moving and resizing by hand, the way Apple Calendar works.
@@ -132,6 +146,8 @@ Useful alone: events that repeat can be made and changed in Halo.
 - [ ] 4.3 Repeat and End Repeat rows in the editor (End Repeat only when it repeats). On an existing event a repeat change skips the question and applies to the series (D10). On a single event there is no question and Undo removes the repeat. Verify: `CalendarEventEditorTests`, `CalendarWriterTests`.
 - [ ] 4.4 Snapshots: `calendar-editor-repeat`, `-repeat-end`, `-repeat-custom`. Docs: README, CLAUDE.md. Verify: look at every image.
 
+  State: built; model tested.
+
 ## Slice 5. Faster entry
 
 Useful alone: most events can be added without touching a date field.
@@ -142,6 +158,14 @@ Useful alone: most events can be added without touching a date field.
 - [ ] 5.4 Nudges (⌃⌥ arrows; 15 minutes, a day) joined into one save (D18), and the four accessibility actions. For a repeating event the question comes once, after the last press. Verify: `CalendarNudgeTests`: four presses make one write and one Undo step, no effect while VoiceOver runs, Escape before the save cancels.
 - [ ] 5.5 Bind ⌘D and the arrows in `LibraryShortcuts`, and add their five Event menu items (D18), off with no changeable event selected and while a text field has focus; no reserved row for this change remains. Verify: `LibraryShortcutsTests`, `ShortcutCollisionTests`.
 - [ ] 5.6 Snapshots: `calendar-editor-quick`, `calendar-week-nudge`. Docs: README chords, CLAUDE.md, the website line about typing an event. Verify: look at every image; `make site-check`.
+
+  State: built; the rows are bound and the items exist only when `CalendarEditing.isAvailable`.
+
+  State: built; `CalendarSectionEditingTests` covers one write for four presses, VoiceOver and presses that cancel out.
+
+  State: built; no test of its own.
+
+  State: built; the model is tested, the Tab and Return handling is not.
 
 ## Checks a person must do
 

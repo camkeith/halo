@@ -142,6 +142,7 @@ private struct CalendarMonthPill: View {
         .overlay {
             CalendarEventPointerView(anchor: anchor, key: pill.key, hover: { hovered = $0 }) { count in
                 if count == 1 { open(fromPointer: true) }
+                if count == 2, section.canAddEvents, occurrence.readOnlyReason == nil { section.editEvent(pill.key) }
             }
         }
         .focusable(interactions: .edit)
@@ -149,6 +150,13 @@ private struct CalendarMonthPill: View {
         .onKeyPress(keys: [.return, .space]) { press in
             guard press.modifiers.isEmpty else { return .ignored }
             open(fromPointer: false)
+            return .handled
+        }
+        .onKeyPress(keys: [.delete, .deleteForward, KeyEquivalent("\u{7F}")]) { press in
+            guard press.modifiers.isEmpty, section.canAddEvents, occurrence.readOnlyReason == nil else {
+                return .ignored
+            }
+            section.deleteEvent(pill.key)
             return .handled
         }
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in

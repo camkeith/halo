@@ -147,11 +147,17 @@ extension CalendarGridDirection {
             popovers.toggleDictation(id, in: model, calendar: calendar)
             return true
         }
-        return event()
+        if event() { return true }
+        guard model.selection == nil, model.slotCursor != nil, let popovers, popovers.canAddEvents() else {
+            return false
+        }
+        popovers.newEvent()
+        return true
     }
 
     /// Esc: the selection clears and the slot cursor takes its place (D20).
     func escape() -> Bool {
+        if popovers?.cancelNudge() == true { return true }
         if model.focusedMore != nil {
             model.focusedMore = nil
             return true

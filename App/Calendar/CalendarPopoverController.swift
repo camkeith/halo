@@ -69,7 +69,7 @@ extension EnvironmentValues {
 
     func show(
         beside anchor: NSView, reduceMotion: Bool, placementKind: AnchorKind = .block, content: some View,
-        keepOpeningDoubleClick: Bool = false,
+        keepOpeningDoubleClick: Bool = false, openingDoubleClick: (() -> Void)? = nil,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
         handleKey: ((NSEvent) -> Bool)? = nil,
         keyboard: Keyboard? = nil,
@@ -130,7 +130,10 @@ extension EnvironmentValues {
                 stopMonitoring()
             } else if let window, event.window === window {
                 let hitAnchor = outsideClick?(event) == true
-                if keepOpeningDoubleClick, hitAnchor, event.clickCount == 2 { return nil }
+                if keepOpeningDoubleClick, hitAnchor, event.clickCount == 2 {
+                    openingDoubleClick?()
+                    return nil
+                }
                 suppressesAnchorActivation = hitAnchor
                 close(immediately: placementKind == .header || suppressesAnchorActivation)
             }
@@ -319,6 +322,14 @@ extension EnvironmentValues {
 
 /// Serializes Calendar popovers without waiting for a SwiftUI update to dismiss them.
 @MainActor final class CalendarPopoverCoordinator {
+    /// The section's ways into the editor (add-calendar-editing 1.12, 2.2); unset, nothing offers them.
+    var canAddEvents: () -> Bool = { false }
+    var newEvent: () -> Void = {}
+    var editEvent: (OccurrenceKey) -> Void = { _ in }
+    var cancelNudge: () -> Bool = { false }
+    /// VoiceOver's move actions: minutes and days.
+    var moveEvent: (OccurrenceKey, Int, Int) -> Void = { _, _, _ in }
+
     private let presenter: CalendarPopoverController
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
@@ -623,9 +634,17 @@ extension EnvironmentValues {
             model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent,
             currentTime: currentTime, announce: announce, showsEventZone: showsEventZone(),
             width: PopoverStyle.Width.event, close: close)
+        // The swallowed second click of a double-click opens the editor in the details' place (2.2).
+        var editOnDoubleClick: (() -> Void)?
+        if canAddEvents(), event.readOnlyReason == nil {
+            editOnDoubleClick = { [weak self] in
+                self?.dismissEventImmediately()
+                self?.editEvent(event.key)
+            }
+        }
         if presenter.show(
             beside: positioning, reduceMotion: model.reduceMotion, content: content,
-            keepOpeningDoubleClick: period.view == .month || event.isAllDay,
+            keepOpeningDoubleClick: period.view == .month || event.isAllDay, openingDoubleClick: editOnDoubleClick,
             outsideClick: { [weak self] event in
                 guard event.type == .leftMouseDown, let anchor = self?.eventAnchor else { return false }
                 return anchor.bounds.intersection(anchor.visibleRect).contains(
@@ -1397,6 +1416,7 @@ struct CalendarTimedEventInteraction: ViewModifier {
                     .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
             )
             .accessibilityAction(named: Text("Show Event Details")) { activate(target, openDayDetail: true) }
+            .accessibilityActions { changeActions }
             .onAppear { popovers.registerWeekAnchor(anchor, for: event.key) }
             .onChange(of: model.openPopover == target, initial: true) { _, shown in
                 if shown { followMove() }
@@ -1424,6 +1444,18 @@ struct CalendarTimedEventInteraction: ViewModifier {
             }
     }
 
+    /// What a pointer or a chord can do to the block, for VoiceOver (D18); nothing when it cannot be changed.
+    @ViewBuilder private var changeActions: some View {
+        if popovers.canAddEvents(), event.readOnlyReason == nil {
+            Button("Edit Event") { popovers.editEvent(event.key) }
+            Button("Delete Event") { popovers.performBlockAction(.deleteEvent, for: event.key, in: model) }
+            Button("Move Earlier") { popovers.moveEvent(event.key, -15, 0) }
+            Button("Move Later") { popovers.moveEvent(event.key, 15, 0) }
+            Button("Move a Day Back") { popovers.moveEvent(event.key, 0, -1) }
+            Button("Move a Day On") { popovers.moveEvent(event.key, 0, 1) }
+        }
+    }
+
     private func followMove() {
         guard model.openPopover == .event(event.key) else { return }
         // Let the replacement anchor finish mounting and lay out before reading its visible rect.
@@ -1436,6 +1468,11 @@ struct CalendarTimedEventInteraction: ViewModifier {
     private func activate(_ target: CalendarObjectKey, fromPointer: Bool = false, openDayDetail: Bool = false) {
         guard model.occurrences[event.key] != nil else { return }
         select(target)
+        // A double-click edits an event that can be changed (D5); VoiceOver's Show Event Details keeps the details.
+        if fromPointer, openDayDetail, popovers.canAddEvents(), event.readOnlyReason == nil {
+            popovers.editEvent(event.key)
+            return
+        }
         if model.period.view == .day {
             if openDayDetail {
                 popovers.focusDayLedger(in: model)
@@ -1582,6 +1619,7 @@ struct CalendarEventPopoverView: View {
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            changeActions
             VStack(alignment: .trailing, spacing: HaloTokens.Spacing.sm) {
                 // All four buttons are wider than the popover, so Join and Close get their own row.
                 if joinIsShown && meetingIsShown {
@@ -1628,6 +1666,34 @@ struct CalendarEventPopoverView: View {
             guard let confirmation else { return }
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled, copyConfirmation == confirmation { copyConfirmation = nil }
+        }
+    }
+
+    /// Edit and Delete, only for an event that can be changed, in a build that may change calendars.
+    @ViewBuilder private var changeActions: some View {
+        if model.service.access == .fullAccess, !isDeleted, movedEvent == nil, let event = currentEvent,
+            event.readOnlyReason == nil, let router, router.availability(.editEvent(event.key)).isShown
+        {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                changeButton("Edit", .editEvent(event.key), of: event.key, router: router)
+                changeButton("Delete", .deleteEvent(event.key), of: event.key, router: router)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func changeButton(
+        _ title: String, _ action: CalendarAction, of key: OccurrenceKey, router: any CalendarLinkRouter
+    ) -> some View {
+        if case .shown(let help) = router.availability(action) {
+            CalendarDetailActionButton(title: title, help: help) {
+                Task { @MainActor in
+                    guard isPresenting(key) else { return }
+                    if case .week = source { close() }
+                    await router.perform(action)
+                }
+            }
+            .fixedSize()
         }
     }
 

@@ -24,7 +24,8 @@ nonisolated enum CalendarEventMapper {
         }
         return CalendarInfo(
             id: fields.id, title: fields.title, sourceID: fields.sourceID, accountTitle: fields.sourceTitle,
-            accountType: account, color: fields.color, isWritable: fields.allowsContentModifications, kind: kind)
+            accountType: account, color: fields.color, isWritable: fields.allowsContentModifications, kind: kind,
+            supportedAvailabilities: fields.supportedAvailabilities)
     }
 
     /// The occurrence key (D9, review E4): the item id plus the occurrence date for a repeating or detached event, the

@@ -91,12 +91,13 @@ extension CalendarHaloKind {
 /// trailing the hidden button, the time zone menu and the view segments. The view draws from this list, so the
 /// VoiceOver order is the visual order.
 nonisolated enum CalendarHeaderItem: Hashable, Sendable {
-    case previous, today, next, title, hidden, timeZone, views
+    case previous, today, next, title, hidden, timeZone, newEvent, views
 
-    static func items(hiddenShown: Bool, timeZoneShown: Bool) -> [CalendarHeaderItem] {
+    static func items(hiddenShown: Bool, timeZoneShown: Bool, newEventShown: Bool = false) -> [CalendarHeaderItem] {
         var items: [CalendarHeaderItem] = [.previous, .today, .next, .title]
         if hiddenShown { items.append(.hidden) }
         if timeZoneShown { items.append(.timeZone) }
+        if newEventShown { items.append(.newEvent) }
         items.append(.views)
         return items
     }
@@ -137,7 +138,7 @@ struct CalendarSectionHeader: View {
     var body: some View {
         let items = CalendarHeaderItem.items(
             hiddenShown: section.hiddenLabel != nil || section.hiddenListRows != nil,
-            timeZoneShown: section.settings.timeZoneSupport)
+            timeZoneShown: section.settings.timeZoneSupport, newEventShown: section.canAddEvents)
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 ForEach(items, id: \.self) { item in
@@ -229,6 +230,15 @@ struct CalendarSectionHeader: View {
             .controlSize(.small)
             .fixedSize()
             .help("Time zone")
+        case .newEvent:
+            Button {
+                section.newEvent()
+            } label: {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.borderless)
+            .help("New Event (\u{2325}\u{21E7}\u{2318}N)")
+            .accessibilityLabel("New Event")
         case .views:
             Picker("View", selection: Binding(get: { section.model.period.view }, set: { section.showView($0) })) {
                 ForEach(CalendarViewKind.allCases, id: \.self) { kind in

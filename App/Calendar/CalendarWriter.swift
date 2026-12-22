@@ -22,8 +22,8 @@ nonisolated enum CalendarEditAnswer: Sendable {
 /// One toast; the words come only from `CalendarToastCopy`.
 struct CalendarToast {
     var title: String
-    var detail: String?
-    var undo: (() -> Void)?
+    var detail: String? = nil
+    var undo: (() -> Void)? = nil
 }
 
 /// How a save ended, for the editor (D14).
@@ -485,6 +485,31 @@ struct CalendarWriterEnvironment {
                 _ = fail(error, action: .undo)
             }
         }
+    }
+
+    // MARK: Drawing
+
+    /// The editor's unsaved event as a block (D6).
+    func draftBlock(_ draft: CalendarEventDraft) -> CalendarOccurrence {
+        optimistic(stored(draft), key: CalendarPendingOverlay.draftKey)
+    }
+
+    /// The block of an event moved on the grid and not yet saved.
+    func block(_ occurrence: CalendarOccurrence, shownAs draft: CalendarEventDraft) -> CalendarOccurrence {
+        let time = stored(draft)
+        var target = CalendarEventDraft(occurrence: occurrence)
+        target.start = time.start
+        target.end = time.end
+        return self.occurrence(occurrence, updatedTo: target)
+    }
+
+    /// `occurrence` with the values the calendar holds now, after a conflict (D14).
+    func occurrence(_ occurrence: CalendarOccurrence, updatedTo newer: CalendarEventDraft) -> CalendarOccurrence {
+        var value = occurrence
+        apply(CalendarEventChange(from: CalendarEventDraft(occurrence: occurrence), to: newer), to: &value)
+        value.availability = newer.availability
+        value.recurrence = newer.recurrence
+        return value
     }
 
     // MARK: Private

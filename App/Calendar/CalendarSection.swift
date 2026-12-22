@@ -78,6 +78,14 @@ import SwiftUI
         popovers.viewKey = { [weak self] in self?.handleViewKey($0) == true }
         popovers.monthAnchor = { [weak self] in self?.monthPill($0)?.anchor.view }
         popovers.focusMonthPill = { [weak self] in self?.focusMonthPill($0) }
+        popovers.canAddEvents = { [weak self] in self?.canAddEvents ?? false }
+        popovers.newEvent = { [weak self] in self?.newEvent() }
+        popovers.editEvent = { [weak self] in self?.editEvent($0) }
+        popovers.cancelNudge = { [weak self] in self?.cancelNudge() ?? false }
+        popovers.moveEvent = { [weak self] key, minutes, days in
+            self?.model.selection = .event(key)
+            self?.nudgeSelection(minutes: minutes, days: days, fromKeyboard: false)
+        }
         popovers.showsEventZone = { [weak self] in self?.settings.timeZoneSupport ?? false }
         updateTodayInterval()
         let ticks = clock.ticks()
@@ -350,6 +358,7 @@ import SwiftUI
     @ObservationIgnored private(set) lazy var writer = CalendarWriter(
         service: model.service,
         environment: CalendarWriterEnvironment(
+            isAvailable: { [weak self] in self?.isEditingAvailable() ?? false },
             isAllowed: { [weak self] in self?.settings.editing ?? false },
             allow: { [weak self] in self?.update { $0.editing = true } },
             undoManager: { [weak self] in self?.undoManager() },
@@ -364,10 +373,283 @@ import SwiftUI
         Task { await writer.delete(occurrence) }
     }
 
+    // MARK: Editor
+
+    /// The event being typed. It outlives the sheet, so a cancelled question brings it back.
+    private(set) var editor: CalendarEventEditorModel?
+    /// `CalendarEditing.isAvailable`; tests replace it before the writer is made.
+    @ObservationIgnored var isEditingAvailable: () -> Bool = { CalendarEditing.isAvailable }
+    @ObservationIgnored private var openingEditor = false
+    @ObservationIgnored private var nudge: CalendarNudge?
+    @ObservationIgnored var nudgeDelay = Duration.milliseconds(600)
+    /// While VoiceOver runs, Control-Option is its own chord and the nudges do nothing (D18).
+    @ObservationIgnored var isVoiceOverRunning: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
+
+    /// The editor or a question is up.
+    var showsSheet: Bool { writer.prompt != nil || editor != nil }
+
+    var canAddEvents: Bool { isEditingAvailable() && model.service.access == .fullAccess }
+
+    /// The selected event when this build may change it.
+    var changeableSelection: CalendarOccurrence? {
+        guard canAddEvents, !searching, editor == nil, case .event(let key)? = model.openPopover ?? model.selection,
+            let occurrence = model.occurrences[key], occurrence.readOnlyReason == nil
+        else { return nil }
+        return occurrence
+    }
+
+    private var writableCalendars: [CalendarInfo] {
+        model.service.calendars.filter { $0.isWritable && $0.kind == .standard }
+    }
+
+    /// Every way to add an event ends here (1.12). `date`: the clicked slot or day; nil picks the slot cursor, else
+    /// the next half hour when today is on screen, else 9 AM on the first day on screen.
+    func newEvent(at date: Date? = nil, allDay: Bool = false) {
+        guard canAddEvents, editor == nil, !openingEditor else { return }
+        if model.period.view == .year { show(.day, containing: date ?? now) }
+        let (start, end) = newEventTimes(at: date, allDay: allDay)
+        openingEditor = true
+        Task {
+            defer { openingEditor = false }
+            guard await writer.ensureAllowed() else { return }
+            guard let calendarID = await newEventCalendarID() else { return }
+            popovers.dismissGridPopovers()
+            model.openPopover = nil
+            present(
+                .new,
+                draft: CalendarEventDraft(
+                    calendarID: calendarID, start: start, end: end, isAllDay: allDay,
+                    timeZone: allDay ? nil : calendar.timeZone))
+        }
+    }
+
+    private func newEventTimes(at date: Date?, allDay: Bool) -> (Date, Date) {
+        let calendar = self.calendar
+        let days = visibleDays
+        let today =
+            days.isEmpty
+            ? model.period.interval.contains(now) : days.contains { calendar.isDate($0, inSameDayAs: now) }
+        let first = days.first ?? model.period.interval.start
+        if allDay {
+            let day = calendar.startOfDay(for: date ?? model.slotCursor ?? (today ? now : first))
+            return (day, calendar.date(byAdding: .day, value: 1, to: day) ?? day)
+        }
+        if let slot = date ?? model.slotCursor {
+            return (slot, slot.addingTimeInterval(Double(CalendarWriteTimes.defaultMinutes) * 60))
+        }
+        if today {
+            let interval = CalendarWriteTimes.newEvent(at: now, calendar: calendar)
+            return (interval.start, interval.end)
+        }
+        let nine = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: first) ?? first
+        return (nine, nine.addingTimeInterval(Double(CalendarWriteTimes.defaultMinutes) * 60))
+    }
+
+    /// The Mac's default calendar when it can be written, else the first that can; says so when none can (D16).
+    private func newEventCalendarID() async -> String? {
+        let id = await model.service.store.defaultCalendarID()
+        guard let id, !writableCalendars.isEmpty else {
+            postCalendarToast(CalendarToast(title: CalendarToastCopy.noneWritable))
+            return nil
+        }
+        return id
+    }
+
+    /// Opens the editor on an existing event. Notes and alerts follow; Save waits for them.
+    func editEvent(_ key: OccurrenceKey) {
+        guard let occurrence = eventToCopyOrChange(key) else { return }
+        openingEditor = true
+        Task {
+            defer { openingEditor = false }
+            guard await writer.ensureAllowed() else { return }
+            popovers.dismissGridPopovers()
+            model.openPopover = nil
+            let editorModel = present(.existing(occurrence), draft: shownDraft(occurrence))
+            editorModel.isLoadingDetail = true
+            if let read = await model.service.detail(for: occurrence, presentation: nil) {
+                editorModel.loaded(notes: read.notes, alerts: read.alerts)
+            } else {
+                editorModel.isLoadingDetail = false
+                editorModel.isGone = true
+            }
+        }
+    }
+
+    /// A copy at the same time as an unsaved new event: no guests and no repeat (5.3).
+    func duplicateEvent(_ key: OccurrenceKey) {
+        guard let occurrence = eventToCopyOrChange(key) else { return }
+        openingEditor = true
+        Task {
+            defer { openingEditor = false }
+            guard await writer.ensureAllowed() else { return }
+            let read = await model.service.detail(for: occurrence, presentation: nil)
+            var copy = shownDraft(occurrence)
+            copy.recurrence = nil
+            copy.notes = CalendarEventDraft.text(read?.notes)
+            copy.alerts = read?.alerts ?? []
+            if !writableCalendars.contains(where: { $0.id == copy.calendarID }) {
+                guard let id = await newEventCalendarID() else { return }
+                copy.calendarID = id
+            }
+            popovers.dismissGridPopovers()
+            model.openPopover = nil
+            present(.new, draft: copy)
+        }
+    }
+
+    private func eventToCopyOrChange(_ key: OccurrenceKey) -> CalendarOccurrence? {
+        guard canAddEvents, editor == nil, !openingEditor, let occurrence = model.occurrences[key],
+            occurrence.readOnlyReason == nil
+        else { return nil }
+        return occurrence
+    }
+
+    private func shownDraft(_ occurrence: CalendarOccurrence) -> CalendarEventDraft {
+        CalendarEventDraft(occurrence: CalendarWeekGrid.project(occurrence, to: displayZone))
+    }
+
+    @discardableResult private func present(_ target: CalendarEditorTarget, draft: CalendarEventDraft)
+        -> CalendarEventEditorModel
+    {
+        let moment = now
+        let editorModel = CalendarEventEditorModel(
+            target: target, draft: draft, calendars: writableCalendars,
+            hiddenCalendarIDs: model.service.hiddenCalendarIDs, calendar: calendar, now: { moment })
+        editorModel.onChange = { [weak self] in self?.drawDraft() }
+        editor = editorModel
+        drawDraft()
+        return editorModel
+    }
+
+    /// The new event follows the fields on the grid while they change (D6).
+    private func drawDraft() {
+        let block: CalendarOccurrence? =
+            if let editor, editor.isNew, !editor.isSaving {
+                writer.draftBlock(editor.result)
+            } else {
+                nil
+            }
+        model.service.updatePending {
+            if let block {
+                $0.set(.init(value: block, after: CalendarPendingOverlay.writing), for: CalendarPendingOverlay.draftKey)
+            } else {
+                $0.discard(CalendarPendingOverlay.draftKey)
+            }
+        }
+    }
+
+    func saveEditor() {
+        guard let current = editor, current.canSave else { return }
+        let draft = current.result
+        current.isSaving = true
+        // The writer draws its own block for a new event.
+        drawDraft()
+        Task {
+            switch current.target {
+            case .new:
+                finishEditor(current, await writer.create(draft))
+            case .existing(let occurrence):
+                finishEditor(current, await writer.save(occurrence, from: current.base, to: draft))
+            }
+        }
+    }
+
+    func deleteFromEditor() {
+        guard let current = editor, !current.isSaving, case .existing(let occurrence) = current.target else { return }
+        current.isSaving = true
+        Task { finishEditor(current, await writer.delete(occurrence)) }
+    }
+
+    private func finishEditor(_ current: CalendarEventEditorModel, _ outcome: CalendarSaveOutcome) {
+        guard editor === current else { return }
+        current.isSaving = false
+        switch outcome {
+        case .saved, .failed(.accessLost): closeEditor()
+        case .failed(.changedElsewhere(let newer)): current.conflicted(with: newer)
+        case .failed(.gone): current.isGone = true
+        case .cancelled, .failed: drawDraft()
+        }
+    }
+
+    /// Use Newer Version and Keep Mine (D14). `newer` is as stored; the occurrence takes it so the next save compares
+    /// with what the calendar holds now.
+    func resolveConflict(keepingMine: Bool) {
+        guard let current = editor, let newer = current.conflict, case .existing(let occurrence) = current.target
+        else { return }
+        let updated = writer.occurrence(occurrence, updatedTo: newer)
+        var shown = CalendarEventDraft(occurrence: CalendarWeekGrid.project(updated, to: displayZone))
+        shown.notes = newer.notes
+        shown.alerts = newer.alerts
+        if keepingMine {
+            current.keepMine(over: shown, occurrence: updated)
+            saveEditor()
+        } else {
+            current.useNewer(shown, occurrence: updated)
+        }
+    }
+
+    /// Cancel, Escape or Close: the typed event goes.
+    func closeEditor() {
+        guard editor != nil else { return }
+        editor = nil
+        drawDraft()
+    }
+
+    // MARK: Nudges
+
+    /// ⌃⌥ arrows: the block moves at once and one save follows the last press (D18, 5.4).
+    func nudgeSelection(minutes: Int = 0, days: Int = 0, fromKeyboard: Bool = true) {
+        guard !fromKeyboard || !isVoiceOverRunning() else { return }
+        var next: CalendarNudge
+        if let nudge {
+            next = nudge
+            next.timer.cancel()
+        } else {
+            guard let occurrence = changeableSelection else { return }
+            let shown = shownDraft(occurrence)
+            next = CalendarNudge(occurrence: occurrence, from: shown, to: shown)
+        }
+        next.to = CalendarDragMath.move(next.to, byMinutes: minutes, days: days, calendar: calendar)
+        let block = writer.block(next.occurrence, shownAs: next.to)
+        model.service.updatePending {
+            $0.set(
+                .init(original: next.occurrence, value: block, after: CalendarPendingOverlay.writing),
+                for: next.occurrence.key)
+        }
+        let delay = nudgeDelay
+        next.timer = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            await self?.saveNudge()
+        }
+        nudge = next
+    }
+
+    func saveNudge() async {
+        guard let pending = nudge else { return }
+        nudge = nil
+        pending.timer.cancel()
+        let outcome = await writer.save(pending.occurrence, from: pending.from, to: pending.to, moved: true)
+        // Presses that cancelled out write nothing, so no write will settle the drawn block.
+        if outcome != .saved || pending.from == pending.to {
+            model.service.updatePending { $0.discard(pending.occurrence.key) }
+        }
+    }
+
+    /// Escape before the save.
+    func cancelNudge() -> Bool {
+        guard let pending = nudge else { return false }
+        nudge = nil
+        pending.timer.cancel()
+        model.service.updatePending { $0.discard(pending.occurrence.key) }
+        return true
+    }
+
     /// The window closes or editing is turned off: write what is waiting, then take the entries out of Undo, so
     /// Undo cannot write afterwards.
     func finishChanges() {
+        closeEditor()
         Task {
+            await saveNudge()
             await writer.flush()
             writer.clearUndo()
         }
@@ -839,6 +1121,14 @@ import SwiftUI
     }
 }
 
+/// Arrow presses not yet saved: the event, what it was and where it is drawn now.
+struct CalendarNudge {
+    let occurrence: CalendarOccurrence
+    let from: CalendarEventDraft
+    var to: CalendarEventDraft
+    var timer: Task<Void, Never> = Task {}
+}
+
 /// A drawn Month pill: where its popover points, how it opens and how it takes keyboard focus.
 struct CalendarMonthPillAction {
     let anchor: CalendarAnchor
@@ -889,8 +1179,17 @@ struct CalendarSectionView: View {
             .background(HaloTokens.Color.ground.color)
         }
         .background { ColumnGround() }
-        .sheet(item: prompt) { prompt in
-            CalendarEditPromptView(question: CalendarEditQuestion(prompt)) { section.writer.answer($0) }
+        .sheet(isPresented: sheet) {
+            // A question asked while saving replaces the editor inside the same sheet, so neither is lost.
+            if let prompt = section.writer.prompt {
+                CalendarEditPromptView(question: CalendarEditQuestion(prompt)) { section.writer.answer($0) }
+            } else if let editor = section.editor {
+                CalendarEventEditorView(
+                    model: editor, save: { section.saveEditor() }, cancel: { section.closeEditor() },
+                    delete: editor.isNew ? nil : { section.deleteFromEditor() },
+                    useNewer: { section.resolveConflict(keepingMine: false) },
+                    keepMine: { section.resolveConflict(keepingMine: true) })
+            }
         }
         .onAppear { section.viewAppeared(mount) }
         .onDisappear { section.viewDisappeared(mount) }
@@ -900,12 +1199,12 @@ struct CalendarSectionView: View {
         }
     }
 
-    /// Dismissing the sheet any other way answers Cancel.
-    private var prompt: Binding<CalendarEditPrompt?> {
+    /// Dismissing a question any other way answers Cancel. The editor closes only through its own buttons.
+    private var sheet: Binding<Bool> {
         Binding(
-            get: { section.writer.prompt },
-            set: { value in
-                if value == nil, section.writer.prompt != nil { section.writer.answer(.cancel) }
+            get: { section.showsSheet },
+            set: { shown in
+                if !shown, section.writer.prompt != nil { section.writer.answer(.cancel) }
             })
     }
 

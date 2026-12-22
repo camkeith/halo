@@ -9,6 +9,7 @@ nonisolated enum CalendarToastCopy {
     static let moved = "Event moved"
     static let deleted = "Event deleted"
     static let undo = "Undo"
+    static let noneWritable = "None of your calendars can be changed in Halo."
 
     /// Why nothing happened. `undoing` changes only the sentence for an event edited elsewhere.
     static func failure(_ error: CalendarWriteError, undoing: Bool) -> String {

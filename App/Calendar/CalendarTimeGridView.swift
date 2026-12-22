@@ -196,7 +196,8 @@ struct CalendarDayColumnView: View {
                 CalendarEmptySlotTarget(
                     placeSlot: { y in
                         placeSlot(at: y, on: day.date, hourHeight: grid.layout.hourHeight, calendar: calendar)
-                    }, goToToday: context.goToToday, openPeriodPicker: context.openPeriodPicker)
+                    }, goToToday: context.goToToday, openPeriodPicker: context.openPeriodPicker,
+                    newEvent: context.popovers.canAddEvents() ? context.popovers.newEvent : nil)
             }
             if context.model.selection == nil, context.model.focusedMore == nil, let slot = context.model.slotCursor,
                 calendar.isDate(slot, inSameDayAs: day.date)
@@ -426,6 +427,8 @@ struct CalendarEmptySlotTarget: NSViewRepresentable {
     let placeSlot: (CGFloat) -> Void
     let goToToday: (() -> Void)?
     let openPeriodPicker: (() -> Void)?
+    /// Nil in a build or state that cannot add events: no menu item, and a double-click only places the slot.
+    var newEvent: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> SlotView { SlotView() }
 
@@ -433,12 +436,14 @@ struct CalendarEmptySlotTarget: NSViewRepresentable {
         view.placeSlot = placeSlot
         view.goToToday = goToToday
         view.openPeriodPicker = openPeriodPicker
+        view.newEvent = newEvent
     }
 
     final class SlotView: NSView {
         var placeSlot: ((CGFloat) -> Void)?
         var goToToday: (() -> Void)?
         var openPeriodPicker: (() -> Void)?
+        var newEvent: (() -> Void)?
         override var isFlipped: Bool { true }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -446,8 +451,8 @@ struct CalendarEmptySlotTarget: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             if event.modifierFlags.contains(.control) {
                 if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
-            } else {
-                selectSlot(for: event)
+            } else if selectSlot(for: event), event.clickCount == 2 {
+                newEvent?()
             }
         }
 
@@ -472,6 +477,7 @@ struct CalendarEmptySlotTarget: NSViewRepresentable {
 
         private func handler(for command: CalendarEventActions.GridCommand) -> (() -> Void)? {
             switch command {
+            case .newEvent: newEvent
             case .today: goToToday
             case .date: openPeriodPicker
             }

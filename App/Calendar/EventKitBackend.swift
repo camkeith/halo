@@ -135,7 +135,15 @@ nonisolated final class EventKitBackend: CalendarGraphBackend, @unchecked Sendab
             id: calendar.calendarIdentifier, title: calendar.title, sourceID: calendar.source?.sourceIdentifier ?? "",
             sourceTitle: calendar.source?.title ?? "", sourceType: sourceType, type: type,
             isSubscribed: calendar.isSubscribed, allowsContentModifications: calendar.allowsContentModifications,
-            color: CalendarColor(light: rgba(color, .aqua), dark: rgba(color, .darkAqua)))
+            color: CalendarColor(light: rgba(color, .aqua), dark: rgba(color, .darkAqua)),
+            supportedAvailabilities: supportedAvailabilities(calendar.supportedEventAvailabilities))
+    }
+
+    private static func supportedAvailabilities(_ mask: EKCalendarEventAvailabilityMask) -> [CalendarAvailability] {
+        let values: [(EKCalendarEventAvailabilityMask, CalendarAvailability)] = [
+            (.busy, .busy), (.free, .free), (.tentative, .tentative), (.unavailable, .unavailable),
+        ]
+        return values.compactMap { mask.contains($0.0) ? $0.1 : nil }
     }
 
     /// The color's sRGB components as drawn in `appearance` (a calendar color may be dynamic).
