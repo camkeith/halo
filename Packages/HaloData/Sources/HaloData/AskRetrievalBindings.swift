@@ -36,6 +36,35 @@ extension LocalStore {
         }
     }
 
+    /// `open_item` reads a whole note or meeting without the index (add-agent-tools D8). Its current indexed chunks
+    /// become inputs of the reply, so Delete Now, Redact and Trash reach the reply as they reach a passage found by
+    /// search. Call it before the text joins the prompt. False when the item has no current chunk yet: nothing was
+    /// recorded, so its text must not be read.
+    public func registerAskOpenedItem(replyID: String, kind: String, itemID: String) async throws -> Bool {
+        guard kind == "note" || kind == "meeting" else { throw StoreError.invalidChat }
+        return try await exclusive {
+            try await self.write { db in
+                try AskStore.requireMeetingInputs(replyID, db)
+                guard
+                    try Int.fetchOne(
+                        db, sql: "SELECT 1 FROM ask_reply WHERE id=? AND state IN ('waiting','writing')",
+                        arguments: [replyID]) == 1
+                else { throw StoreError.invalidChat }
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO ask_reply_retrieval_input
+                        SELECT ?, id FROM retrieval_chunk WHERE kind=? AND source_id=? AND valid_until IS NULL
+                        """, arguments: [replyID, kind, itemID])
+                return try Bool.fetchOne(
+                    db,
+                    sql: """
+                        SELECT EXISTS(SELECT 1 FROM retrieval_chunk
+                          WHERE kind=? AND source_id=? AND valid_until IS NULL)
+                        """, arguments: [kind, itemID]) ?? false
+            }
+        }
+    }
+
     /// Resolve a number only in the reply that owns it, rechecking source eligibility on each open.
     public func askRetrievalCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
         let session = vaultExportSession

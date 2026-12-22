@@ -194,7 +194,7 @@ import Testing
         rig.settings.consentReminder = false
         rig.coordinator.onToast = { _, toast in center.postToast(toast) }
         rig.coordinator.onRetireToast = { center.retireToast(key: $0) }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         await rig.coordinator.stop(reason: .silence)
 

@@ -240,7 +240,8 @@ public struct CommandPanelView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             let lines =
-                CommandPanelState.lines(state.warnings, kind: state.kind) + [state.refusal?.text].compactMap(\.self)
+                CommandPanelState.lines(state.warnings, kind: state.kind, inNote: state.inNote)
+                + [state.refusal?.text].compactMap(\.self)
             if !lines.isEmpty {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in warning(line) }

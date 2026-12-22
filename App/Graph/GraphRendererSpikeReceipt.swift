@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloPlatform
 
     /// One bounded, standalone display check of the signed spike window.
     enum GraphRendererSpikeReceipt {
@@ -77,7 +78,7 @@
                     HaloLog.ui.error("graph renderer spike receipt failed")
                 }
                 canvas.setActive(false)
-                NSApp.terminate(nil)
+                Relaunch.terminate()
             }
         }
     }

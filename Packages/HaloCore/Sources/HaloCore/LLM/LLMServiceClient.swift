@@ -9,7 +9,8 @@ import os
 ///
 /// The dictation guard never launches the service: `setGuard(held:)` only stores the state unless a connection
 /// opened for another call is live. Every new connection sends the stored state as its first message, and while
-/// the guard is held and the connection is live the client re-sends it every 20 s as a heartbeat.
+/// the guard is held and the connection is live the client re-sends it every 20 s as a heartbeat. The count of removed
+/// texts is stored the same way and follows the guard on a new connection.
 public actor LLMServiceClient {
     /// Waits for a duration; tests inject a manual clock.
     public typealias Sleep = @Sendable (Duration) async throws -> Void
@@ -36,6 +37,8 @@ public actor LLMServiceClient {
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
+    /// The highest count `textRemoved(count:)` was given.
+    private var removals = 0
 
     /// How long the service may take to confirm that it dropped what it kept.
     static let removalLimit: Duration = .seconds(5)
@@ -177,10 +180,12 @@ public actor LLMServiceClient {
 
     /// Tells the service that text it may have read was removed or hidden, so that it drops every prompt state it keeps
     /// (speed-up-answers D6). `count` is how many removals there have been. Returns when nothing is kept any more. A
-    /// service that is not running keeps nothing and is not launched. One that does not confirm gets the signal again,
-    /// then `unload`, and at last loses its connection, at whose end it drops everything. Cancelling the caller
-    /// changes nothing.
+    /// service that is not running keeps nothing and is not launched; the next connection tells it the count before any
+    /// question, because a question that read the library before the removal may be the one that starts it. A service
+    /// that does not confirm gets the signal again, then `unload`, and at last loses its connection, at whose end it
+    /// drops everything. Cancelling the caller changes nothing.
     public func textRemoved(count: Int) async {
+        removals = max(removals, count)
         guard let id = transport?.id else { return }
         await Task {
             for attempt in 1...2 {
@@ -196,8 +201,8 @@ public actor LLMServiceClient {
     }
 
     /// Whether the service confirms the call in time, or the connection is gone and the service's memory with it. The
-    /// call itself cannot be cancelled, so it goes on alone after the limit.
-    private func confirms(
+    /// call itself cannot be cancelled, so it goes on alone after the limit. Internal for the tests.
+    func confirms(
         on id: UUID, _ send: @escaping @Sendable (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async -> Bool {
         let (answers, answer) = AsyncStream<Bool>.makeStream()
@@ -320,7 +325,7 @@ public actor LLMServiceClient {
         connection.remoteObjectProxy as? any HaloLLMServiceXPC
     }
 
-    /// Opens a connection when none is live; its first message is the stored guard state.
+    /// Opens a connection when none is live; its first messages are the stored guard state and the count of removals.
     private func activeTransport() -> XPCConnection.Transport {
         if let transport { return transport }
         let transport = XPCConnection.open(
@@ -333,6 +338,8 @@ public actor LLMServiceClient {
             })
         self.transport = transport
         Self.proxy(transport.connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
+        // A count that comes after a question of this connection does its work too: it drops what the question kept.
+        if removals > 0 { Self.proxy(transport.connection)?.textRemoved(count: removals) { _ in } }
         restartHeartbeat()
         return transport
     }

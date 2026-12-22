@@ -23,6 +23,9 @@ BUILD_SETTING = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(?:\[[^\]\n]+\])*=(.*)")
 # The sandboxed store edition's actions and the one configuration each may build (add-macos-testflight).
 STORE_CONFIGURATIONS = {"store-build": "AppStoreDebug", "store-archive": "AppStore"}
 STORE_CONDITION = "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_APP_STORE"
+# What ships leaves out MLX's debug checks: exactly this and nothing else of the setting (speed-up-answers D9).
+DEFINITIONS = "GCC_PREPROCESSOR_DEFINITIONS"
+SHIPPED_DEFINITIONS = "$(inherited) NDEBUG=1"
 # The signer cleanup and compiler receipts refer to the standard DerivedData layout.
 OUTPUT_SETTINGS = {
     "OBJROOT", "SYMROOT", "BUILD_ROOT", "BUILD_DIR", "PROJECT_TEMP_ROOT", "PROJECT_TEMP_DIR", "CONFIGURATION_TEMP_DIR",
@@ -144,6 +147,9 @@ def validate_flags(action, configuration, derived, flags):
         require(configuration == STORE_CONFIGURATIONS[action], "unexpected store edition configuration")
         # Packages see the edition only from here; without it they would link the Accessibility API.
         require(flags.count(STORE_CONDITION) == 1, "missing the store edition condition")
+    if configuration in ("Release", "AppStore"):
+        require([flag for flag in flags if flag.startswith(DEFINITIONS)] == [f"{DEFINITIONS}={SHIPPED_DEFINITIONS}"],
+                f"a shipping build needs exactly {DEFINITIONS}={SHIPPED_DEFINITIONS}")
     required = {"-derivedDataPath": derived, "-configuration": configuration, "-project": "Halo.xcodeproj",
                 "-scheme": "HaloAppStore" if store else "Halo", "-destination": "platform=macOS,arch=arm64"}
     switches = {"-quiet", "-verbose", "-parallelizeTargets", "-showBuildTimingSummary"}
@@ -184,6 +190,8 @@ def validate_fixture(action, configuration, derived, flags):
     required = {"CODE_SIGN_IDENTITY": "-", "CODE_SIGN_STYLE": "Manual"} if hosted else {"CODE_SIGNING_ALLOWED": "NO"}
     if archive:
         required.update(ARCHS="arm64", OTHER_SWIFT_FLAGS="$(inherited) -DHALO_DISTRIBUTION")
+    if configuration != "Debug":
+        required[DEFINITIONS] = SHIPPED_DEFINITIONS
     # Accept the reviewed fixture arguments only. An xcconfig or a second setting could replace the policy.
     options = {"-project", "-scheme", "-configuration", "-destination", "-derivedDataPath",
                "-packageAuthorizationProvider", "-jobs"}

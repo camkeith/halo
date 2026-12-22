@@ -113,6 +113,37 @@ import Testing
         #expect(MemoryPolicy.cacheLimit(memoryBytes: 64 * gibibyte) == 1 << 30)
     }
 
+    @Test func commandBuffersAreShortOnlyOnSmallMacs() {
+        let gibibyte = HardwareModelTiers.gibibyte
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 8 * gibibyte) == 10)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 16 * gibibyte) == 10)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 24 * gibibyte - 1) == 10)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 24 * gibibyte) == nil)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 32 * gibibyte) == nil)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 64 * gibibyte) == nil)
+    }
+
+    /// MLX reads `MLX_MAX_OPS_PER_BUFFER` on its first GPU operation and keeps that value for the process, so
+    /// `apply` must set it before any MLX call and the service must call `apply` first (speed-up-answers 3.2).
+    @Test func theServiceSetsTheBufferLengthBeforeMLXStarts() throws {
+        let root = (0..<5).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let policy = try String(
+            contentsOf: root.appending(path: "Packages/HaloML/Sources/HaloLLMEngine/MemoryPolicy.swift"),
+            encoding: .utf8)
+        let body = try #require(policy.range(of: "public static func apply(memoryBytes: UInt64) {"))
+        let lines = policy[body.upperBound...].split(separator: "\n", omittingEmptySubsequences: false)
+        let variable = try #require(lines.firstIndex { $0.contains("MLX_MAX_OPS_PER_BUFFER") })
+        let limit = try #require(lines.firstIndex { $0.contains("Memory.cacheLimit") })
+        #expect(variable < limit)
+
+        let main = try String(contentsOf: root.appending(path: "Services/HaloLLM/main.swift"), encoding: .utf8)
+        let statements = main.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        let applies = try #require(statements.firstIndex { $0.contains("MemoryPolicy.apply(") })
+        // The gate runner, the bench and the model manager are what can start MLX there.
+        let starts = try #require(statements.firstIndex { $0.contains("GateRunner") || $0.contains("ModelManager") })
+        #expect(applies < starts)
+    }
+
     @Test func theWiredLimitIsZero() {
         #expect(MemoryPolicy.wiredLimitBytes == 0)
         #expect(MemoryPolicy.clearCacheAbovePromptTokens == 8_000)
