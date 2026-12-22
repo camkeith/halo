@@ -7,7 +7,9 @@ public enum PlayerSymbols {
     public static let skipForward = "goforward.5"
     public static let jumpToPlaying = "arrow.down.to.line"
     public static let removedAudio = "info.circle"
+    /// The meeting player's Chapters list (`list.bullet` already means Show work in Ask).
+    public static let chapters = "list.number"
 
     /// Every symbol, for the uniqueness test.
-    public static let all = [play, pause, skipBack, skipForward, jumpToPlaying, removedAudio]
+    public static let all = [play, pause, skipBack, skipForward, jumpToPlaying, removedAudio, chapters]
 }

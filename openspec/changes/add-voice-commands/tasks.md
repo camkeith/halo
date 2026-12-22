@@ -194,7 +194,7 @@ Useful alone: select text in Mail, say "make this friendlier", press Return.
   - Status: built (design notes 95 to 97). `StatusItemTests`, `NotchMenuParityTests` and `NoteMenuTests` hold the item, `AppCommandTests` and `NoteCommandTests` the typed path. No chord, so `ShortcutCollisionTests` has nothing new.
 - [x] 3.5 Snapshots `command-panel-typed-empty`, `command-panel-draft`; README, CLAUDE.md, the HaloCore guide, and the privacy paragraph: with nothing selected in another app, only the spoken words are used.
   - Verify: `make docs-check`, `make lint`, snapshots reviewed.
-  - Status: the entries are registered (868 entries, 1736 PNGs with slice 1's three newer ones) and the documents are written.
+  - Status: the entries are registered (872 entries, 1744 PNGs in all) and the documents are written.
 - [ ] 3.5a The lead renders `make snapshots ONLY=command,notification-toast-command,settings-dictation,shortcut` and reviews the changed PNGs in light and dark. An independent auditor approves the exact words of the changed Privacy Policy and Terms, which then go on the owner's list.
   - Verify: both are recorded here with the head they looked at.
 - [ ] 3.6 A person checks: a reply drafted in Mail and Messages; ten spoken questions and ten spoken edits go to the right place; a typed command in a note and in Mail.
