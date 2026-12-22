@@ -19,7 +19,14 @@ Its results are a proxy. The engine, the sampling and the reply reader differ fr
 - Scoring follows `AskProbe` and `NotesProbe`: at most 4 steps per task, calls checked against the tool's schema, the mock world's answers, the expected calls in order, no repeated side effect, and the required facts in the answer. For notes: one valid JSON object, items found, precision, decoys.
 - `selftest` repeats the cases of `GateProbeScoringTests`, so both scorers agree on the same scripted replies.
 
-**The control.** Qwen3.6-35B-A3B 4-bit is installed in Halo's store, and mlx-lm loads it. With thinking off and greedy decoding, Halo's gate gave it 30 of 30 Ask tasks in five runs, and 10 or 11 of 12 notes items in four of them. The screen must reach at least 29 and at least 10. If it does not, the script is wrong, and Glimmer's numbers are not used until it is fixed. Qwen4 cannot be the control: mlx-lm 0.32.2 has no such model.
+**The control.** Qwen3.6-35B-A3B 4-bit is installed in Halo's store, and mlx-lm loads it. Its pin is Halo's own: `ModelRegistry.qwen36_35BA3B`, `mlx-community/Qwen3.6-35B-A3B-4bit` at `38740b847e4cb78f352aba30aa41c76e08e6eb46`, ten files with sizes and SHA-256. The screen carries a copy, and `selftest` fails when it differs from `ModelRegistry.swift`. Qwen4 cannot be the control: mlx-lm 0.32.2 has no such model.
+
+With thinking off and greedy decoding, Halo's gate ran it five times. Ask gave 30 of 30 each time. Notes gave 10 or 11 of 12 items in four runs and 5 in the fifth, where one of the two answers was not valid JSON. So one run of the notes says little: by those five runs, it would miss 10 items about one time in five although nothing is wrong. The rule is therefore:
+
+- **Ask:** one run, at least 29 of 30.
+- **Notes:** three runs, at least 10 of 12 items in two of them. The runs read the prompt in steps of 512, 1,024 and 2,048 tokens (`prefill_step_size` of mlx-lm), because a greedy run that is repeated unchanged probably writes the same text again.
+- **If only the notes miss,** read the replies, then run the three once more. By the same five runs, two of three miss by chance about one time in ten, so a second miss is not put down to chance.
+- **If Ask misses, or the notes miss twice,** the screen counts as wrong. Glimmer's numbers are not used until it is repaired and the control passes.
 
 ### D3. Which files
 
@@ -55,7 +62,7 @@ The files go into a folder named on the command line, never into Halo's model st
 | A | `low` | temperature 1.0, top-p 0.95, top-k 64 | 3, seeds 1 to 3 | What Meta recommends for this kind of work |
 | B | `low` | greedy | 1 | What Halo does today. Meta warns that Glimmer 1.0 loops when greedy; nothing is said for 1.5 |
 | C | closed at once | as A | 1 | The nearest thing to thinking off: the reasoning frame is opened and closed before the model writes. mlx-swift-lm uses this cut for 1.0. Untested on 1.5 |
-| Control | off | greedy | 1 | D2 |
+| Control | off | greedy | Ask 1, notes 3 | D2 |
 
 Arm A decides. B and C are there to learn from.
 
@@ -72,27 +79,34 @@ Arm A decides. B and C are there to learn from.
 ### D6. Speed first, then the tasks
 
 1. **Speed.** After one warm-up: 2,048 tokens read and 128 written, three times, and 8,192 tokens read once. Record tokens per second, peak memory, chip, macOS, power and load.
-2. **Tasks.** All arms. By the estimates in report 18, one run reads about 115,000 tokens and writes about 18,000, so 20 to 25 minutes, and all five Glimmer runs about 2 hours. This is arithmetic, not a measurement.
+2. **Tasks.** All arms. By the estimates in report 18, one run reads about 115,000 tokens and writes about 18,000, so about 16 to 25 minutes, and all five Glimmer runs 1.5 to 2 hours. This is arithmetic, not a measurement.
 
 The tasks run even when the speed misses Ask's target, because Thorough has no such target and the download is the larger cost. They are skipped only when the measured speed would make them last more than 4 hours.
 
-The Ask turn is computed as Halo's ranking does, plus reasoning: 2,000 tokens read, and 100 plus arm A's median reasoning tokens written.
+Two figures describe the speed for Ask. They are never given the same name:
+
+- **One step,** computed from the speed test: 2,000 tokens read, and 100 plus arm A's median reasoning tokens per step written. Halo's ranking uses this sum without reasoning, with a target of 6 s (`CatalogRanking.askTurnTargetSeconds`; its code calls the step an "Ask turn").
+- **Task C05,** measured: "Post the decisions from the battery spec review to #hardware on Slack." The time from the question to the end of the answer, with the reasoning of every step. It takes four steps: find the meeting, read it, post, answer. This is the column "Ask turn" of report 16, where Qwen4 took 5.4 s (5.3 to 6.6) and the control 5.5 s (5.0 to 5.7) in Halo. As in that measurement, every step reads its whole prompt again.
+
+The control's own time for C05 in the screen stands beside its 5.5 s. If the two are far apart, Python and Halo's engine differ in speed, and the result says so.
 
 ### D7. The bars are fixed now
 
 | Question | Yes when | Then |
 |---|---|---|
-| Fast enough for Ask on a 48 GB M4 Max? | The Ask turn is under 6 s | |
+| Fast enough for Ask on a 48 GB M4 Max? | One step is under 6 s **and** C05 is under 6 s, as the median of arm A's three runs. A run that does not solve C05 counts as over 6 s | |
 | Good enough? | In each of arm A's three runs: at least 28 of 30 Ask tasks, at least 90% valid calls, no leak, 12 of 12 notes items, valid JSON, no decoy. And the median of the three is at least 29 | |
 | Both yes | | A port is proposed as its own change |
 | Good, but not fast | | A candidate for Thorough. Harder tasks decide when that mode is built |
 | Not good | | Rejected in report 16, with the failed task ids |
 
+**Why both.** Halo's target is written for one step, so a model that misses it is out. But Glimmer reasons at every step, and one step does not show that. A person waits for the whole task. If the two disagree, the answer is no, and both numbers are published.
+
 For comparison, Qwen4 passes 29 tasks and 12 items in every run. 42 checks cannot rank two good models, so a pass never changes a tier.
 
 ### D8. What is kept
 
-`Evals/model-screen/results/muse-glimmer-1.5.json` holds counts, task ids, times, versions, hashes and the Mac. The replies stay in `build/model-screen/`, which git ignores. The fixtures are made up, so nothing personal is read or written.
+`Evals/model-screen/results/muse-glimmer-1.5.json` holds counts, task ids, times, versions, hashes and the Mac. For C05 it holds the time, the steps, and the tokens read, reasoned and written in each, for every run. The replies stay in `build/model-screen/`, which git ignores. The fixtures are made up, so nothing personal is read or written.
 
 ### D9. The Python side
 
@@ -110,3 +124,4 @@ For comparison, Qwen4 passes 29 tasks and 12 items in every run. 42 checks canno
 
 1. When is an idle Mac free? Default: the first evening after 2026-12-25 without a merge, G0 or latency run.
 2. Delete the files afterwards? Default: yes. They can be fetched again by hash.
+3. Which speed figure decides about a port for Ask? Default: both must be under 6 s (D7).

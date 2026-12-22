@@ -31,16 +31,18 @@ Three agents researched one question each, and three others checked their claims
 
 **1. It always reasons, and Halo runs every model with reasoning off.** Meta: "Reasoning is always on. The model rejects any other value, such as none or max" ([settings](https://dev.meta.ai/docs/muse-glimmer/settings)). The template accepts `low`, `medium`, `high` and `xhigh` and defaults to `xhigh`. It never reads `enable_thinking`, the one switch Halo sends (`TokenizerBridge.swift:136`). [S]
 
-**2. It is probably too slow on an M4 Max.** Halo wants an Ask turn (2,000 tokens read, 100 written) in under 6 s.
+**2. It is probably too slow on an M4 Max.** Halo's target is under 6 s for one step of Ask: 2,000 tokens read and 100 written (`CatalogRanking.askTurnTargetSeconds`). [S] A question that needs tools takes several steps.
 
-| Mac | Reading, tok/s | Writing, tok/s | Ask turn without reasoning | Mark |
-|---|---|---|---|---|
-| M5 Max, [mlx-swift-lm #956](https://github.com/ml-explore/mlx-swift-lm/pull/956) | 878 to 970 | 33.3 to 34.1 | about 5.3 s | [T], turn [I] |
-| M4 Pro, [mlx-lm #2199](https://github.com/ml-explore/mlx-lm/pull/2199), probably Glimmer 1.0 | 118 | 15.2 | about 24 s | [T], turn [I] |
-| **M4 Max** | 203 to 306 | 20 to 30 | **about 11 to 14 s** | **[U]** |
-| For comparison: Qwen4-35B-A3B 4-bit, M4 Max | 1.9 s to the first token | 78 | about 3.2 s | measured ([report 16](16-model-selection.md#speed-and-memory)), turn [I] |
+| Mac | Reading, tok/s | Writing, tok/s | One step, computed, without reasoning | Four steps, measured | Mark |
+|---|---|---|---|---|---|
+| M5 Max, [mlx-swift-lm #956](https://github.com/ml-explore/mlx-swift-lm/pull/956) | 878 to 970 | 33.3 to 34.1 | about 5 s | not known | [T], step [I] |
+| M4 Pro, [mlx-lm #2199](https://github.com/ml-explore/mlx-lm/pull/2199), probably Glimmer 1.0 | 118 | 15.2 | about 24 s | not known | [T], step [I] |
+| **M4 Max** | 203 to 306 | 20 to 30 | **about 10 to 15 s** | not known | **[U]** |
+| For comparison: Qwen4-35B-A3B 4-bit, M4 Max | 1.9 s to the first token | 78 | about 3.2 s | 5.4 s (5.3 to 6.6) | measured ([report 16](16-model-selection.md#speed-and-memory)), step [I] |
 
-Reasoning comes on top of these times. The closest model that Halo has measured, the dense Qwen3.8-27B, wrote 21 tok/s and needed 256 s before the first word of a 40,000-token prompt ([report 16](16-model-selection.md#rejected)). [S]
+The last two columns are different things. The measured one is what report 16 calls an "Ask turn": gate task C05, which finds a meeting, reads it, posts to Slack and answers (`LatencyBench.swift` on `perf/llm-latency`). [S] It must not be compared with one step of another model.
+
+Reasoning comes on top of the computed times, and Glimmer reasons at every step. The closest model that Halo has measured, the dense Qwen3.8-27B, wrote 21 tok/s and needed 256 s before the first word of a 40,000-token prompt ([report 16](16-model-selection.md#rejected)). [S]
 
 **3. Halo's gate cannot show that it is better.** Qwen4 passes 29 of 30 Ask tasks and 12 of 12 notes items. A perfect score would overlap with that in the gate's 90% intervals, and in a tie the ranking keeps the tier's model (`ModelCatalog.swift`, `CatalogRanking`). [S for the scores, I for the tie]
 
@@ -59,7 +61,7 @@ The role it may suit is **Thorough**, the careful agent for 48 GB Macs that synt
 
 ### The test
 
-[`test-muse-glimmer`](../../openspec/changes/test-muse-glimmer/proposal.md) runs the gate's tasks on the model outside Halo, before anyone writes a port. It is a change of its own:
+[`test-muse-glimmer`](../../openspec/changes/test-muse-glimmer/proposal.md) runs the gate's tasks on the model outside Halo, before anyone writes a port. For speed it reports both figures, one step and the whole of C05 with all reasoning, and a port for Ask is proposed only if both are under 6 s. It is a change of its own:
 
 - `update-model-picks` leaves thinking out of scope and is finished except for release checks and engine follow-ups.
 - `add-model-browser` is planned but not on `develop`. It serves models that Halo's engine can load, and this one it cannot.
@@ -118,7 +120,7 @@ Connected tools (Linear, GitHub and others) are being built as slice 5 of `add-a
 
 Neither can happen today, because no code sends anything yet. The table also keeps the words of a call only while its card waits, although the plan promises to show them on the card afterwards. [S]
 
-[`record-ask-outcomes`](../../openspec/changes/record-ask-outcomes/proposal.md) closes these gaps and adds one line that the app writes itself, "Nothing was changed in your library.", when Ask tried a change and none was made. It is not urgent and holds up no other branch. It has to be in before connected tools are switched on.
+[`record-ask-outcomes`](../../openspec/changes/record-ask-outcomes/proposal.md) closes these gaps and adds one line that the app writes itself, "Nothing was changed in your library.", when Ask tried a change and none was made. It also makes Halo remember which dictations and other chats an answer has read. Today it keeps only those that the answer cites, so erasing one would not reach a text that was sent. It is not urgent and holds up no other branch. It has to be in before connected tools are switched on.
 
 ### Better than screen control, for most requests
 
@@ -242,7 +244,7 @@ Each has a default, so nothing waits.
 | Question | Default |
 |---|---|
 | May Halo run a model with reasoning on? | Only in a future Thorough mode that the owner picks for a question. Not for Ask or notes |
-| May the encrypted library keep the words of a call to a connected tool, until the chat is deleted? | Yes, with Redact, Delete Now and Forget clearing them. Connected tools stay off until the owner adds a server |
+| May the encrypted library keep the words of a call to a connected tool with its chat? | Yes, until the chat or something the answer read is erased, a dictation that is not cited included. If the tests for that cannot be met, Halo forgets the words when the call ends. Connected tools stay off until the owner adds a server |
 | May Halo ever control the owner's own apps? | No. Look again when a model that fits 48 GB solves half of an independent macOS suite |
 | May Halo offer work in a virtual machine? | Only if the test passes, off by default, with internet access off |
 | May "never takes screenshots" become "never takes pictures of your screen"? | Only together with such a feature |
