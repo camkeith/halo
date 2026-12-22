@@ -12,7 +12,7 @@ public enum PersonalizationLogLine {
 
     /// A store operation of the app's personalization that failed.
     public enum Operation: String, Sendable, CaseIterable {
-        case rebuild, use, learn, undo, edit
+        case rebuild, use, learn, undo, edit, style
     }
 
     /// The service built a boosting session.
@@ -54,6 +54,16 @@ public enum PersonalizationLogLine {
     /// A save: words asked for, spellings chosen, and how many of those are common words.
     public static func calibrationSaved(words: Int, spellings: Int, common: Int) -> String {
         "calibration saved words=\(words) spellings=\(spellings) common=\(common)"
+    }
+
+    /// Signs of writing style stored from one dictation (add-writing-styles-and-languages D12).
+    public static func styleSigns(added: Int) -> String {
+        "style signs added=\(added)"
+    }
+
+    /// The style in use for a kind changed because of a habit.
+    public static func styleHabit(_ kind: WritingKind, _ sign: StyleSign) -> String {
+        "style habit kind=\(kind.rawValue) trait=\(sign.trait.rawValue) value=\(sign.value.rawValue)"
     }
 
     /// `reason` is a code (a `StoreError` case name or `other`), never a message that could carry text.

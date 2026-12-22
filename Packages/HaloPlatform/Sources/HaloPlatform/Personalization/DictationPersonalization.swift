@@ -337,4 +337,6 @@ struct InsertionRecord {
     var text: LearnRecord
     /// The insertion clock's time when it was kept.
     var time: Duration
+    /// The style it was written in, nil when it can teach no habit (add-writing-styles-and-languages D8).
+    var style: InsertedStyle?
 }
