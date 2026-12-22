@@ -130,6 +130,29 @@ import Testing
         }
     }
 
+    /// A model that looks rows up in its file decodes one step at a time (speed-up-answers D8).
+    @Test func aModelThatReadsTablesBuildsNoStepAhead() async throws {
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                let (_, all) = Self.tensors()
+                try write(all, padding: 1)
+                let loaded = try await Self.loader(RecordingReader())
+                    .load(spec: HaloLoaderTests.tinySpec, from: directory)
+                let reading = try MLXStepRunner(model: loaded.model, temperature: 0)
+                #expect(reading.readsTables)
+                for token in [3, 7, 0] {
+                    _ = try reading.decode(after: token)
+                    #expect(reading.nextStep == nil)
+                }
+                // The same model with its table in memory does build one.
+                let resident = try MLXStepRunner(model: TableModel(), temperature: 0)
+                #expect(!resident.readsTables)
+                _ = try resident.decode(after: 3)
+                #expect(resident.nextStep != nil)
+            }
+        }
+    }
+
     @Test func refusesATableOfAnotherShape() async throws {
         await #expect(throws: LLMServiceError.loadFailed("model.safetensors")) {
             try await withError {

@@ -216,7 +216,9 @@ final class MLXResidentModel: ResidentModel {
 }
 
 /// One KV cache over a model (D8): prefill evaluates the cache after each step; decode samples the next token,
-/// greedy at temperature 0. Every MLX call runs inside `withError`.
+/// greedy at temperature 0. While the GPU runs a decode step, the CPU builds the graph of the step after it. That one
+/// reaches the GPU only in the next `decode`, after the caller's boundary checks, so a key press waits for one step at
+/// most (speed-up-answers D8). Every MLX call runs inside `withError`.
 final class MLXStepRunner: StepRunner {
     let model: any LanguageModel
     let temperature: Float
@@ -226,6 +228,8 @@ final class MLXStepRunner: StepRunner {
     let readsTables: Bool
     /// `prepare` built the next step; only its evaluation is left.
     private var isPrepared = false
+    /// What the step after the last returned token samples: built, not submitted. The cache already counts that step.
+    private(set) var nextStep: MLXArray?
 
     init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
@@ -267,9 +271,11 @@ final class MLXStepRunner: StepRunner {
     }
 
     /// The copy shares its arrays with the cache until the cache writes to them, which copies them; evaluating it only
-    /// makes views.
+    /// makes views. There is none once a step is built ahead: the cache holds that step, and evaluating a copy would
+    /// submit it before its boundary.
     func checkpoint() throws -> (any RunnerCheckpoint)? {
-        try withError {
+        guard nextStep == nil else { return nil }
+        return try withError {
             let copy = cache.map { $0.copy() }
             eval(copy)
             return Checkpoint(cache: copy, state: state)
@@ -280,18 +286,24 @@ final class MLXStepRunner: StepRunner {
         guard let checkpoint = checkpoint as? Checkpoint else { throw LLMServiceError.loadFailed("checkpoint") }
         try withError { cache = checkpoint.cache.map { $0.copy() } }
         state = checkpoint.state
+        nextStep = nil
     }
 
     func decode(after token: Int) throws -> Int {
         try withError {
-            let input = LMInput.Text(tokens: MLXArray([Int32(token)])[.newAxis])
-            let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
-            state = output.state
-            let logits = output.logits[0..., -1, 0...]
-            let next =
-                temperature > 0
-                ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
-            return next.item(Int.self)
+            let sampled = nextStep ?? step(feeding: MLXArray([Int32(token)]))
+            asyncEval(sampled)
+            // A model that looks rows up in its file decodes one step at a time (D8).
+            nextStep = readsTables ? nil : step(feeding: sampled)
+            return sampled.item(Int.self)
         }
+    }
+
+    /// Builds the graph of one decode step, which feeds one token and samples the next. It submits nothing.
+    private func step(feeding token: MLXArray) -> MLXArray {
+        let output = model(LMInput.Text(tokens: token[.newAxis]), cache: cache.isEmpty ? nil : cache, state: state)
+        state = output.state
+        let logits = output.logits[0..., -1, 0...]
+        return temperature > 0 ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
     }
 }
