@@ -1081,7 +1081,8 @@ public struct WritingStyleRowsState: Sendable, Equatable {
             self.of = of
         }
 
-        public var line: String { "Learned from \(count) of your last \(of) dictations" }
+        /// The signs are not the owner's last dictations: most texts are never read again, or say nothing.
+        public var line: String { "Learned from \(count) of the last \(of) dictations Halo could check" }
     }
 
     /// One kind of writing as the section lists it.
@@ -1092,20 +1093,23 @@ public struct WritingStyleRowsState: Sendable, Equatable {
         public var summary: String
         public var learned: [Learned]
         public var isCustomized: Bool
+        /// Halo keeps signs for this kind, whether or not they are a habit yet.
+        public var hasSigns: Bool
         public var preset: CleanupStyle
         public var finalPeriod: FinalPeriod
         public var lowercase: Bool
 
         public init(
             kind: WritingKind, apps: [App] = [], summary: String = "", learned: [Learned] = [],
-            isCustomized: Bool = false, preset: CleanupStyle = .standard, finalPeriod: FinalPeriod = .keep,
-            lowercase: Bool = false
+            isCustomized: Bool = false, hasSigns: Bool = false, preset: CleanupStyle = .standard,
+            finalPeriod: FinalPeriod = .keep, lowercase: Bool = false
         ) {
             self.kind = kind
             self.apps = apps
             self.summary = summary
             self.learned = learned
             self.isCustomized = isCustomized
+            self.hasSigns = hasSigns
             self.preset = preset
             self.finalPeriod = finalPeriod
             self.lowercase = lowercase
@@ -1132,6 +1136,9 @@ public struct WritingStyleRowsState: Sendable, Equatable {
         public var learnedLine: String? { learned.isEmpty ? nil : WritingStyleRowsState.learnedLine }
 
         public func learned(_ trait: StyleTrait) -> Learned? { learned.first { $0.trait == trait } }
+
+        /// Restore Defaults also forgets the kind's signs, so it is offered as soon as there is one.
+        public var canRestore: Bool { isCustomized || hasSigns }
 
         /// Very casual sets the final period and the capitals itself, so those two rows are shown set and disabled.
         public var forcesFields: Bool { preset == .veryCasual }

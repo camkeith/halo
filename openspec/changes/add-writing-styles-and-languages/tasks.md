@@ -7,15 +7,15 @@ A ticked task is written and its package suites passed on the builder's Mac. App
 ## 1. Style by kind of writing
 
 - [x] 1.1 `HC/Cleanup/WritingStyle.swift`: `WritingKind`, `FinalPeriod`, `WritingStyle` with `defaults(for:)`, `StyleChoice`, `WritingStyle.resolve(kind:choice:habits:)`, `StyleReach`, and D1's default bundle ids with their source in a comment. Verify: `WritingStyleTests`.
-- [x] 1.2 `HC/Cleanup/CleanupRules.swift`: the lowercasing loop moves out of `finishStyle` into `lowercaseSentenceStarts(_:protected:)`. `CleanupOutcome` gets `droppedFinalPeriod`. New `HC/Cleanup/StyleFinisher.swift` with D4's period rules. Verify: `CleanupRulesTests` unchanged and green, `CleanupPipelineTests`, `StyleFinisherTests`.
-- [x] 1.3 `HC/Cleanup/EmailLayout.swift` (D5). Verify: `EmailLayoutTests`, with every combination of 15 greetings, 13 bodies and 11 endings: the words stay, and a second pass changes nothing.
+- [x] 1.2 `HC/Cleanup/CleanupRules.swift`: the lowercasing loop becomes `lowercaseSentenceStarts(_:protected:)`, and `finishStyle` goes: the pipeline finishes no style. New `HC/Cleanup/StyleFinisher.swift` with D4's period rules, Very casual included. Verify: `CleanupRulesTests`, `CleanupPipelineTests`, `StyleFinisherTests`.
+- [x] 1.3 `HC/Cleanup/EmailLayout.swift` (D5). Verify: `EmailLayoutTests`, with every combination of 19 greetings, 13 bodies and 11 endings: the words stay, and a second pass changes nothing.
 - [x] 1.4 `HP/Cleanup/CleanupSettings.swift`: keys `cleanup.kindStyles` and `cleanup.appKinds`, the kind and style of an app, moves, Restore Defaults, D3's one-time carry-over, and both keys in `resetCleanup()`. Verify: `WritingStyleSettingsTests`.
 - [x] 1.5 `HP/Cleanup/DictationCleanup.swift`: parameter `kind:`, steps 1 to 4 of D4; `CleanedTranscript` gets `kind`, `droppedFinalPeriod` and `periodRepaired`. Verify: `DictationCleanupTests`; `CleanupRequestShapeTests` unchanged.
 - [x] 1.6 `HP/Cleanup/DroppedPeriodMemo.swift`: the element token, count and hash of the inserted tail, and `CleanedTranscript.styleFields`. Verify: `DroppedPeriodMemoTests`.
 - [x] 1.7 The controller's hook (design.md, Lead decisions 9): the period put back, and the style codes on the done line. Verify: `DictationControllerStyleTests`.
 - [x] 1.8 Settings: `HU/Settings/CleanupSettingsSection.swift` loses the Style picker; `WritingStyleSection.swift`, `WritingStyleSheet.swift` and `WritingStyleRowsState` (D6); wiring in `App/Settings/`. Verify: `WritingStyleStateTests`; `SettingsInputsTests` on CI.
 - [x] 1.9 Snapshot entries `settings-dictation-styles`, `-styles-off`, `-style-personal`, `-style-very-casual`, `-style-other`. Verify: G3.
-- [x] 1.10 Docs: `docs/legal/privacy.md` and its copy, `docs/features.md`, CLAUDE.md, the package guides. Verify: `make docs-check`, `make lint`.
+- [x] 1.10 Docs: README.md, `docs/legal/privacy.md` and its copy, `docs/features.md`, CLAUDE.md, the package guides. Verify: `make docs-check`, `make lint`.
 
 ## 2. Languages per app
 
@@ -39,6 +39,15 @@ A ticked task is written and its package suites passed on the builder's Mac. App
 - [x] 3.7 Notice and Undo: `App/Personalization/StyleNotice.swift`, and the evidence line with Undo in the sheet; Restore Defaults forgets the kind's signs. Verify: `WritingStyleStateTests`; `StyleNoticeTests` on CI.
 - [x] 3.8 The Learning footnote, and snapshot entries `settings-dictation-style-learned` and `notification-toast-learned-style`. Verify: `DictationSettingsViewStateTests`; G3.
 - [x] 3.9 Docs: privacy.md and its copy, `docs/features.md`, CLAUDE.md, the package guides with the schema list. Verify: `make docs-check`, `make lint`.
+
+## 4. Audit 1 (2026-12-22)
+
+- [x] 4.1 "Hi, Jon," keeps the name in the greeting (D5). Verify: `EmailLayoutTests`, `DictationCleanupTests`.
+- [x] 4.2 `writing_sign` holds no time, and Restore Defaults is offered as soon as a kind has a sign (D6, D9). Verify: `WritingSignsTests`, `WritingStyleStateTests`; `StyleNoticeTests` on CI.
+- [x] 4.3 Very casual keeps the periods the spec keeps (D4). Verify: `DictationCleanupTests`, `StyleFinisherTests`.
+- [x] 4.4 No style and no sign in Japanese and Chinese (D4, D8). Verify: `DictationCleanupTests`, `StyleSignsTests`.
+- [x] 4.5 The evidence line counts the dictations Halo could check (D8). Verify: `WritingStyleStateTests`; `StyleNoticeTests` on CI.
+- [x] 4.6 Tests for the guards the audit found bare: the rule text's style and layout, the glossary and the caret context in cleanup, `correctionSigns` with cleanup off, a language that was not added, a moved target, and Halo's own window. Verify: `DictationCleanupTests`, `StyleLearningTests`, `DictationLanguagesTests`, `DictationControllerStyleTests`.
 
 ## Gates
 

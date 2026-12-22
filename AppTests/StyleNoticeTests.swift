@@ -221,9 +221,12 @@ import Testing
                 environment: SettingsFixtures.environment, cleanup: fixture.cleanup, apps: .fixed([]))
             return SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")).writingStyle.row(.workChat)
         }
-        #expect(row()?.learned.isEmpty == true)
-        await fixture.putBackPeriods(daysAgo: [1, 1, 0])
-        #expect(row()?.learned(.finalPeriod)?.line == "Learned from 3 of your last 3 dictations")
+        #expect(row()?.learned.isEmpty == true && row()?.canRestore == false)
+        // One sign is no habit yet, and Restore Defaults can already forget it.
+        await fixture.putBackPeriods(daysAgo: [1])
+        #expect(row()?.learned.isEmpty == true && row()?.canRestore == true)
+        await fixture.putBackPeriods(daysAgo: [1, 0])
+        #expect(row()?.learned(.finalPeriod)?.line == "Learned from 3 of the last 3 dictations Halo could check")
         #expect(row()?.finalPeriod == .keep)
         fixture.cleanup.setFinalPeriod(.never, for: .workChat)
         #expect(row()?.learned.isEmpty == true)

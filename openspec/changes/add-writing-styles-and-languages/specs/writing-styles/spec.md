@@ -22,7 +22,7 @@ Halo SHALL write each dictation in the style of its kind of writing: Email, Work
 - **THEN** no style is applied
 
 ### Requirement: Final period
-Halo SHALL drop at most one final "." and SHALL NOT drop "?", "!" or an ellipsis, or a period with text after the cursor on the same line.
+Halo SHALL drop at most one final "." and SHALL NOT drop "?", "!" or an ellipsis, the period of an abbreviation, a period with text after the cursor on the same line, or the last period of a list whose other items keep theirs. The same rules SHALL hold in every style, Very casual included, and on every route.
 
 #### Scenario: A question
 - **WHEN** a dictation into Messages ends with "?"
@@ -35,6 +35,14 @@ Halo SHALL drop at most one final "." and SHALL NOT drop "?", "!" or an ellipsis
 #### Scenario: Very casual
 - **WHEN** the kind's style is Very casual and the owner dictates two sentences one after the other in the same field
 - **THEN** Halo puts a period between them and none at the end
+
+#### Scenario: Very casual before text on the same line
+- **WHEN** the kind's style is Very casual, the text after the cursor is " Then we go." and the owner dictates "Sounds good."
+- **THEN** Halo inserts "sounds good."
+
+#### Scenario: An abbreviation at the end
+- **WHEN** a dictation into Messages ends with "etc."
+- **THEN** the period stays
 
 #### Scenario: The owner typed in between
 - **WHEN** the text before the cursor no longer ends with what Halo inserted
@@ -53,6 +61,14 @@ In an email in English, Halo SHALL put a greeting at the start and a sign-off at
 
 #### Scenario: A name without a comma
 - **WHEN** an email starts "Hi Jon can you send it"
+- **THEN** the text has no added line break
+
+#### Scenario: A comma after the greeting word
+- **WHEN** an email starts "Hi, Jon, can you send the deck?"
+- **THEN** "Hi, Jon," stands on the first line and the body starts "Can you"
+
+#### Scenario: A name after a finished greeting
+- **WHEN** an email starts "Good morning. Jon, the deck is in."
 - **THEN** the text has no added line break
 
 #### Scenario: A title and two names
@@ -75,11 +91,15 @@ Settings SHALL show every kind with its apps and style, let the owner change the
 - **THEN** the next dictation into it uses that style
 
 ### Requirement: A style says what it does in each language
-Settings SHALL say which parts of a style work in the owner's languages other than English: only the final period and capitals, and nothing in Japanese and Chinese. Those languages SHALL keep the rules route.
+Settings SHALL say which parts of a style work in the owner's languages other than English: only the final period and capitals, and nothing in Japanese and Chinese, where no style SHALL be applied and no sign recorded. Those languages SHALL keep the rules route.
 
 #### Scenario: German
 - **WHEN** the owner dictates in English and German
 - **THEN** the Writing style section says that in German a style changes only the final period and capitals
+
+#### Scenario: A Latin word in Japanese
+- **WHEN** Personal messages is Very casual and the owner dictates "Zoom" and then Japanese into Messages
+- **THEN** the text starts with "Zoom"
 
 ### Requirement: Learned habits
 With Learn from my corrections on, Halo SHALL learn, per kind of writing except Everywhere else, whether the owner keeps the final period and whether sentences start in lowercase, from edits to text Halo wrote. A habit SHALL need at least 3 of the newest 5 signs to agree, from at least 2 different days, and SHALL differ from the default. Text the owner left alone SHALL count for the style already in use.
@@ -116,8 +136,16 @@ Halo SHALL say when a habit changes the style, with Undo. An owner's choice SHAL
 - **THEN** the earlier style returns as the owner's choice, the signs behind the habit are deleted, and Halo does not learn it again unless the owner restores the defaults
 
 ### Requirement: Evidence holds no words
-Stored evidence SHALL hold codes, a day and the dictation's id, never text, an app name or an address. Deleting a dictation SHALL delete its evidence. A dictation that reaches its keep time, or that was made while dictations are not kept, SHALL leave only the code and the day.
+Stored evidence SHALL hold codes, a day and the dictation's id, never text, an app name, an address or a time of day. Beside a habit, Settings SHALL say how many of the last dictations Halo could check agree with it. Settings SHALL offer Restore Defaults, which deletes a kind's evidence, as soon as there is any. Deleting a dictation SHALL delete its evidence. A dictation that reaches its keep time, or that was made while dictations are not kept, SHALL leave only the code and the day.
 
 #### Scenario: Deleting the dictations behind a habit
 - **WHEN** the owner deletes every dictation a habit came from
 - **THEN** the habit no longer applies
+
+#### Scenario: A dictation that was not kept
+- **WHEN** the owner edits a text dictated with Don't keep
+- **THEN** the sign holds a code and the day, and nothing says at what time or from which dictation
+
+#### Scenario: Evidence that is no habit yet
+- **WHEN** a kind has one sign, no habit and no choice of the owner's
+- **THEN** Restore Defaults is enabled in its sheet and deletes that sign

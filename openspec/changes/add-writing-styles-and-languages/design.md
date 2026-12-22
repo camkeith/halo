@@ -46,11 +46,11 @@ Resolution: owner choice, else learned habit (D8), else default, per field. Pres
 3. runs `CasingPass` with `.veryCasual` when `lowercase` is set, otherwise the preset;
 4. runs `StyleFinisher` on `cleaned` and `ruleText`: lowercase sentence starts (the loop taken out of `CleanupRules.finishStyle`, so "I", acronyms and inner capitals keep their case; glossary words also keep theirs) and the final period.
 
-Cleanup off and Keep my wording in apps skip steps 2 to 4, as `CasingPass` is skipped today, and for a Keep my wording in app the control style is Standard, so `CleanupPipeline`'s own `finishStyle` does nothing there. Retry and recovery pass the dictation's bundle id, so they use the same kind.
+Cleanup off and Keep my wording in apps skip steps 2 to 4, as `CasingPass` is skipped today. Retry and recovery pass the dictation's bundle id, so they use the same kind. In Japanese and Chinese (`StyleReach` is `none`) the style is Standard, keep, whatever the kind has, so not even a Latin word at a sentence start changes.
 
-`CleanupPipeline.run` already strips the final period for Very casual, before step 4 sees the text. So `CleanupOutcome` gets `droppedFinalPeriod`, set where the pipeline calls `finishStyle`, and `DictationCleanup` combines it with the finisher's. Without this Very casual would never get the repair below.
+`StyleFinisher` is the one place that finishes a style. `CleanupPipeline.run` used to end a Very casual text itself (`CleanupRules.finishStyle`), before it was known what follows the caret, so it took periods the rules below keep. That step is gone, and Very casual goes through step 4 like every other style.
 
-Final period rules: only a single "." at the very end; never "?", "!", "...", a period that belongs to an abbreviation ("etc.", "U.S.", "p.m.", "Cameron K."), or a period with text after the caret before the next line break. Ordinary words that are also abbreviations ("no", "max") lose it. "One sentence" counts sentence ends between words, so "Version 2.5 is out." is one. `CleanedTranscript` gets `kind` and `droppedFinalPeriod`.
+Final period rules: only a single "." at the very end; never "?", "!", "...", a period that belongs to an abbreviation ("etc.", "U.S.", "p.m.", "Cameron K."), a period with text after the caret before the next line break, or the last period of a list whose item above ends in one too. Ordinary words that are also abbreviations ("no", "max") lose it. "One sentence" counts sentence ends between words, so "Version 2.5 is out." is one. `CleanedTranscript` gets `kind` and `droppedFinalPeriod`.
 
 **The next dictation repairs it.** "On my way" followed by a second dictation in the same message must not become "On my way Be there at five". After an insertion with a dropped period the controller keeps the element token, a count (at most 16) and an in-process `Hasher` value of that many UTF-16 units at the end of the inserted text. It keeps no text, so the value may stay until the next insertion or quit. If the next dictation targets the same element and the same number of units at the end of `context.before` hash to that value, cleanup is given `before + "."` for the casing pass and the session notes the repair; delivery puts "." in front of the text it inserts. No repair when the new text starts with punctuation, or when the whole dictation is a snippet. History, Paste Last and the last transcript keep the text without that mark. With no caret context there is no repair; the sheet's footnote says so, and the App Store edition, which has no such switch, shows no footnote.
 
@@ -58,14 +58,14 @@ Final period rules: only a single "." at the very end; never "?", "!", "...", a 
 
 The rules route, which every email over 40 words takes, does no layout, and how reliably s1-mini lays out a shorter one was not measured. So the same pass runs after both routes and returns an already laid out text unchanged. `EmailLayout.apply` puts a greeting at the very start and a sign-off at the very end on their own lines, with a blank line around the body. It adds line breaks and at most one comma after each, drops the period after the signed name, and starts the body as the style starts a sentence. It never changes, adds or removes a word, keeps a line break that is already there, and returns the input when unsure. English only at first, because the phrase list was only checked for English.
 
-- **Greeting:** "Hi", "Hello", "Hey", "Dear", "Good morning", "Good afternoon" or "Good evening", then at most four words: names, "and", titles ("Dr. Smith") and groups ("all", "team", "everyone"). It ends at a comma, a period, an exclamation mark, a line break, or a capitalized common word that starts the body ("Hi Jon Can you"). "Hi Jon can you send it" stays as it is, because nothing says whether the next word belongs to the name. A greeting is laid out only when the text before the caret is empty or whitespace, or when there is no caret context.
-- **Sign-off:** "Best", "Thanks", "Regards", "Kind regards", "Best regards", "Best wishes", "Sincerely" or "Cheers", after a sentence end or a line break, then one to three names and nothing else. All but "Best" and "Thanks" also stand alone. "Thanks so much.", "Thanks.", "Thanks, everyone." and "Thanks, Jon." in an email that greets Jon are not sign-offs. A sign-off is laid out only when nothing but whitespace follows on the caret's line. A signed name keeps its capital with lowercase sentence starts.
+- **Greeting:** "Hi", "Hello", "Hey", "Dear", "Good morning", "Good afternoon" or "Good evening", then at most four words: names, "and", titles ("Dr. Smith") and groups ("all", "team", "everyone"). It ends at a comma, a period, an exclamation mark, a line break, or a capitalized common word that starts the body ("Hi Jon Can you"). "Hi Jon can you send it" stays as it is, because nothing says whether the next word belongs to the name. The engine also writes a comma after the greeting word ("Hi, Jon, can you"): the name that follows is still greeted, and the same rules find its end. After a period or an exclamation mark a name with a mark of its own ("Good morning. Jon, the deck is in.") is unclear, so the text stays. A greeting is laid out only when the text before the caret is empty or whitespace, or when there is no caret context.
+- **Sign-off:** "Best", "Thanks", "Regards", "Kind regards", "Best regards", "Best wishes", "Sincerely" or "Cheers", after a sentence end or a line break, then one to three names and nothing else. All but "Best" and "Thanks" also stand alone. "Thanks so much.", "Thanks.", "Thanks, everyone." and "Thanks, Jon." in an email that greets Jon, laid out or not, are not sign-offs. A sign-off is laid out only when nothing but whitespace follows on the caret's line. A signed name keeps its capital with lowercase sentence starts.
 
 Retry uses the same rules without context.
 
 ### D6 Settings for styles
 
-Settings › Dictation › Cleanup loses the Style radio group. A new section, **Writing style**, follows it with one row per kind: title, the installed apps in it ("Messages, WhatsApp"), a summary ("Casual, no final period") and Edit…. Edit opens a sheet: Style (the same three radio options), Final period (Keep it, Leave it out of one-sentence messages, Leave it out), Start sentences in lowercase, the app list with Add App… and remove, and Restore Defaults. Everywhere else has no app list. An app also in Keep my wording in shows "Keeps your wording". Rows dim with cleanup off. Under the rows a line says what a style does in the owner's languages other than English (`StyleReach`): only the final period and capitals, and nothing in Japanese and Chinese, whose text has neither. The menu and the notch get no style control: styles are set rarely.
+Settings › Dictation › Cleanup loses the Style radio group. A new section, **Writing style**, follows it with one row per kind: title, the installed apps in it ("Messages, WhatsApp"), a summary ("Casual, no final period") and Edit…. Edit opens a sheet: Style (the same three radio options), Final period (Keep it, Leave it out of one-sentence messages, Leave it out), Start sentences in lowercase, the app list with Add App… and remove, and Restore Defaults. Everywhere else has no app list. An app also in Keep my wording in shows "Keeps your wording". Rows dim with cleanup off. Restore Defaults is offered as soon as the kind has a choice of the owner's or a stored sign, because it also deletes the signs. Under the rows a line says what a style does in the owner's languages other than English (`StyleReach`): only the final period and capitals, and nothing in Japanese and Chinese, whose text has neither. The menu and the notch get no style control: styles are set rarely.
 
 ### D7 Languages
 
@@ -94,27 +94,28 @@ Both need Learn from my corrections and cleanup on, an app not in Keep my wordin
 
 A habit is computed, never stored: for a kind and trait, take the newest 5 signs; if at least 3 have the same value, from at least 2 different days, and it is not the kind's default, that value is the habit. The controller reports signs, the store writes them, and when the style in use changes because of it Halo posts "Halo will leave out the final period in personal messages." with Undo and Show. The toast has two actions, so it is a `NoticeCenter.FeatureToast`. Undo stores the previous value as the owner's choice, which always wins, and deletes that kind and trait's signs, so the habit does not come back by itself after Reset Settings either. Restore Defaults clears the owner's choice and that kind's signs. A habit that ends, because its dictations were deleted or newer signs disagree, goes back to the default without a notice.
 
+The sheet shows a habit's evidence as "Learned from 4 of the last 5 dictations Halo could check". They are the newest signs, not the owner's last five dictations: most dictations are never read again.
+
 Honest limit: a chat app empties its field on send, so Halo sees few chat edits. That is why good defaults (D2) come first and learning third.
 
 ### D9 Table `writing_sign`
 
 ```sql
 CREATE TABLE writing_sign (
-  id TEXT PRIMARY KEY NOT NULL,
+  id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('email', 'workChat', 'personal')),
   trait TEXT NOT NULL CHECK (trait IN ('finalPeriod', 'lowercase')),
   value TEXT NOT NULL CHECK (value IN ('keep', 'longer', 'never', 'on', 'off')),
   source TEXT NOT NULL CHECK (source IN ('field', 'correction')),
   dictation_id TEXT,
   day TEXT NOT NULL,
-  created_at TEXT NOT NULL,
   UNIQUE (dictation_id, trait),
   CHECK ((trait = 'finalPeriod') = (value IN ('keep', 'longer', 'never')))
 ) STRICT;
-CREATE INDEX writing_sign_recent ON writing_sign (kind, trait, created_at);
+CREATE INDEX writing_sign_recent ON writing_sign (kind, trait, id);
 ```
 
-No text. There is no foreign key: the dictation may still be in the journal file, and the id is NULL once it expired or when it was never kept. The newest 20 per kind and trait are kept. Writes go through the same gate as learned spellings (`LocalStore.learning(from:)` and `LearnedSources.source`): a dictation that was deleted or is in Trash teaches nothing, and one that ran with Keep dictations off, or that already expired, is written with a NULL id. `LearnedSources.willDelete` separates owner deletion from expiry: deletion removes the signs, expiry sets `dictation_id` to NULL. Signs of a dictation in Trash are not counted and count again after Put Back. Signs are evidence, not edits, so they are not journaled.
+No text, and no time: the day is all that says when, so what stays after a dictation expired is what the privacy policy names, a code and a day. `id` counts up and says which signs are newest; a later sign of the same dictation takes a new one. There is no foreign key: the dictation may still be in the journal file, and the id is NULL once it expired or when it was never kept. The newest 20 per kind and trait are kept. Writes go through the same gate as learned spellings (`LocalStore.learning(from:)` and `LearnedSources.source`): a dictation that was deleted or is in Trash teaches nothing, and one that ran with Keep dictations off, or that already expired, is written with a NULL id. `LearnedSources.willDelete` separates owner deletion from expiry: deletion removes the signs, expiry sets `dictation_id` to NULL. Signs of a dictation in Trash are not counted and count again after Put Back. Signs are evidence, not edits, so they are not journaled.
 
 ### D12 Logging
 
@@ -132,10 +133,10 @@ Every open question the plan left to the owner has a default adopted here. None 
 6. **Learning is off for Everywhere else** and no sign is ever recorded for it, because that kind mixes unrelated apps.
 7. **Migration number.** `v53-writing-signs`, as the lead assigned on 2026-12-21; v47 to v52 belong to other branches.
 8. **Two or more languages mean the code shows; one language shows nothing.** The threshold is the number of languages the owner configured, not whether the session language differs from the main one, so the bar does not change width between dictations in the same setup.
-9. **`DictationController.swift` is owned by another track tonight, so this change does not edit it.** Languages per app, the bar, the notch and every style work without it. Four things need it, and each has its logic and tests in a file this change owns:
-   - The period put back between two dictations: `DroppedPeriodMemo`. The controller keeps one memo after an insertion that lost its period, gives `clean` the repaired caret context, and types "." in front of the text. History, Paste Last and the last transcript keep the text without it.
-   - Signs from the same field: `InsertedStyle` in the insertion record, and `CleanupSettings.reportStyle` in `learn`. Until then a habit forms only from Correct… in Dictations.
+9. **The hook in `DictationController.swift` ships with this change** (lead, 2026-12-22): without it two dictations in one personal message run together with no period, which is worse than 0.0.2. The file belonged to another track while the rest was built, so the hook is one commit of its own, and the logic of its four parts, with their tests, sits in files this change owns:
+   - The period put back between two dictations: `DroppedPeriodMemo`. The controller keeps one memo after an insertion that lost its period, gives `clean` the repaired caret context, and types "." in front of the text. History, Paste Last and the last transcript keep the text without it. A target that moved during cleanup gets no period, and words that went into Halo's own window end the memo.
+   - Signs from the same field: `InsertedStyle` in the insertion record, and `CleanupSettings.reportStyle` in `learn`.
    - `CleanedTranscript.styleFields` at the end of the `dictation done` line.
-   - `ShortcutAction.switchLanguage`: the controller's switch over that enum is exhaustive, so the case needs a line there. `LanguageSwitch.next()` is its action.
-   The hook, with its tests, the shortcut's row, the sheet's footnote and the two privacy sentences that become true with it, is one patch, tested on this branch and handed to the lead. The branch says nowhere that these four work.
+   - `ShortcutAction.switchLanguage`: the controller's switch over that enum is exhaustive, so the case has a line there. `LanguageSwitch.next()` is its action.
+   One limit stays: a hands-free dictation reads the text around the caret when it starts. If the owner sends the message before they stop, the "." can land at the start of the emptied field.
 10. **The body of a laid out email starts with a capital**, or in lowercase when the style asks for it. Reason: the engine writes "Hi Jon, can you", and on a line of its own "can you" reads as a mistake. The style sets capitals; the word is the same.

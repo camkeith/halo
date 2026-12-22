@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Style on every route
-The style of the dictation's kind of writing SHALL shape the output on every route that cleans: the model receives its preset in the control line, and Very casual output SHALL stay lowercase at sentence starts (except "I", its contractions, all-caps words and words with an inner capital or a digit) and SHALL have no final period, on the model route, the rules route and every fallback. Apps in Keep my wording in SHALL get no style.
+The style of the dictation's kind of writing SHALL shape the output on every route that cleans: the model receives its preset in the control line, and Very casual output SHALL stay lowercase at sentence starts (except "I", its contractions, all-caps words and words with an inner capital or a digit) and SHALL lose its final period as the Final period requirement of `writing-styles` says, on the model route, the rules route and every fallback. Apps in Keep my wording in SHALL get no style.
 
 #### Scenario: Very casual in an empty field
 - **WHEN** the style is Very casual, the field is empty and the model returns "sounds good, see you then."

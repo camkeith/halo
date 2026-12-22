@@ -47,7 +47,7 @@ public struct WritingStyleSheet: View {
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Button(S.restoreDefaultsTitle) { actions.restoreKind(row.kind) }
-                    .disabled(!row.isCustomized && row.learned.isEmpty)
+                    .disabled(!row.canRestore)
                 Spacer(minLength: 0)
                 Button(S.doneTitle, action: close)
                     .buttonStyle(HaloButtonStyle(.primary, size: .small))

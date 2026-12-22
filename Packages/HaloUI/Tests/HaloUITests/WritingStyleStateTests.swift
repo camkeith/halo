@@ -92,9 +92,16 @@ import Testing
     @Test func aLearnedHabitCarriesItsLine() {
         let row = S.Row(kind: .workChat, learned: [S.Learned(trait: .finalPeriod, count: 4, of: 5)])
         #expect(row.learnedLine == "Learned from your edits")
-        #expect(row.learned(.finalPeriod)?.line == "Learned from 4 of your last 5 dictations")
+        #expect(row.learned(.finalPeriod)?.line == "Learned from 4 of the last 5 dictations Halo could check")
         #expect(row.learned(.lowercase) == nil)
         #expect(S.Row(kind: .workChat).learnedLine == nil)
+    }
+
+    /// Restore Defaults forgets the signs behind a habit, so one sign is enough to offer it.
+    @Test func restoreDefaultsIsOfferedForAChoiceOrASign() {
+        #expect(!S.Row.defaults(for: .workChat).canRestore)
+        #expect(S.Row(kind: .workChat, isCustomized: true).canRestore)
+        #expect(S.Row(kind: .workChat, hasSigns: true).canRestore)
     }
 
     @Test func theLanguageLineSaysWhatAStyleDoes() {

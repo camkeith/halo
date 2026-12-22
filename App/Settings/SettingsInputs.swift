@@ -85,6 +85,8 @@ struct SettingsInputs: Equatable {
         var keepingWording: Set<String>
         var style: WritingStyle
         var isCustomized: Bool
+        /// Halo keeps signs of this kind's style, which Restore Defaults forgets.
+        var hasSigns = false
         /// The habits that decide this kind's style now (D8).
         var learned: [WritingStyleRowsState.Learned] = []
     }
@@ -149,6 +151,7 @@ struct SettingsInputs: Equatable {
                 kind: kind, apps: Self.installed(ids, apps: apps), keepingWording: ids.intersection(effective),
                 style: cleanup?.writingStyle(for: kind) ?? .defaults(for: kind),
                 isCustomized: cleanup?.isCustomized(kind) ?? false,
+                hasSigns: cleanup?.habits.hasSigns(kind) ?? false,
                 learned: (cleanup?.habitsInUse(for: kind) ?? []).map {
                     WritingStyleRowsState.Learned(trait: $0.trait, count: $0.habit.count, of: $0.habit.of)
                 })
@@ -257,8 +260,8 @@ struct SettingsInputs: Equatable {
                             keepsWording: kind.keepingWording.contains($0.id))
                     },
                     summary: kind.style.summary, learned: kind.learned, isCustomized: kind.isCustomized,
-                    preset: kind.style.preset,
-                    finalPeriod: kind.style.finalPeriod, lowercase: kind.style.lowercase)
+                    hasSigns: kind.hasSigns, preset: kind.style.preset, finalPeriod: kind.style.finalPeriod,
+                    lowercase: kind.style.lowercase)
             },
             languages: ([inputs.language] + inputs.otherLanguages).map {
                 S.Language(name: $0.displayName(locale: locale), reach: StyleReach($0))

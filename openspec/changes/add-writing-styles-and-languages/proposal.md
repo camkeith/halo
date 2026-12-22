@@ -18,7 +18,7 @@ New capabilities: `writing-styles`, `dictation-languages`. Modified: `dictation-
 
 - One new table, `writing_sign` (slice 3). Owner choices are preferences, like today's cleanup and language settings.
 - No new dependency, model, network request, permission or GPU work.
-- `DictationController.swift` belongs to another track while this change is built. Everything works without an edit to it except four things, which ship with its hook (design.md, Lead decisions 9): the period put back between two dictations, signs read from the same field, the style codes on the `dictation done` line, and the Switch language shortcut.
+- `DictationController.swift` gets one small hook (design.md, Lead decisions 9) for four things: the period put back between two dictations, signs read from the same field, the style codes on the `dictation done` line, and the Switch language shortcut.
 - Existing setting kept: an owner who already picked Casual or Very casual keeps it in every kind.
 - Privacy Policy, README.md, CLAUDE.md, DESIGN.md and the package guides change with the slices that need it.
 
