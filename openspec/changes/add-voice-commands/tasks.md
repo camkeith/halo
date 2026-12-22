@@ -166,15 +166,24 @@ Useful alone: select text in Mail, say "make this friendlier", press Return.
 
 ## 3. Slice 3: drafts, questions and typing (size M; needs slice 2)
 
-- [ ] 3.1 Empty selection in another app: a write job with an empty source. The prompt's write text gains "When the source is empty, write from the instruction alone." Panel button "Insert"; Accept requires the same app and field, then inserts at the cursor. The fact check compares with the instruction only and says "Not in your command: ...".
+- [x] 3.1 Empty selection in another app: a write job with an empty source. The prompt's write text gains "When the source is empty, write from the instruction alone." Panel button "Insert"; Accept requires the same app and field, then inserts at the cursor. The fact check compares with the instruction only and says "Not in your command: ...".
   - Verify: `CommandPromptTests`, `AppCommandTests`.
-- [ ] 3.2 Route (design D12): `CommandPrompt.router(instruction:)`, `maxTokens` 4, sent before the rewrite in `CommandRunner`; the source is never included. `.ask` with a clean stop routes to a question; everything else continues as an edit. A request about the library (find, create, move, remind me) is a question: it opens in Quick Ask, not sent, where Ask's tools can do it.
+  - Status: built, with a system text of its own for drafts (design notes 80 to 85), Undo that takes the draft out (`RemoveSelectedTests`), and a refusal where there is no text field. The check says "it isn't in your command".
+- [x] 3.2 Route (design D12): `CommandPrompt.router(instruction:)`, `maxTokens` 4, sent before the rewrite in `CommandRunner`; the source is never included. `.ask` with a clean stop routes to a question; everything else continues as an edit. A request about the library (find, create, move, remind me) is a question: it opens in Quick Ask, not sent, where Ask's tools can do it.
   - Verify: `CommandRunnerTests` for EDIT, ASK, garbage, error; the opt-in suite's router bar; log the added milliseconds and note them here.
-- [ ] 3.3 Question: `QuickAskController` gets `func open(question: String, selection: String?)`: new chat, text in the composer, the selection through `AskSession.attachPastedText`, focus, not sent. If the composer already holds a draft, keep it and show the question in the command panel with "Copy"; never overwrite a draft.
+  - Status: built (design notes 86 to 89). `CommandRunnerTests` covers EDIT, ASK, unclean labels, a cut off label and errors. The bar and the added milliseconds are 3.2a.
+- [ ] 3.2a The lead runs the model suite on an idle Mac before slice 3 merges (design D16): `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test`, `CommandRealModelTests.draftsAreUsableAndRoutesAreRight`, which has not run yet.
+  - Verify: at least 34 of 36 routes and 5 of 6 drafts on the 16 GB and the 48 GB default models. Write the counts and the median time a route adds (`route=` in the last line) here.
+- [x] 3.3 Question: `QuickAskController` gets `func open(question: String, selection: String?)`: new chat, text in the composer, the selection through `AskSession.attachPastedText`, focus, not sent. If the composer already holds a draft, keep it and show the question in the command panel with "Copy"; never overwrite a draft.
   - Verify: `AppTests/QuickAskPanelTests.swift`: filled and not sent, nothing stored, existing draft kept.
-- [ ] 3.4 Typed entry: "Give a Command…" in the Edit menu and the status menu, no shortcut. It captures the target as the gesture does and opens the panel with an empty, focused instruction field. The status menu reads the frontmost app as Teach Halo does. Disabled when voice commands are off.
+  - Status: built as `open(question:)`, with its tests in `AppTests/QuickAskCommandTests.swift` because `QuickAskPanelTests` is a shared file (design notes 90 to 94).
+- [x] 3.4 Typed entry: "Give a Command…" in the Edit menu and the status menu, no shortcut. It captures the target as the gesture does and opens the panel with an empty, focused instruction field. The status menu reads the frontmost app as Teach Halo does. Disabled when voice commands are off.
   - Verify: menu tests, menu parity list, `ShortcutCollisionTests`; a person who cannot speak can do everything the voice path does.
-- [ ] 3.5 Snapshots `command-panel-typed-empty`, `command-panel-draft`; README, CLAUDE.md, the HaloCore guide, and the privacy paragraph: with nothing selected in another app, only the spoken words are used.
+  - Status: built (design notes 95 to 97). `StatusItemTests`, `NotchMenuParityTests` and `NoteMenuTests` hold the item, `AppCommandTests` and `NoteCommandTests` the typed path. No chord, so `ShortcutCollisionTests` has nothing new.
+- [x] 3.5 Snapshots `command-panel-typed-empty`, `command-panel-draft`; README, CLAUDE.md, the HaloCore guide, and the privacy paragraph: with nothing selected in another app, only the spoken words are used.
   - Verify: `make docs-check`, `make lint`, snapshots reviewed.
+  - Status: the entries are registered (865 entries, 1730 PNGs) and the documents are written.
+- [ ] 3.5a The lead renders `make snapshots ONLY=command,notification-toast-command,settings-dictation,shortcut` and reviews the changed PNGs in light and dark. An independent auditor approves the exact words of the changed Privacy Policy and Terms, which then go on the owner's list.
+  - Verify: both are recorded here with the head they looked at.
 - [ ] 3.6 A person checks: a reply drafted in Mail and Messages; ten spoken questions and ten spoken edits go to the right place; a typed command in a note and in Mail.
   - Verify: at least 19 of the 20 spoken ones go to the right place; list any that did not.

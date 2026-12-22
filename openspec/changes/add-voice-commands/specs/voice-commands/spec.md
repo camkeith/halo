@@ -177,8 +177,12 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** a toast says that commands don't work there, and Halo reads no text from it
 
 #### Scenario: Nothing selected
-- **WHEN** nothing is selected in the other app's field
-- **THEN** a toast says "Select the text you want to change, then try again."
+- **WHEN** nothing is selected in the other app's text field
+- **THEN** the command writes a draft from its words alone, as "Drafts and questions" says
+
+#### Scenario: Nothing selected and no text field
+- **WHEN** nothing is selected and the focus is on no text field, such as a message being read
+- **THEN** a toast says "Click where the text should go, or select the text you want to change, then try again.", and no panel opens
 
 #### Scenario: The original goes
 - **WHEN** the toast that offers Undo or Copy Original closes (other than by choosing Undo), another command is given, the app quits, the Mac locks or sleeps, or the user switches to another user
@@ -196,22 +200,63 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** Halo does not paste, and the toast says why, names the setting and offers Copy Original
 
 ### Requirement: Drafts and questions
-With nothing selected in another app, a command SHALL write a draft from the spoken words alone and insert it at the cursor after Accept. A command that is a question SHALL open Quick Ask with the words filled in and not sent. A menu item SHALL open the same panel for a typed command.
+With nothing selected in another app, a command SHALL write a draft from the command's words alone and insert it at the cursor after Accept, never over text. A command that is a question SHALL open Quick Ask with the words filled in and the selected text attached, and not sent. To tell a question from an edit, Halo SHALL give the model the command's words only, and SHALL treat anything but a clear answer as an edit. Halo MUST NOT overwrite a draft in Quick Ask. A menu item SHALL open the same panel for a typed command.
 
 #### Scenario: Draft
 - **WHEN** nothing is selected in a message field and the user says "write a short reply that Friday works"
 - **THEN** the panel shows a draft, and Insert puts it at the cursor
 
+#### Scenario: The cursor moved
+- **WHEN** the user clicked elsewhere in the same field while the draft was written, and accepts
+- **THEN** the draft goes where the cursor is now, and Undo finds it there
+
+#### Scenario: The field is not in front
+- **WHEN** another app or field is in front, or text is selected in the field, at Accept
+- **THEN** Halo inserts nothing, the panel says so and keeps Insert and Copy
+
+#### Scenario: Undo of a draft
+- **WHEN** the user chooses Undo and the draft is still where Halo put it, unchanged
+- **THEN** the draft is taken out again without using the clipboard
+- **AND** when it is not there, Halo deletes nothing and says to press Command-Z in that app
+
+#### Scenario: A made-up fact in a draft
+- **WHEN** a draft holds a number, date or link that the command does not
+- **THEN** the panel names it and says that it isn't in the command
+
+#### Scenario: A command that needs a selection
+- **WHEN** nothing is selected and the command only makes sense for existing text, such as "make this shorter"
+- **THEN** the panel says that nothing is selected, and offers no text
+
 #### Scenario: Question
 - **WHEN** the command is "when is the rent due"
 - **THEN** Quick Ask opens with that question in its composer, and nothing is sent or stored until the user sends it
+
+#### Scenario: Question about a selection
+- **WHEN** text is selected and the command is a question
+- **THEN** the selection is attached as pasted text, marked as the user's own writing only when all of it is their own words in a note
+
+#### Scenario: Quick Ask holds a draft
+- **WHEN** the command is a question and Quick Ask's composer holds words or files
+- **THEN** Quick Ask does not change, and the panel keeps the question and offers Copy and Retry
+
+#### Scenario: A library request
+- **WHEN** the command is "find my note about the trip" or "remind me to call Jon"
+- **THEN** it opens in Quick Ask as a question does, where Ask's tools can do it
 
 #### Scenario: Typed command
 - **WHEN** the user chooses Give a Command and types one
 - **THEN** it behaves as if the words had been spoken
 
+#### Scenario: An empty typed command
+- **WHEN** the typed command's field is empty and the user presses Return
+- **THEN** nothing runs, and the field keeps the focus
+
+#### Scenario: Typing turned off
+- **WHEN** Voice commands is off in Settings, or a dictation is running
+- **THEN** Give a Command is disabled in the Edit menu and in the menu bar menu
+
 ### Requirement: Commands stay private
-Everything SHALL run on the Mac. Halo SHALL NOT store a command, its source or its result, and SHALL NOT log them, their length or their token counts.
+Everything SHALL run on the Mac. Halo SHALL NOT store a command, its source or its result, and SHALL NOT log them, their length or their token counts. A question becomes a stored Ask chat only when the user sends it.
 
 #### Scenario: After the panel closes
 - **WHEN** the panel and its Undo toast are gone
