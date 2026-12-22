@@ -122,6 +122,16 @@ extension UTF16Text {
         return columns
     }
 
+    /// The line breaks before `end`, CRLF counted once.
+    func lineBreaks(to end: Int) -> Int {
+        var breaks = 0
+        for index in 0..<end where Unit.isLineEnd(self[index]) {
+            if self[index] == Unit.newline, index > 0, self[index - 1] == Unit.carriageReturn { continue }
+            breaks += 1
+        }
+        return breaks
+    }
+
     func string(_ range: NSRange) -> String {
         var units: [UInt16] = []
         units.reserveCapacity(range.length)

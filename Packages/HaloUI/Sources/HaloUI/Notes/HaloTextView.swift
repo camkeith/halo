@@ -77,6 +77,8 @@ public final class HaloTextView: NSTextView {
     lazy var componentChoosers = ComponentChoosers()
     /// Replaces the system beep for a refused list key (tests count it).
     var beepHook: (@MainActor () -> Void)?
+    /// Turn Into's answers for the last text and selection a menu asked about.
+    var turnIntoAnswers: TurnIntoAnswers?
     /// The block "+" in the gutter (add-notes-live-editing D2, D16).
     lazy var blockPlus: BlockInsertButton = {
         let button = BlockInsertButton()
@@ -614,8 +616,11 @@ public final class HaloTextView: NSTextView {
             }
             return canInsert(request.component, placement: request.placement)
         case let action? where Self.turnIntoActions.contains(action):
-            explain(item, turnIntoHelp)
-            return canTurnInto
+            guard let component = Self.turnIntoItems.first(where: { $0.action == action })?.component else {
+                return false
+            }
+            explain(item, turnIntoHelp(component))
+            return canTurnInto(component)
         case #selector(formatIndent(_:)), #selector(formatOutdent(_:)):
             explain(item, formatHelp)
             return isEditable && readingRenderer == nil && !hasMarkedText()

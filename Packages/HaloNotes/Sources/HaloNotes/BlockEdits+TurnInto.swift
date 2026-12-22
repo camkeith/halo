@@ -6,16 +6,10 @@ extension BlockEdits {
     /// The selection's lines turned into `component`'s kind (Format and the context menu's Turn Into, design D3):
     /// only line markers, fences, the blank lines isolation needs and one level of indent of an item's nested
     /// lines change. Turning lines that are all already that kind into it again makes them body text, as Format's
-    /// heading and checklist items toggle. Nil where `turnIntoRefusal` names a place, and for a component that is
+    /// heading and checklist items toggle. Nil where `TurnIntoCheck` refuses the kind, and for a component that is
     /// not a block kind.
     public static func turnInto(_ component: Component, in text: String, selection: NSRange) -> Edit? {
-        switch component {
-        case .bodyText, .heading, .bulletedList, .numberedList, .checklist, .quote, .callout, .codeBlock: break
-        case .table, .divider, .embed: return nil
-        }
-        let document = Document(text)
-        guard document.turnIntoRefusal(selection) == nil else { return nil }
-        return document.turnInto(component, selection: selection)
+        TurnIntoCheck(in: text, selection: selection).result(component).edit
     }
 
     /// Where Format's block items and Turn Into do not act (design D3).
@@ -35,16 +29,78 @@ extension BlockEdits {
         /// A list item that shares its line with the quote, callout or item it sits in, with lines nested in it:
         /// Halo reads only the line's first marker, so those lines would read differently.
         case innerItem
+        /// An indented line below would read as something else after this change, mostly because the kind is written
+        /// at the line's start and so ends the list around it. Another kind may still act.
+        case linesBelow
     }
 
-    /// The place that stops Turn Into on `selection`, or nil where it acts.
+    /// The place that stops Turn Into on `selection` before the kind matters, or nil. `TurnIntoCheck` answers for
+    /// one kind.
     public static func turnIntoRefusal(in text: String, selection: NSRange) -> TurnIntoRefusal? {
         Document(text).turnIntoRefusal(selection)
+    }
+
+    /// Where Turn Into acts for one text and selection. A menu asks for ten kinds, and this scans the note once.
+    public struct TurnIntoCheck {
+        let document: Document
+        let selection: NSRange
+        /// What stops the change before its kind matters.
+        let refusal: TurnIntoRefusal?
+        /// What starts on each line now, read only where an indented line could come to read differently.
+        let lineStarts: [Int: [HaloMarkdown.LineStart]]?
+
+        public init(in text: String, selection: NSRange) {
+            let document = Document(text)
+            self.document = document
+            self.selection = selection
+            refusal = document.turnIntoRefusal(selection)
+            let indented = refusal == nil && document.scope(selection).map(document.hasIndentedLine(around:)) == true
+            lineStarts = indented ? HaloMarkdown.lineStarts(text) : nil
+        }
+
+        /// Why `component` is off here, or nil where it acts (design D3).
+        public func refusal(for component: Component) -> TurnIntoRefusal? { result(component).refusal }
+
+        /// The edit for `component` with `mapping` (the selection when nil) carried through it, or why there is none.
+        func result(
+            _ component: Component, mapping: NSRange? = nil, toggles: Bool = true
+        ) -> (edit: Edit?, refusal: TurnIntoRefusal?) {
+            switch component {
+            case .bodyText, .heading, .bulletedList, .numberedList, .checklist, .quote, .callout, .codeBlock: break
+            case .table, .divider, .embed: return (nil, nil)
+            }
+            if let refusal {
+                // A tab matters only on a line that moves, and a box after a bullet moves nothing.
+                guard refusal == .unevenIndent, component == .checklist, document.checklistMovesNothing(selection)
+                else { return (nil, refusal) }
+            }
+            var made: Edit?
+            if component.isCodeKind || component.isHeading || component.isListKind,
+                let plain = document.unwrappingQuotes(selection, for: component, mapping: mapping)
+            {
+                // Body Text first, then the kind on the paragraphs and lists that gives (design D3).
+                let rest = TurnIntoCheck(in: plain.edit.change.text, selection: plain.lines)
+                    .result(component, mapping: plain.edit.selection, toggles: false)
+                guard let edit = rest.edit else { return rest }
+                made = Edit(
+                    change: plain.edit.change.followed(by: edit.change, original: document.text),
+                    selection: edit.selection)
+            } else {
+                made = document.turnInto(component, selection: selection, mapping: mapping, toggles: toggles)
+            }
+            guard let made else { return (nil, nil) }
+            if let lineStarts, let scope = document.scope(selection, requested: component),
+                let refusal = document.misreading(of: component, on: scope, lineStarts, after: made)
+            {
+                return (nil, refusal)
+            }
+            return (made, nil)
+        }
     }
 }
 
 extension BlockEdits.Document {
-    func turnIntoRefusal(_ selection: NSRange) -> BlockEdits.TurnIntoRefusal? {
+    func turnIntoRefusal(_ selection: NSRange, ignoringTabs: Bool = false) -> BlockEdits.TurnIntoRefusal? {
         switch region(of: selection) {
         case .table: return .table
         case .frontMatter: return .frontMatter
@@ -58,7 +114,7 @@ extension BlockEdits.Document {
         let moved = unevenlyMovedLines(scope)
         let verbatim = HaloMarkdown.verbatimBlocks(text)
         if let refusal = refusal(of: verbatim, on: [scope.first...scope.last] + moved.lines) { return refusal }
-        if moved.tabbed { return .unevenIndent }
+        if moved.tabbed, !ignoringTabs { return .unevenIndent }
         if innerItemWithNestedLines(scope) { return .innerItem }
         return rereadRefusal(of: verbatim, outside: scope, selection)
     }
@@ -81,6 +137,108 @@ extension BlockEdits.Document {
             after.remove(at: index)
         }
         return nil
+    }
+
+    /// Whether a line could come to read differently: one in `scope` sits deep in a list or quote, or an indented line
+    /// of that list or quote, or a lazy one, follows.
+    func hasIndentedLine(around scope: Scope) -> Bool {
+        var current = line(at: scope.first)
+        while true {
+            if !isBlank(current) {
+                let prefix = containerPrefix(current)
+                let depth = prefix.columns - 2 * prefix.quotes
+                if depth >= (current.start > scope.last ? 1 : 4) { return true }
+                if current.start > scope.last, prefix.quotes == 0 { return isLazyLine(current) }
+            }
+            if current.next >= units.count || current.next == current.start { return false }
+            current = line(at: current.next)
+        }
+    }
+
+    /// Why `edit` would make a line read as something it is not, or nil (design D3). `before` holds what starts on
+    /// each line now. Below `scope` every line keeps its reading, except that one that only carried on the block
+    /// above may start a block of its own, but not code. The changed lines give code to Code Block alone.
+    func misreading(
+        of component: BlockEdits.Component, on scope: Scope, _ before: [Int: [HaloMarkdown.LineStart]],
+        after edit: BlockEdits.Edit
+    ) -> BlockEdits.TurnIntoRefusal? {
+        let after = HaloMarkdown.lineStarts(edit.change.text)
+        let last = line(at: scope.last)
+        let count = units.lineBreaks(to: units.count)
+        let made = Array(edit.change.text.utf16)
+        let shift = made.lineBreaks(to: made.count) - count
+        let first = units.lineBreaks(to: scope.first) + 1
+        let below = last.next > last.end ? units.lineBreaks(to: last.next) + 1 : count + 2
+        for number in below..<count + 2 {
+            let old = before[number] ?? []
+            let new = after[number + shift] ?? []
+            // Words indented to a new list item's own join it.
+            let joins = number == below && component.isListKind && marked(line(at: last.next)).kind == .plain
+            if joins, old == [.paragraph], new.isEmpty { continue }
+            if old.isEmpty ? new.contains(where: \.isCode) : new != old { return .linesBelow }
+        }
+        if component.isCodeKind || scope.unwrapsCode { return nil }
+        let madeCode = (first..<max(first, below + shift)).contains {
+            after[$0]?.contains(where: \.isCode) == true
+        }
+        return madeCode ? .innerItem : nil
+    }
+
+    /// Whether Checklist leaves the lines under the changed items where they are: each is a bullet with one space
+    /// after it, where the box goes, and not all have one yet.
+    func checklistMovesNothing(_ selection: NSRange) -> Bool {
+        let marks = touchedLines(selection).filter { !isBlank($0) }.map(marked)
+        return marks.contains { $0.kind == .bullet }
+            && marks.allSatisfy { mark in
+                mark.item.map { $0.bullet != nil && contentWidth(of: $0) == $0.indentColumns + 2 } ?? false
+            }
+            && turnIntoRefusal(selection, ignoringTabs: true) == nil
+    }
+
+    /// Body Text on every callout `selection` changes from its head line and, except for Code Block, which keeps a
+    /// quote's lines byte for byte, on each run of quote lines it touches where one holds a block of its own: one
+    /// edit with `mapping` carried through it, and the range that holds the changed lines after it. Nil where there
+    /// is nothing of the kind.
+    func unwrappingQuotes(
+        _ selection: NSRange, for component: BlockEdits.Component, mapping: NSRange?
+    ) -> (edit: BlockEdits.Edit, lines: NSRange)? {
+        guard let scope = scope(selection) else { return nil }
+        var runs: [(range: NSRange, unwraps: Bool)] = []
+        var isRun = false
+        for current in touchedLines(NSRange(scope.first, line(at: scope.last).end)) {
+            let mark = marked(current)
+            let isHead = mark.kind == .calloutHead
+            guard isHead || mark.kind == .quote else {
+                isRun = false
+                continue
+            }
+            if isHead || !isRun { runs.append((NSRange(current.start, current.end), false)) }
+            isRun = true
+            runs[runs.count - 1].range = NSRange(runs[runs.count - 1].range.location, current.end)
+            if isHead || (!component.isCodeKind && startsWithMarker(mark)) { runs[runs.count - 1].unwraps = true }
+        }
+        var made: BlockEdits.Edit?
+        for run in runs.reversed() where run.unwraps {
+            let document = made.map { BlockEdits.Document($0.change.text) } ?? self
+            guard
+                let edit = document.turnInto(
+                    .bodyText(""), selection: run.range, mapping: made?.selection ?? mapping ?? selection)
+            else { continue }
+            let change = made?.change.followed(by: edit.change, original: text) ?? edit.change
+            made = BlockEdits.Edit(change: change, selection: edit.selection)
+        }
+        guard let made else { return nil }
+        let tail = units.count - line(at: scope.last).end
+        return (made, NSRange(scope.first, (made.change.text as NSString).length - tail))
+    }
+
+    /// Whether a quote line's words start with a marker of their own: a list item, a heading or a quote.
+    func startsWithMarker(_ mark: MarkedLine) -> Bool {
+        let words = BlockScanner.Line(start: mark.contentStart, end: mark.line.end, next: mark.line.next)
+        switch marked(words).kind {
+        case .plain, .calloutHead: return false
+        case .heading, .bullet, .numbered, .checklist, .quote: return true
+        }
     }
 
     /// The lines nested in the items a change rewrites that would not move evenly with them, as one-line ranges:
@@ -410,13 +568,20 @@ extension BlockEdits.Document {
         return current.start
     }
 
-    func turnInto(_ requested: BlockEdits.Component, selection: NSRange) -> BlockEdits.Edit? {
+    /// The edit for `requested` with `mapping` (the selection when nil) carried through it. `toggles`: lines that are
+    /// all that kind already become body text.
+    func turnInto(
+        _ requested: BlockEdits.Component, selection: NSRange, mapping: NSRange? = nil, toggles: Bool = true
+    ) -> BlockEdits.Edit? {
         guard let scope = scope(selection, requested: requested) else { return nil }
         let (first, last, unwrapsCode) = (scope.first, scope.last, scope.unwrapsCode)
+        let mapping = mapping ?? selection
         if let change = scope.calloutTypeChange {
-            return finish([Piece(range: change.range, text: change.type, caret: nil)], mapping: selection)
+            return finish([Piece(range: change.range, text: change.type, caret: nil)], mapping: mapping)
         }
         var changes: [Change] = []
+        // A callout is not that kind already: Quote on one whose head goes keeps its lines quoted.
+        var leavesCallout = false
         var current = line(at: first)
         let fencedLines = unwrapsCode ? fenceLines(from: first, to: last) : []
         while true {
@@ -426,6 +591,7 @@ extension BlockEdits.Document {
                 changes.append(.separator(current))
             } else {
                 let mark = marked(current)
+                if mark.kind == .calloutHead { leavesCallout = true }
                 if let index = blockIndex(holding: current.start), case .heading = blocks[index].kind,
                     current.start != blocks[index].range.location, BlockScanner.setextLevel(units, current) != nil
                 {
@@ -449,8 +615,8 @@ extension BlockEdits.Document {
 
         var target = requested
         if unwrapsCode, case .codeBlock = requested { target = .bodyText("") }
-        if !unwrapsCode, isAlready(target, contents) { target = .bodyText("") }
-        return apply(target, changes: changes, unwrapsCode: unwrapsCode, selection: selection)
+        if toggles, !unwrapsCode, !leavesCallout, isAlready(target, contents) { target = .bodyText("") }
+        return apply(target, changes: changes, unwrapsCode: unwrapsCode, selection: mapping)
     }
 
     func calloutTypeRange(_ head: BlockScanner.Line) -> NSRange {
@@ -510,7 +676,14 @@ extension BlockEdits.Document {
             pieces.append(
                 Piece(
                     range: NSRange(location: firstLine.start, length: 0), text: "```" + language + newline, caret: nil))
-            pieces.append(Piece(range: NSRange(location: lastLine.end, length: 0), text: newline + "```", caret: nil))
+            // After the last line of words: a removed underline takes its line break along, and a closing fence there
+            // would run into the line below.
+            let end = changes.reversed().lazy.compactMap {
+                if case .content(let mark) = $0 { mark.line.end } else { nil }
+            }
+            pieces.append(
+                Piece(range: NSRange(location: end.first ?? lastLine.end, length: 0), text: newline + "```", caret: nil)
+            )
         }
         // A code block keeps its lines byte for byte, wrapped or unwrapped into body text.
         let verbatim = target.isCodeKind || (unwrapsCode && target == .bodyText(""))
@@ -522,11 +695,17 @@ extension BlockEdits.Document {
         }()
         var number = startingNumber(before: changes)
         var previous: MarkedLine?
+        // The line of words directly above, a removed underline or fence between them left out.
+        var above: MarkedLine?
+        // The column the last new list item's own lines sit at.
+        var innerColumn = 0
         // A list marker of another width moves the lines nested in its item with it, and an item that leaves its
         // list takes them one level out, so the outline keeps its depth (design D3). Innermost item last; each
-        // delta is the shift the lines nested in that item take, and each number the next number a nested item
-        // there takes, so every level counts from one of its own.
-        var nesting: [(item: ItemMarker, delta: Int, number: Int)] = []
+        // delta is the shift the lines nested in that item take.
+        var nesting: [(item: ItemMarker, delta: Int)] = []
+        // The numbered items written so far that can hold the next line, innermost last: the column their content
+        // starts at and the next number there, so every level counts from one of its own.
+        var numbering: [(column: Int, next: Int)] = []
         for change in changes {
             switch change {
             case .removed(let removed):
@@ -537,6 +716,7 @@ extension BlockEdits.Document {
                 let text = quoted ? ">" : ""
                 pieces.append(minimal(NSRange(separator.start, separator.end), text))
                 previous = nil
+                above = nil
             case .content(let mark):
                 // A callout's title becomes a paragraph of its own: a separator follows it.
                 let isTitle = mark.kind == .calloutHead
@@ -548,32 +728,42 @@ extension BlockEdits.Document {
                     previous = mark
                     continue
                 }
+                // A heading's words stay a paragraph of their own beside the lines changed with them.
+                if !verbatim, quoted || target == .bodyText(""), let above, separatesHeading(mark, from: above) {
+                    let start = NSRange(location: mark.line.start, length: 0)
+                    pieces.append(Piece(range: start, text: (quoted ? ">" : "") + newline, caret: nil))
+                }
+                above = mark
                 while let last = nesting.last, mark.indentColumns < contentWidth(of: last.item) {
                     nesting.removeLast()
                 }
                 if verbatim {
-                    if target.isCodeKind, let item = mark.item { nesting.append((item, -contentWidth(of: item), 1)) }
+                    if target.isCodeKind, let item = mark.item { nesting.append((item, -contentWidth(of: item))) }
                     previous = mark
                     continue
                 }
-                var counter = nesting.last?.number ?? number
                 let shift = nesting.last?.delta ?? 0
-                let prefix = prefix(for: target, mark, number: &counter, shift: shift)
-                if nesting.isEmpty { number = counter } else { nesting[nesting.count - 1].number = counter }
+                let indent = indent(of: mark, shift: shift)
+                let columns = Array(indent.utf16).columns(0, indent.utf16.count)
+                while let last = numbering.last, columns < last.column { numbering.removeLast() }
+                let prefix = prefix(for: target, mark, indent: indent, number: numbering.last?.next ?? number)
+                if numbering.isEmpty { number += 1 } else { numbering[numbering.count - 1].next += 1 }
                 pieces.append(minimal(NSRange(mark.line.start, mark.contentStart), prefix))
+                let marker = Array(prefix.utf16)
+                // Past the new marker, without its task box.
+                innerColumn = marker.columns(0, marker.count) - (target == .checklist ? 4 : 0)
+                numbering.append((innerColumn, 1))
                 if let item = mark.item {
-                    // Where the lines nested in the item go: past the new marker without its task box, to the
-                    // content of the item around a body paragraph, and to the line's start under any other kind.
+                    // Where the lines nested in the item go: past the new marker, to the content of the item around
+                    // a body paragraph, and to the line's start under any other kind.
                     let width = contentWidth(of: item)
-                    let marker = Array(prefix.utf16)
                     let column: Int
                     switch target {
-                    case .bulletedList, .numberedList: column = marker.columns(0, marker.count)
-                    case .checklist: column = marker.columns(0, marker.count) - 4
+                    case .bulletedList, .numberedList, .checklist: column = innerColumn
                     case .bodyText: column = enclosingColumn(of: mark) + shift
                     default: column = 0
                     }
-                    nesting.append((item, column - width, 1))
+                    nesting.append((item, column - width))
                 }
                 if isTitle {
                     pieces.append(
@@ -581,6 +771,7 @@ extension BlockEdits.Document {
                             range: NSRange(location: mark.line.end, length: 0),
                             text: newline + (quoted ? ">" : ""), caret: nil))
                     previous = nil
+                    above = nil
                     continue
                 }
                 previous = mark
@@ -597,7 +788,8 @@ extension BlockEdits.Document {
         }
         // Isolation (design D3): a blank line above when the line above would absorb the result, and one below
         // when the line below would be absorbed by it or change it.
-        if let next = after.map({ line(at: $0) }), !isBlank(next), needsBlankBelow(next, last: lastLine, target: target)
+        if let next = after.map({ line(at: $0) }), !isBlank(next),
+            needsBlankBelow(next, last: lastLine, target: target, innerColumn: innerColumn)
         {
             pieces.append(Piece(range: NSRange(location: lastLine.end, length: 0), text: newline, caret: nil))
         }
@@ -639,6 +831,14 @@ extension BlockEdits.Document {
         }
     }
 
+    /// Whether `mark` and `above` are lines of two blocks and either is a heading.
+    func separatesHeading(_ mark: MarkedLine, from above: MarkedLine) -> Bool {
+        guard let index = blockIndex(holding: mark.line.start), let other = blockIndex(holding: above.line.start),
+            index != other
+        else { return false }
+        return [index, other].contains { if case .heading = blocks[$0].kind { true } else { false } }
+    }
+
     /// Where a line's hard break markup starts: before its trailing spaces and tabs, and before a trailing `\`.
     func hardBreakStart(_ line: BlockScanner.Line) -> Int {
         var end = units.trimmedEnd(line.start, line.end)
@@ -648,18 +848,19 @@ extension BlockEdits.Document {
         return units.trimmedEnd(line.start, end)
     }
 
-    /// The marker a line takes for `target`. Its indent moves by `shift` columns when the item it sits in moves its
-    /// nested lines (spaces, because a tab there is refused), and a line indented too deep to start a block, which
-    /// only continued a paragraph, takes the indent of the item around it.
-    func prefix(for target: BlockEdits.Component, _ mark: MarkedLine, number: inout Int, shift: Int = 0) -> String {
-        var indent = ""
-        if mark.kind != .quote, mark.kind != .calloutHead {
-            let enclosing = mark.indentColumns < 4 ? 0 : enclosingColumn(of: mark)
-            let columns = mark.indentColumns - enclosing < 4 ? mark.indentColumns : enclosing
-            indent =
-                columns + shift == mark.indentColumns
-                ? mark.indent : String(repeating: " ", count: max(0, columns + shift))
-        }
+    /// The indent a line takes. It moves by `shift` columns when the item it sits in moves its nested lines (spaces,
+    /// because a tab there is refused), and a line indented too deep to start a block, which only continued a
+    /// paragraph, takes the indent of the item around it.
+    func indent(of mark: MarkedLine, shift: Int) -> String {
+        guard mark.kind != .quote, mark.kind != .calloutHead else { return "" }
+        let enclosing = mark.indentColumns < 4 ? 0 : enclosingColumn(of: mark)
+        let columns = mark.indentColumns - enclosing < 4 ? mark.indentColumns : enclosing
+        return columns + shift == mark.indentColumns
+            ? mark.indent : String(repeating: " ", count: max(0, columns + shift))
+    }
+
+    /// The marker a line takes for `target`, after `indent` where the kind keeps it.
+    func prefix(for target: BlockEdits.Component, _ mark: MarkedLine, indent: String, number: Int) -> String {
         switch target {
         case .heading(let level): return String(repeating: "#", count: min(6, max(1, level))) + " "
         case .bulletedList:
@@ -669,7 +870,6 @@ extension BlockEdits.Document {
             if let item = mark.item, let bullet = item.bullet { return indent + bulletString(bullet) + " [ ] " }
             return indent + "- [ ] "
         case .numberedList:
-            defer { number += 1 }
             let delimiter = mark.item?.delimiter == Unit.closeParen ? ")" : "."
             return indent + "\(number)\(delimiter) "
         case .quote, .callout: return "> "
@@ -813,7 +1013,9 @@ extension BlockEdits.Document {
         }
     }
 
-    func needsBlankBelow(_ below: BlockScanner.Line, last: BlockScanner.Line, target: BlockEdits.Component) -> Bool {
+    func needsBlankBelow(
+        _ below: BlockScanner.Line, last: BlockScanner.Line, target: BlockEdits.Component, innerColumn: Int
+    ) -> Bool {
         let mark = marked(below)
         let sameBlock = blockIndex(holding: below.start).map { blocks[$0].range.location <= last.start } ?? false
         switch target {
@@ -828,9 +1030,10 @@ extension BlockEdits.Document {
         case .heading, .codeBlock, .table, .divider, .embed:
             return false
         case .bulletedList, .numberedList, .checklist:
-            return mark.kind == .plain && !sameBlock && mark.indentColumns == 0
+            // Words indented to the new item's own join it; any others would only be read into it.
+            return mark.kind == .plain && !sameBlock && mark.indentColumns < innerColumn
         case .quote, .callout:
-            return (mark.kind == .plain && !sameBlock) || mark.kind == .quote
+            return (mark.kind == .plain && !sameBlock) || mark.kind == .quote || mark.kind == .calloutHead
         }
     }
 
@@ -922,6 +1125,11 @@ extension BlockEdits.Component {
         case .bulletedList, .numberedList, .checklist: true
         default: false
         }
+    }
+
+    var isHeading: Bool {
+        if case .heading = self { return true }
+        return false
     }
 
     var isCodeKind: Bool {

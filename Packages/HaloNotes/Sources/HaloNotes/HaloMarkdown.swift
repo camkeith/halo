@@ -35,6 +35,42 @@ public enum HaloMarkdown {
         for child in document.children { parser.visitBlock(child, depth: 0) }
         return parser.verbatim
     }
+
+    /// A block that can start on a line, at any depth. Quotes and lists are left out: only what they hold counts.
+    enum LineStart: Equatable {
+        case item, paragraph, heading, table, rule
+        /// With the code or the raw HTML, which a change of indent can alter.
+        case code(String)
+        case html(String)
+
+        var isCode: Bool {
+            if case .code = self { return true }
+            return false
+        }
+    }
+
+    /// What starts on each line of the note, by line number from 1, as swift-markdown reads it. A line with nothing
+    /// is blank or carries on the block above it.
+    static func lineStarts(_ text: String) -> [Int: [LineStart]] {
+        var result: [Int: [LineStart]] = [:]
+        func visit(_ markup: Markup) {
+            var start: LineStart?
+            switch markup {
+            case is ListItem: start = .item
+            case is Paragraph: start = .paragraph
+            case is Heading: start = .heading
+            case let code as CodeBlock: start = .code(code.code)
+            case let html as HTMLBlock: start = .html(html.rawHTML)
+            case is Markdown.Table: start = .table
+            case is ThematicBreak: start = .rule
+            default: break
+            }
+            if let start, let line = markup.range?.lowerBound.line { result[line, default: []].append(start) }
+            if start == nil || start == .item { for child in markup.children { visit(child) } }
+        }
+        visit(Document(parsing: Parser(text).masked, options: [.disableSmartOpts]))
+        return result
+    }
 }
 
 private struct Parser {

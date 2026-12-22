@@ -123,6 +123,17 @@ import Testing
         #expect(BlockScanner.tokens(of: blocks[2], in: string).map { string.substring(with: $0.range) } == ["==="])
     }
 
+    /// Indented code ends at the first line indented less than four columns, as in CommonMark.
+    @Test func indentedCodeEndsAtALineThatIsNot() {
+        for (text, kinds) in [
+            ("    code\n<div>\nx\n</div>", [BlockKind.codeBlock(fenced: false), .html]),
+            ("    code\n   words", [.codeBlock(fenced: false), .paragraph]),
+            ("    code\n\tmore", [.codeBlock(fenced: false)]),
+        ] {
+            #expect(BlockScanner.scanAll(text as NSString).map(\.kind) == kinds, "\(text.debugDescription)")
+        }
+    }
+
     @Test func inlineTokensSkipCodeAndLinks() {
         let text = "`#not` [#not](u) *em* ==hi== https://x.y/#a [^1] <b>#no</b> \\#no #yes"
         let string = text as NSString

@@ -44,6 +44,52 @@ public struct TextChange: Sendable, Equatable {
         return TextChange(text: result as String, replacements: replacements)
     }
 
+    /// This change and then `next`, made on its text, as one change of `original`: only what both kept is kept.
+    func followed(by next: TextChange, original: String) -> TextChange {
+        typealias Kept = (from: Int, to: Int, length: Int)
+        // The stretches outside the replacements, the tail included, with where each sits before and after.
+        func kept(_ replacements: [Replacement], length: Int) -> [Kept] {
+            var result: [Kept] = []
+            var from = 0
+            var to = 0
+            for replacement in replacements {
+                result.append((from, to, replacement.original.location - from))
+                from = replacement.original.end
+                to = replacement.updated.end
+            }
+            result.append((from, to, length - from))
+            return result
+        }
+        let first = kept(replacements, length: original.utf16.count)
+        let second = kept(next.replacements, length: text.utf16.count)
+        let result = next.text as NSString
+        var edits: [(range: NSRange, replacement: String)] = []
+        var from = 0
+        var to = 0
+        func close(_ original: Int, _ updated: Int) {
+            guard original > from || updated > to else { return }
+            edits.append((NSRange(from, original), result.substring(with: NSRange(to, updated))))
+        }
+        var i = 0
+        var j = 0
+        while i < first.count, j < second.count {
+            let start = max(first[i].to, second[j].from)
+            let firstEnd = first[i].to + first[i].length
+            let secondEnd = second[j].from + second[j].length
+            let length = min(firstEnd, secondEnd) - start
+            if length > 0 {
+                let original = first[i].from + start - first[i].to
+                let updated = second[j].to + start - second[j].from
+                close(original, updated)
+                from = original + length
+                to = updated + length
+            }
+            if firstEnd <= secondEnd { i += 1 } else { j += 1 }
+        }
+        close(original.utf16.count, result.length)
+        return TextChange.applying(edits, to: original)
+    }
+
     /// The one replacement that turns `old` into `new`: the common prefix and suffix
     /// are kept, and neither cuts a surrogate pair.
     public static func difference(from old: String, to new: String) -> (range: NSRange, replacement: String)? {

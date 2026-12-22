@@ -324,6 +324,42 @@ import Testing
         #expect(link.toolTip == "Move out of the properties to add this.")
     }
 
+    /// A kind that would make the lines below read as code is off with its reason, while the kinds that keep the list
+    /// stay on, and the answers follow the caret and the text.
+    @Test func aKindSaysWhyItIsOffForTheLinesBelow() {
+        let text = "- a\n    - b\n    - c\n\nPlans"
+        let harness = EditorHarness(text: text)
+        let view = harness.textView
+        func off() -> [String] {
+            HaloTextView.turnIntoItems.compactMap { component, action in
+                let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                let on = view.validateUserInterfaceItem(item)
+                #expect(on == (item.toolTip == nil))
+                #expect(item.accessibilityHelp() == item.toolTip)
+                if let why = item.toolTip {
+                    #expect(
+                        why == "The lines below would read differently after this change. "
+                            + "Outdent them or add a blank line first.")
+                }
+                return on ? nil : component.menuTitle
+            }
+        }
+        view.setSelectedRange(NSRange(location: 10, length: 0))
+        #expect(off() == ["Heading 1", "Heading 2", "Heading 3", "Quote", "Callout\u{2026}", "Code Block\u{2026}"])
+        // The chord sent anyway changes nothing.
+        view.formatHeading1(nil)
+        #expect(view.string == text)
+        view.setSelectedRange(NSRange(location: 25, length: 0))
+        #expect(off().isEmpty)
+        view.setSelectedRange(NSRange(location: 18, length: 0))
+        view.formatOutdent(nil)
+        #expect(view.string == "- a\n    - b\n- c\n\nPlans")
+        view.setSelectedRange(NSRange(location: 10, length: 0))
+        #expect(off().isEmpty)
+        view.formatHeading1(nil)
+        #expect(view.string == "- a\n# b\n- c\n\nPlans")
+    }
+
     /// In the Reading view Insert, Format and Turn Into say to switch to Source.
     @Test func readingSaysToSwitchToSource() {
         let harness = EditorHarness(text: "Plans")

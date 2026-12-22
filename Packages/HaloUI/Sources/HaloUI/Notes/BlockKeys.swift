@@ -31,11 +31,40 @@ extension HaloTextView {
 
     static let turnIntoActions = Set(turnIntoItems.map(\.action))
 
-    /// Whether Format's block items and Turn Into act here: an editable note in Source, outside front matter,
-    /// tables and raw HTML (design D3).
-    var canTurnInto: Bool {
+    /// Whether Format's block item or Turn Into for `component` acts here: an editable note in Source, where the
+    /// change would rewrite no properties, table, HTML or nested code and misread no line below (design D3).
+    func canTurnInto(_ component: NoteComponent) -> Bool {
         guard isEditable, readingRenderer == nil, !hasMarkedText() else { return false }
-        return BlockEdits.turnIntoRefusal(in: string, selection: selectedRange()) == nil
+        return turnIntoRefusal(component) == nil
+    }
+
+    /// Why `BlockEdits` refuses `component` on the selection, or nil. A menu asks for ten kinds, twice each, so the
+    /// check and its answers are kept while the text and the selection are the same.
+    private func turnIntoRefusal(_ component: NoteComponent) -> BlockEdits.TurnIntoRefusal? {
+        let text = string
+        let selection = selectedRange()
+        if turnIntoAnswers?.text != text || turnIntoAnswers?.selection != selection {
+            turnIntoAnswers = TurnIntoAnswers(
+                text: text, selection: selection, check: BlockEdits.TurnIntoCheck(in: text, selection: selection))
+        }
+        if let known = turnIntoAnswers?.refusals[component] { return known }
+        let kind: BlockEdits.Component? =
+            switch component {
+            case .callout: .callout(type: "note")
+            case .codeBlock: .codeBlock(language: "")
+            default: component.blockComponent(nil)
+            }
+        let refusal = kind.flatMap { turnIntoAnswers?.check.refusal(for: $0) }
+        turnIntoAnswers?.refusals.updateValue(refusal, forKey: component)
+        return refusal
+    }
+
+    /// One text and selection's Turn Into answers.
+    struct TurnIntoAnswers {
+        var text: String
+        var selection: NSRange
+        var check: BlockEdits.TurnIntoCheck
+        var refusals: [NoteComponent: BlockEdits.TurnIntoRefusal?] = [:]
     }
 
     /// Help for an Insert item in the Reading view, where nothing is inserted.
@@ -49,12 +78,13 @@ extension HaloTextView {
     /// Help for Edit Link… with the caret outside a link.
     public static let caretInLinkToEdit = "Put the caret in a link to edit it."
 
-    /// Why Format's block items and Turn Into are off where the caret is, or nil where they act (design D3).
-    var turnIntoHelp: String? {
+    /// Why Format's block item or Turn Into for `component` is off where the caret is, or nil where it acts
+    /// (design D3).
+    func turnIntoHelp(_ component: NoteComponent) -> String? {
         if readingRenderer != nil { return Self.switchToSourceToChange }
         guard isEditable else { return nil }
         if hasMarkedText() { return Self.finishComposingFirst }
-        switch BlockEdits.turnIntoRefusal(in: string, selection: selectedRange()) {
+        switch turnIntoRefusal(component) {
         case .table?: return "Move out of the table to change this block."
         case .frontMatter?: return "Move out of the properties to change this block."
         case .html?: return "Halo keeps HTML as you wrote it, so it doesn't change this block."
@@ -65,6 +95,8 @@ extension HaloTextView {
         case .innerItem?:
             return "Halo keeps the lines under an item in a quote or list as you wrote them, "
                 + "so it doesn't change this block."
+        case .linesBelow?:
+            return "The lines below would read differently after this change. Outdent them or add a blank line first."
         case nil: return nil
         }
     }
@@ -104,7 +136,7 @@ extension HaloTextView {
             beep()
             return
         }
-        guard canTurnInto else { return }
+        guard canTurnInto(component) else { return }
         let inFence = component == .codeBlock && BlockEdits.touchesFencedCode(in: string, selection: selectedRange())
         guard let chooser = component.chooser, !inFence else {
             applyTurnInto(component, choice: inFence ? .codeBlock(language: "") : nil)
