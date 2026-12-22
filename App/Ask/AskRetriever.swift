@@ -350,6 +350,11 @@ nonisolated struct AskRetriever: Sendable {
         for pair in zip(others.passages, others.sources) { take(pair, limit: passageLimit) }
     }
 
+    /// When a passage was written or said, as the prompt names it.
+    private func written(_ date: Date, time: AskTimeFormat, now: Date) -> String {
+        trials.fullDates ? time.passage(date) : time.time(date, now: now)
+    }
+
     private static func cost(_ passage: AskPrompt.Passage) -> Int {
         AskPrompt.tokens(passage.source) + AskPrompt.tokens(passage.text)
     }
@@ -367,11 +372,6 @@ nonisolated struct AskRetriever: Sendable {
         return (
             .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.text), source
         )
-    }
-
-    /// When a passage was written or said, as the prompt names it.
-    private func written(_ date: Date, time: AskTimeFormat, now: Date) -> String {
-        trials.fullDates ? time.passage(date) : time.time(date, now: now)
     }
 
     private static func suffix(_ taint: TaintLabel) -> String {

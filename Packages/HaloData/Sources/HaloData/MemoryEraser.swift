@@ -161,7 +161,6 @@ enum MemoryEraser {
                 WHERE kind = 'memory' AND item_id IN (SELECT value FROM json_each(?))
                 """, arguments: [versions])
         try eraseTitles(db, plan)
-        try RetrievalEval.forget(db, words: plan.words)
         for card in try quoting(db, plan) + repeatingCards(db, plan.words) {
             try db.execute(
                 sql: """
@@ -182,6 +181,7 @@ enum MemoryEraser {
                   SELECT change_set_id FROM change_field, json_each(?1)
                   WHERE object_kind = 'memory' AND value IN (before_version_id, after_version_id))
                 """, arguments: [versions])
+        try RetrievalEval.forget(db, words: plan.words)
         try db.execute(
             sql: "DELETE FROM memory WHERE id IN (SELECT value FROM json_each(?))", arguments: [versions])
         // The next open truncates the log when this one does not get to it.
