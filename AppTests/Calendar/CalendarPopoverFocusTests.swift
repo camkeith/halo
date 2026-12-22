@@ -5,8 +5,8 @@ import Testing
 
 @testable import Halo
 
-/// Where a list popover shows keyboard focus (add-calendar-views D12, D16): the selected row's `graphite` outline, and
-/// around an event opened from the list only while Keyboard navigation is on. The system's frame around either cut
+/// How the list popovers draw (add-calendar-views D12, D16). Keyboard focus is the selected row's `graphite` outline, and
+/// one around an event opened from the list only while Keyboard navigation is on: the system's frame around either cut
 /// through their text. Fake data only.
 @MainActor
 @Suite(.serialized, .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
@@ -71,6 +71,41 @@ struct CalendarPopoverFocusTests {
         try await expectRowOutline(in: popover(of: window))
     }
 
+    /// "2 AM" is shorter than "3:10 AM", and its title started further to the left.
+    @Test func theTitlesOfTheOverflowListLineUp() async throws {
+        let starts = [
+            "first": FakeCalendar.date(9, 2), "second": FakeCalendar.date(9, 3, 10), "third": FakeCalendar.date(9, 4),
+        ]
+        let harness = CalendarModelHarness(
+            events: starts.map { FakeCalendar.event(FakeCalendar.fields($0, title: "Review", start: $1)) })
+        try #require(await harness.drawn(Set(starts.keys)))
+        harness.setAccessibility(reduceMotion: true)
+        let popovers = CalendarPopoverCoordinator(router: CalendarFixtureRouter(), keyboardNavigation: { false })
+        let (window, anchor) = try makeAnchor()
+        defer {
+            popovers.dismissGridPopovers()
+            window.close()
+        }
+        popovers.openClusterOverflow(
+            day: FakeCalendar.date(9), keys: starts.keys.map(CalendarModelHarness.key), span: "2 to 5 AM",
+            model: harness.model, calendar: .current, at: anchor, openDay: {})
+        let child = try popover(of: window)
+        let times = starts.values.map { CalendarTimeText.time($0, calendar: .current) }
+        // The margin, the row's own, the color square, then the time, each with the space after it.
+        let title =
+            HaloTokens.Spacing.lg + HaloTokens.Spacing.xs + 10 + HaloTokens.Spacing.sm
+            + CalendarListTime.width(of: times) + HaloTokens.Spacing.sm
+        // The upright of the "R" in each row's "Review", below the heading.
+        func uprights(_ picture: Picture) -> Int {
+            let edge = picture.size.width - HaloTokens.Spacing.lg - 1
+            guard let list = picture.runs(x: [edge]).first(where: { $0.count >= 14 })?.lowerBound else { return 0 }
+            return picture.runs(x: [title + 0.5, title + 1, title + 1.5, title + 2, title + 2.5])
+                .filter { $0.lowerBound > list - 4 && $0.count >= 6 }.count
+        }
+        guard let picture = try await picture(of: child, until: { uprights($0) == starts.count }) else { return }
+        #expect(uprights(picture) == starts.count)
+    }
+
     // MARK: Checks
 
     /// Inside the popover's edge, where the opened event's outline runs.
@@ -105,18 +140,26 @@ struct CalendarPopoverFocusTests {
         let size: CGSize
         let scale: CGFloat
 
-        /// The longest upright line at `x`, in points, that stands out from the popover's ground at that height. Its
-        /// rounded corners are left out.
-        func run(x: CGFloat, contrast: Int = 60) -> CGFloat {
-            var longest: CGFloat = 0
-            var current: CGFloat = 0
-            for y in stride(from: 24, to: size.height - 24, by: 1) {
-                let ground = rgb(2.5, y)
-                let differs = zip(rgb(x, y), ground).map { abs($0 - $1) }.max() ?? 0
-                current = differs > contrast ? current + 1 : 0
-                longest = max(longest, current)
+        /// The longest upright line at `x`, in points.
+        func run(x: CGFloat, contrast: Int = 60) -> Int { runs(x: [x], contrast: contrast).map(\.count).max() ?? 0 }
+
+        /// The heights, in points, where any of `x` stands out from the popover's ground beside it. The popover's rounded
+        /// corners are left out.
+        func runs(x: [CGFloat], contrast: Int = 60) -> [Range<Int>] {
+            var runs: [Range<Int>] = []
+            for y in 24..<Int(size.height - 24) {
+                let ground = rgb(2.5, CGFloat(y))
+                let differs = x.contains { x in
+                    (zip(rgb(x, CGFloat(y)), ground).map { abs($0 - $1) }.max() ?? 0) > contrast
+                }
+                guard differs else { continue }
+                if let last = runs.last, last.upperBound == y {
+                    runs[runs.count - 1] = last.lowerBound..<(y + 1)
+                } else {
+                    runs.append(y..<(y + 1))
+                }
             }
-            return longest
+            return runs
         }
 
         private func rgb(_ x: CGFloat, _ y: CGFloat) -> [Int] {

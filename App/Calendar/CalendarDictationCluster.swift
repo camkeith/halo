@@ -74,6 +74,7 @@ struct CalendarDictationClusterView: View {
 
     var body: some View {
         let items = rows.items
+        let timeWidth = CalendarListTime.width(of: items.map(time))
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             if let first = items.first, let last = items.last {
                 Text(
@@ -91,9 +92,11 @@ struct CalendarDictationClusterView: View {
                                 open(item.id)
                             } label: {
                                 HStack(spacing: HaloTokens.Spacing.sm) {
-                                    Text(CalendarTimeText.time(item.start, calendar: rows.calendar))
+                                    Text(time(item))
                                         .haloTextStyle(HaloTokens.Typography.monoMeta)
                                         .foregroundStyle(HaloTokens.Color.ink2.color)
+                                        .fixedSize()
+                                        .frame(width: timeWidth, alignment: .leading)
                                     Text(verbatim: String(item.title.prefix(while: { !$0.isNewline })))
                                         .haloTextStyle(HaloTokens.Typography.callout)
                                         .foregroundStyle(HaloTokens.Color.ink.color)
@@ -149,6 +152,10 @@ struct CalendarDictationClusterView: View {
         .onChange(of: focused) { _, stop in
             if let stop { rows.stop = stop }
         }
+    }
+
+    private func time(_ item: CalendarHaloItem) -> String {
+        CalendarTimeText.time(item.start, calendar: rows.calendar)
     }
 
     private func height(for count: Int) -> CGFloat { CGFloat(min(8, count)) * rowHeight }

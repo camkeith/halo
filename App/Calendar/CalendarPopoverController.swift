@@ -1297,6 +1297,8 @@ private struct CalendarOverflowView: View {
     private var list: some View {
         let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.wide).month(.wide).day()
+        let events = rows.events.map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+        let timeWidth = CalendarListTime.width(of: events.map(time))
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             Text([day.formatted(dateStyle), span].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 17, weight: .semibold))
@@ -1310,12 +1312,12 @@ private struct CalendarOverflowView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows.events, id: \.key) { event in
+                        ForEach(events, id: \.key) { event in
                             let selected = rows.selection == event.key
                             Button {
                                 choose(event.key)
                             } label: {
-                                row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+                                row(event, timeWidth: timeWidth)
                                     .padding(HaloTokens.Spacing.xs)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .modifier(CalendarRowSelection(isSelected: selected, isFocused: listFocused))
@@ -1349,12 +1351,18 @@ private struct CalendarOverflowView: View {
 
     private func back() { model.openPopover = nil }
 
-    private func row(_ event: CalendarOccurrence) -> some View {
+    private func time(_ event: CalendarOccurrence) -> String {
+        event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar)
+    }
+
+    private func row(_ event: CalendarOccurrence, timeWidth: CGFloat) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             CalendarSwatchDot(swatch: CalendarBlockContent.swatch(event.color))
-            Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
+            Text(time(event))
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize()
+                .frame(width: timeWidth, alignment: .leading)
             Text(event.title.isEmpty ? "New Event" : event.title)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink.color)
@@ -1377,6 +1385,14 @@ struct CalendarRowSelection: ViewModifier {
             .overlay {
                 if isSelected, isFocused { shape.strokeBorder(HaloTokens.Color.graphite.color, lineWidth: 2) }
             }
+    }
+}
+
+/// One width for the times of a list popover, the longest one's, so the titles after them line up.
+enum CalendarListTime {
+    static func width(of times: [String]) -> CGFloat {
+        let measure = EventBlockFontMeasure()
+        return times.map { measure.width(of: $0, role: .time) }.max() ?? 0
     }
 }
 
