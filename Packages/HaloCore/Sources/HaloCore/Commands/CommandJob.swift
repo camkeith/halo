@@ -17,6 +17,9 @@ public struct CommandJob: Sendable, Equatable {
         self.instruction = instruction
     }
 
+    /// New text from the command's words alone: nothing is selected in another app, or the note is empty (slice 3).
+    public var isDraft: Bool { kind == .write && InvisibleText.visible(source).allSatisfy(\.isWhitespace) }
+
     static let instructionWords = 300
     static let instructionTokens = 600
     static let changeWords = 1_500
