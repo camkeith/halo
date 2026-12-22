@@ -42,6 +42,8 @@ final class CalendarWaitGate: Sendable {
         var available = true
         var toasts: [CalendarToast] = []
         var retired = 0
+        /// Toasts posted ("Event added") and retired ("retired"), in order.
+        var events: [String] = []
         var forgotten: [OccurrenceKey] = []
         var delay = Duration.seconds(10)
     }
@@ -72,8 +74,15 @@ final class CalendarWaitGate: Sendable {
             environment: CalendarWriterEnvironment(
                 isAvailable: { seen.available }, isAllowed: { seen.allowed }, allow: { seen.allowed = true },
                 undoManager: { undo }, deleteDelay: { seen.delay },
-                forgetRecordIntent: { seen.forgotten.append($0) }, postToast: { seen.toasts.append($0) },
-                retireToast: { seen.retired += 1 }, sleep: { await gate.sleep($0) }))
+                forgetRecordIntent: { seen.forgotten.append($0) },
+                postToast: {
+                    seen.toasts.append($0)
+                    seen.events.append($0.title)
+                },
+                retireToast: {
+                    seen.retired += 1
+                    seen.events.append("retired")
+                }, sleep: { await gate.sleep($0) }))
     }
 
     func first() async throws -> CalendarOccurrence {
@@ -395,6 +404,99 @@ final class CalendarWaitGate: Sendable {
         #expect(fixture.service.pending.isEmpty)
         #expect(fixture.seen.toasts.map(\.title) == ["Your calendar account didn't accept the change."])
         #expect(!fixture.undo.canUndo)
+    }
+
+    @Test func theToastsUndoStillWorksAfterTheDeleteIsWritten() async throws {
+        let fixture = CalendarWriterFixture([single()])
+        await fixture.writer.delete(try await fixture.first())
+        try await fixture.waitForDelete()
+        fixture.gate.fire()
+        try #require(await eventually { fixture.titles.isEmpty })
+        await fixture.settle()
+        let undo = try #require(fixture.seen.toasts.last?.undo)
+        undo()
+        await fixture.settle()
+        #expect(fixture.titles == ["Event"])
+        #expect(!fixture.undo.canUndo)
+    }
+
+    @Test func undoWhileAFailingDeleteIsWrittenMakesNoSecondEvent() async throws {
+        let fixture = CalendarWriterFixture([single()])
+        await fixture.writer.delete(try await fixture.first())
+        try await fixture.waitForDelete()
+        fixture.backend.counters.withLock { $0.failNextWrite = .refused(code: 5) }
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let flushing = Task { await fixture.writer.flush() }
+        try #require(await eventually { !fixture.writer.hasWaitingDeletes })
+        fixture.undo.undo()
+        release.signal()
+        await flushing.value
+        await fixture.settle()
+        #expect(fixture.titles == ["Event"])
+        #expect(!fixture.undo.canRedo)
+        fixture.gate.fire()
+    }
+
+    @Test func aDeleteEventKitCannotUndoLosesItsUndoAsItsWriteStarts() async throws {
+        let fixture = CalendarWriterFixture([single(guests: true)])
+        let event = try await fixture.first()
+        let deleting = Task { await fixture.writer.delete(event) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.confirm)
+        _ = await deleting.value
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let flushing = Task { await fixture.writer.flush() }
+        try #require(await eventually { !fixture.writer.hasWaitingDeletes })
+        #expect(!fixture.undo.canUndo)
+        release.signal()
+        await flushing.value
+        fixture.gate.fire()
+    }
+
+    @Test func editUndoTakesTheToastWithItSoItsUndoCannotRunAgain() async throws {
+        let fixture = CalendarWriterFixture()
+        await fixture.writer.create(fixture.draft())
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.seen.retired == 1)
+        fixture.undo.redo()
+        await fixture.settle()
+        #expect(fixture.seen.retired == 1)
+        #expect(fixture.titles == ["Lunch"])
+    }
+
+    @Test func aWrittenDeleteLeavesTheToastOfALaterChangeUp() async throws {
+        let fixture = CalendarWriterFixture([single(guests: true)])
+        let event = try await fixture.first()
+        let deleting = Task { await fixture.writer.delete(event) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.confirm)
+        _ = await deleting.value
+        await fixture.writer.create(fixture.draft())
+        await fixture.settle()
+        #expect(fixture.titles == ["Lunch"])
+        #expect(fixture.seen.toasts.last?.title == "Event added")
+        #expect(fixture.seen.retired == 0)
+    }
+
+    @Test func theToastThatSaysAccessIsLostStays() async throws {
+        let fixture = CalendarWriterFixture()
+        await fixture.writer.create(fixture.draft("First"))
+        fixture.backend.counters.withLock { $0.failNextWrite = .accessLost }
+        #expect(await fixture.writer.create(fixture.draft()) == .failed(.accessLost))
+        #expect(fixture.seen.events.last == "Halo can't change your calendar anymore.")
+        #expect(!fixture.undo.canUndo)
+    }
+
+    @Test func anUndoneAddLeavesTheGridAtOnce() async throws {
+        let fixture = CalendarWriterFixture()
+        await fixture.writer.create(fixture.draft())
+        #expect(fixture.service.applyingPending(to: [:], in: fixture.week).count == 1)
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.service.applyingPending(to: [:], in: fixture.week).isEmpty)
     }
 
     @Test func noToastCarriesEventText() async throws {

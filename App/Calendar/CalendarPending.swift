@@ -43,7 +43,11 @@ nonisolated struct CalendarPendingOverlay: Sendable, Equatable {
 
     var isEmpty: Bool { entries.isEmpty && series.isEmpty }
 
+    /// An earlier change that brought an event to `key` keeps hiding where it came from, but `entry` draws it now.
     mutating func set(_ entry: Entry, for key: OccurrenceKey) {
+        for (other, earlier) in entries where other != key && earlier.value?.key == key {
+            entries[other]?.value = nil
+        }
         entries[key] = entry
     }
 

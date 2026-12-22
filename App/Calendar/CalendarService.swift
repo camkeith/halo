@@ -189,11 +189,21 @@ nonisolated struct CalendarSyncClock: Sendable {
     /// Today's visible events in display time, independent of the displayed period. Nil until read successfully.
     var todayOccurrences: [CalendarOccurrence]? {
         guard let today, let fetched = fetchedToday else { return nil }
-        let items = Dictionary(fetched.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        return applyingPending(to: items, in: today.interval, draft: false).values
+        return drawn(fetched, in: today.interval)
             .map { CalendarWeekGrid.project($0, to: today.zone) }
             .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
-            .sorted { $0.start < $1.start }
+    }
+
+    /// A fetch's occurrences, in its order, with the waiting changes laid over them and without the draft. Events that
+    /// start together keep one order, so the now and next line never swaps two of them.
+    private func drawn(_ occurrences: [CalendarOccurrence], in interval: DateInterval) -> [CalendarOccurrence] {
+        guard !pending.isEmpty else { return occurrences }
+        let place = Dictionary(
+            occurrences.enumerated().map { ($0.element.key, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let items = Dictionary(occurrences.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return applyingPending(to: items, in: interval, draft: false).values.sorted {
+            ($0.start, place[$0.key] ?? .max, $0.key.itemID) < ($1.start, place[$1.key] ?? .max, $1.key.itemID)
+        }
     }
 
     /// `occurrences` with the waiting changes laid over them. The editor's unsaved event is drawn only on the grid.
@@ -269,11 +279,7 @@ nonisolated struct CalendarSyncClock: Sendable {
             let result = try await store.fetch(interval, hidden: hidden, depth: .light)
             guard !Task.isCancelled, isVisible, epoch == eventDataEpoch else { return nil }
             var shown = result
-            if !pending.isEmpty {
-                let items = Dictionary(result.occurrences.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-                shown.occurrences = applyingPending(to: items, in: interval, draft: false).values
-                    .sorted { $0.start < $1.start }
-            }
+            shown.occurrences = drawn(result.occurrences, in: interval)
             return shown
         } catch let denied as CalendarReadNotAuthorized {
             if epoch == eventDataEpoch { _ = apply(denied.check) }

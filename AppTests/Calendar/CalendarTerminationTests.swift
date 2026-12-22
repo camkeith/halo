@@ -33,6 +33,34 @@ import Testing
         fixture.gate.fire()
     }
 
+    @Test func aSaveUnderWayIsWrittenBeforeTheReply() async throws {
+        let fixture = CalendarWriterFixture()
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let saving = Task { await fixture.writer.create(fixture.draft()) }
+        try #require(await eventually { fixture.writer.hasUnfinishedWork })
+        let termination = CalendarTermination(writer: fixture.writer)
+        var titlesAtReply: [String]?
+        #expect(termination.request { _ in titlesAtReply = fixture.titles } == .terminateLater)
+        #expect(titlesAtReply == nil)
+        release.signal()
+        try #require(await eventually { titlesAtReply != nil })
+        #expect(titlesAtReply == ["Lunch"])
+        _ = await saving.value
+        #expect(!fixture.writer.hasUnfinishedWork)
+    }
+
+    @Test func arrowPressesNotYetSavedAreSavedBeforeTheReply() async throws {
+        let fixture = CalendarWriterFixture()
+        var pressed = true
+        let termination = CalendarTermination(
+            writer: fixture.writer, hasPresses: { pressed }, savePresses: { pressed = false })
+        var pressedAtReply: Bool?
+        #expect(termination.request { _ in pressedAtReply = pressed } == .terminateLater)
+        try #require(await eventually { pressedAtReply != nil })
+        #expect(pressedAtReply == false)
+    }
+
     @Test func aStuckWriteRepliesAfterTheLimit() async throws {
         let fixture = CalendarWriterFixture([event])
         await fixture.writer.delete(try await fixture.first())

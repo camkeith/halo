@@ -157,6 +157,34 @@ struct QuitAfterInsertionsTests {
         }
     }
 
+    /// A calendar delete inside its Undo wait is written before the quit is answered (add-calendar-editing D9), and
+    /// only once Ask has let the quit go on.
+    @Test(arguments: [AskPath.wait, .quit])
+    func aWaitingCalendarDeleteIsWrittenOnlyWhenTheQuitGoesOn(path: AskPath) async throws {
+        let calendar = CalendarWriterFixture([
+            FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 9)))
+        ])
+        await calendar.writer.delete(try await calendar.first())
+        let termination = CalendarTermination(writer: calendar.writer)
+        let queue = InsertionQueue()
+        let ask = AskQuit(
+            runner: StubAskWork(writing: true, saves: true),
+            present: { _ in path == .quit ? .alertSecondButtonReturn : .alertFirstButtonReturn },
+            systemIsQuitting: { false })
+        let quit = QuitProbe(queue: queue) {
+            QuitAfterInsertions.questions(ask: ask, calendar: termination, notes: nil, answer: $0)
+        }
+        var titlesAtReply: [String]?
+        quit.onReply = { titlesAtReply = calendar.titles }
+        _ = refusedJob(queue) {}
+        #expect(await eventually { !quit.replies.isEmpty })
+        #expect(quit.replies == [path == .quit])
+        #expect(titlesAtReply == (path == .quit ? [] : ["Event"]))
+        #expect(calendar.writer.hasWaitingDeletes == (path == .wait))
+        queue.quitCancelled()  // only to end the job; Halo ends here
+        calendar.gate.fire()
+    }
+
     enum AskPath { case wait, saveFailedCancel, quit }
 }
 
