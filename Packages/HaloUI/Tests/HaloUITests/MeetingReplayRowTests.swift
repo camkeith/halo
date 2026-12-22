@@ -230,7 +230,7 @@ extension MeetingReplayReaderTests {
     }
 
     /// The page's scroll to a citation is not the person's, however late it comes.
-    @Test func aLateScrollToACitationIsNotThePersons() {
+    @Test func aLateScrollToACitationIsNotThePersons() async throws {
         let clock = Clock()
         let (reader, _) = Self.playing([Self.line("a", 0, 60_000)], clock: clock)
         let column = Column()
@@ -240,8 +240,9 @@ extension MeetingReplayReaderTests {
         clock.now += 1.5
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 900))
         #expect(reader.isFollowing)
-        // Its line is in view, so the next move is the person's.
+        // Its line is in view and the layouts after it are done, so the next move is the person's.
         reader.advance(to: 1.1)
+        #expect(try await Self.settle(column.scroll) { !reader.isHoldingForLayout })
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 400))
         #expect(!reader.isFollowing)
     }
@@ -278,6 +279,7 @@ extension MeetingReplayReaderTests {
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 100))
         #expect(reader.isFollowing, "the last try can still arrive")
         reader.advance(to: 3)
+        #expect(try await Self.settle(column.scroll) { !reader.isHoldingForLayout })
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 200))
         #expect(!reader.isFollowing)
     }
