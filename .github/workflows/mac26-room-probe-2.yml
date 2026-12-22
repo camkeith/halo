@@ -1,4 +1,4 @@
-# Temporary: where the page goes in one chapter test on macOS 26. This branch is never merged.
+# Temporary: what takes the meeting page to its top on macOS 26. This branch is never merged.
 name: macOS 26 room probe 2
 
 on:
@@ -24,16 +24,8 @@ jobs:
       - run: |
           sed -i '' 's/\.treatAllWarnings(as: \.error)//' Packages/*/Package.swift
       - run: swift build --package-path Packages/HaloUI --build-tests
-      - run: |
-          mkdir -p "$RUNNER_TEMP/shots"
-          PROBE_SHOTS="$RUNNER_TEMP/shots" swift test --package-path Packages/HaloUI --skip-build --filter 'probeRoom'
-      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'candidateRoom'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'probeRoom'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'chaptersComingAsVoiceOver|theRoomComesOnceAndNeverGoes'
         if: always()
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: shots
-          path: ${{ runner.temp }}/shots
-          retention-days: 2
-      - run: swift test --package-path Packages/HaloUI --skip-build --skip 'probeRoom' --skip 'candidateRoom'
+      - run: swift test --package-path Packages/HaloUI --skip-build --skip 'probeRoom'
         if: always()

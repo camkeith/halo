@@ -164,7 +164,7 @@ public struct MeetingView: View {
     @State private var atEnd = true
     @State private var width: CGFloat = 0
     @State private var height: CGFloat = 0
-    @State private var position = ScrollPosition(edge: .top)
+    @State private var position = MeetingProbe.position
     /// The transcript takes keyboard focus when the page opens, so the inline title is never put into editing with
     /// its text selected; the arrow and page keys scroll the transcript.
     @FocusState private var transcriptFocused: Bool
@@ -280,19 +280,19 @@ public struct MeetingView: View {
         // As a margin, the room is outside what the page shows, as the toolbar is: the reader follows a line to below
         // it, Page Down and VoiceOver's scroll to a line stop at it, and no line is ever under the strip. The margin
         // is the scroller's too, so its knob starts below the strip and can always be grabbed.
-        .contentMargins(.top, stripRoom)
+        .contentMargins(.top, MeetingProbe.has("nomargin") ? 0 : stripRoom)
         .overlay(alignment: .top) {
             if stripRoom > 0, !showsSummary, let chapters, chapters.hasChapters {
                 MeetingChapterTitleStrip(chapter: chapters.current)
             }
         }
         .onChange(of: offersRoom) { _, offers in if offers { chapterRoom = true } }
-        .scrollPosition($position)
+        .modifier(ProbePosition(position: $position))
         .defaultFocus($transcriptFocused, true)
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
-        .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
-        .defaultScrollAnchor(.top, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(MeetingProbe.has("nosize") ? nil : state.isLive ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(MeetingProbe.has("noalign") ? nil : .top, for: .alignment)
+        .scrollBounceBehavior(MeetingProbe.has("nobounce") ? .automatic : .basedOnSize)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             // The visible rect includes the band under the toolbar, so a page that fits is at its end and Jump to
             // live never shows over it.
@@ -1181,5 +1181,21 @@ public struct RenameCallAudioSheet: View {
         .frame(width: 320)
         .padding(HaloTokens.Spacing.xl2)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+}
+
+/// Probe only, never merged.
+@MainActor enum MeetingProbe {
+    static var variant = ""
+    static func has(_ name: String) -> Bool { variant.contains(name) }
+    static var position: ScrollPosition {
+        has("idposition") ? ScrollPosition(idType: String.self) : ScrollPosition(edge: .top)
+    }
+}
+
+private struct ProbePosition: ViewModifier {
+    @Binding var position: ScrollPosition
+    func body(content: Content) -> some View {
+        if MeetingProbe.has("noposition") { content } else { content.scrollPosition($position) }
     }
 }
