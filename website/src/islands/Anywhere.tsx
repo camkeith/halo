@@ -8,7 +8,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useDemo } from './lib/useDemo';
 import { Glyph, Hallmark } from './lib/marks';
 import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
-import { STEP_LEVEL, level, levelPoints } from './lib/meter';
+import { STEP_LEVEL, levelTrack, surfacePoints, type LevelPoint } from './lib/meter';
 import { Split } from './lib/Split';
 import { fadeIn, reveal, stamp, type Point, type Timeline } from './lib/timeline';
 
@@ -92,15 +92,26 @@ function dictate(t: Timeline, scope: string, rest: number, again?: [number, numb
   const write = until + 150; // Writing shows only after 150 ms, as in the app
   const land = write + WRITE;
   const gone = land + q + TURN + rest;
-  t.track(`${scope} .lv-level`, 'clipPath', [
-    [0, level(STEP_LEVEL)],
-    ...levelPoints(q, until - q),
-    [until + q, level(0.5)],
-    [land, level(0.5)],
-    [land + 1, level(0)],
-    [land + 1 + q, level(0.5)],
-    ...(again ? [[again[0], level(0)] as Point, ...levelPoints(again[0] + q, again[1] - again[0] - q)] : []),
-  ]);
+  // The level under the app's liquid edge: it laps while the voice moves it, and the drain, the hold
+  // and Ready are stills with a flat edge (update-website-live-mark-surface).
+  t.track(
+    `${scope} .lv-level`,
+    'clipPath',
+    surfacePoints(
+      [
+        [0, STEP_LEVEL],
+        ...levelTrack(q, until - q),
+        [until + q, 0.5],
+        [land, 0.5],
+        [land + 1, 0],
+        [land + 1 + q, 0.5],
+        ...(again
+          ? [[again[0], 0] as LevelPoint, ...levelTrack(again[0] + q, again[1] - again[0] - q)]
+          : []),
+      ],
+      t.m,
+    ),
+  );
   const steps = (...points: Point[]): Point[] => [[0, points[0][1]], ...points];
   t.track(`${scope} .lv-level`, 'opacity', steps([write, 1], [write + fade, 0, 'linear'], [land, 0], [land + 1, 1], [gone, 1], [gone + fade, 0], ...(again ? ([[again[0], 0], [again[0] + q, 1]] as Point[]) : [])));
   t.track(`${scope} .lv-night`, 'opacity', steps([write, 0], [write + fade, 1, 'linear'], [land, 1], [land + q, 0]));
