@@ -155,9 +155,9 @@ Rules for every slice:
   Verify: model tests; keyboard only; VoiceOver reads the choice.
   `MeetingSpeakerCorrectionViewTests` types, moves down and presses Return in the person menu, and reads the sheet's accessibility tree. Spoken VoiceOver is 6.3's.
 
-- [ ] 2.3 **Move lines.** Context menu on a transcript line: **Spoken By** with every speaker and **New Speaker**. On the speaker's name it moves the whole turn. Both are also VoiceOver actions ("Spoken By" and "Whole Turn Spoken By"). In a meeting with one speaker found, the menu is there too. Undo name "Change Speaker".
+- [x] 2.3 **Move lines.** Context menu on a transcript line: **Spoken By** with every speaker and **New Speaker**. On the speaker's name it moves the whole turn. Both are also VoiceOver actions ("Spoken By" and "Whole Turn Spoken By"). In a meeting with one speaker found, the menu is there too. Undo name "Change Speaker".
   Verify: hosted test: a line and a turn move, one Command-Z brings them back, Redo Final Transcript keeps them.
-  Built, with the store, turn and menu tests passing locally. The hosted test (`MeetingSpeakerCorrectionPageTests`) runs in CI only; tick this when CI is green on it. In run 50991088672 the move and its Undo passed and the Redo case failed: its Redo heard every line as before, which writes nothing, so the Undo rightly held. That case and one with other words are now two tests, and `MeetingSpeakerCorrectionTests` has both at the store.
+  Built, with the store, turn and menu tests passing locally. The hosted test (`MeetingSpeakerCorrectionPageTests`) passed in the real app on 2026-12-22, in the Lead's app check of `bd44e7311`. In CI run 50991088672 the move and its Undo passed and the Redo case failed: its Redo heard every line as before, which writes nothing, so the Undo rightly held. That case and one with other words are now two tests, and `MeetingSpeakerCorrectionTests` has both at the store.
 
 - [x] 2.4 **Person page.** Opening a linked name goes through the existing `.graphIdentity` route: in the sheet, a button "Open Jon". Nothing is added to the graph.
   Verify: hosted test.
