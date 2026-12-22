@@ -172,7 +172,8 @@ public struct MeetingSummaryWriter: Sendable {
         let check = MeetingSummaryCheck(
             turns: turns, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar,
-            later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [])
+            later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [],
+            everyone: source.turns)
         // Or it leaves out the line numbers, and then nothing can show that a line is true. Half a part was asked about
         // twice already.
         if mayRetry {

@@ -35,7 +35,7 @@ struct MeetingSummaryCheck {
 
     init(
         turns: [MeetingSummaryTurn], startedAt: Date, isEnglish: Bool, calendar: Calendar,
-        later: [MeetingSummaryTurn] = []
+        later: [MeetingSummaryTurn] = [], everyone: [MeetingSummaryTurn] = []
     ) {
         self.turns = turns
         self.later = later
@@ -44,7 +44,7 @@ struct MeetingSummaryCheck {
         self.calendar = calendar
         content = turns.map { MeetingSummaryWords.content($0.text) }
         spoken = turns.map { Set(MeetingSummaryWords.tokens($0.text)) }
-        let commitments = isEnglish ? MeetingCommitments(turns: turns + later) : nil
+        let commitments = isEnglish ? MeetingCommitments(turns: turns + later, everyone: everyone) : nil
         self.commitments = commitments
         reversals = (turns + later).enumerated().compactMap { index, turn in
             guard let commitments,
