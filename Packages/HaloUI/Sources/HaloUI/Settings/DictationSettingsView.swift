@@ -14,19 +14,25 @@ public struct DictationSettingsView: View {
     private let recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
     private let appIcon: @MainActor (String) -> Image
     private let scrollTarget: String?
+    /// The kind of writing whose sheet is open.
+    @State private var editingStyle: WritingKind?
 
     /// `appIcon` draws a "Keep my wording in" row's icon from its `iconKey`. `scrollTarget` names a section id
-    /// (`CleanupRowsState.sectionID`) whose top the pane scrolls to once its rows are measured.
+    /// (`CleanupRowsState.sectionID`) whose top the pane scrolls to once its rows are measured. `openingStyle` opens
+    /// one kind's Writing style sheet as the pane appears, for the learning notice's Show
+    /// (add-writing-styles-and-languages D8).
     public init(
         state: DictationSettingsViewState, actions: DictationSettingsActions,
         recorder: @escaping @MainActor (DictationSettingsViewState.Shortcut) -> AnyView,
-        appIcon: @escaping @MainActor (String) -> Image, scrollTarget: String? = nil
+        appIcon: @escaping @MainActor (String) -> Image, scrollTarget: String? = nil,
+        openingStyle: WritingKind? = nil
     ) {
         self.state = state
         self.actions = actions
         self.recorder = recorder
         self.appIcon = appIcon
         self.scrollTarget = scrollTarget
+        _editingStyle = State(initialValue: openingStyle)
     }
 
     public var body: some View {
@@ -38,12 +44,18 @@ public struct DictationSettingsView: View {
                     }
                 }
                 shortcuts
-                language
+                LanguageSettingsSection(state: state, actions: actions, appIcon: appIcon)
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
+                WritingStyleSection(state: state.writingStyle) { editingStyle = $0 }
                 noField
                 microphone
                 learning
                 notch
+            }
+            .sheet(item: $editingStyle) { kind in
+                if let row = state.writingStyle.row(kind) {
+                    WritingStyleSheet(row: row, actions: actions, appIcon: appIcon) { editingStyle = nil }
+                }
             }
             .task {
                 guard let scrollTarget else { return }
@@ -165,24 +177,6 @@ public struct DictationSettingsView: View {
                 Button(S.showAllShortcutsTitle, action: actions.showAllShortcuts)
                 Spacer(minLength: 0)
             }
-        }
-    }
-
-    private var language: some View {
-        Section {
-            Picker(S.languageTitle, selection: binding(state.language, actions.setLanguage)) {
-                ForEach(state.fullLanguages) { Text($0.name).tag($0.id) }
-                Section(S.betaTitle) { ForEach(state.betaLanguages) { Text($0.name).tag($0.id) } }
-            }
-            if let line = state.languageLine {
-                if state.showsDownloadModels {
-                    SettingsActionLine(text: line, title: S.downloadModelsTitle, action: actions.downloadModels)
-                } else {
-                    SettingsLine(text: line)
-                }
-            }
-        } footer: {
-            SettingsLine(text: S.languageFooter)
         }
     }
 

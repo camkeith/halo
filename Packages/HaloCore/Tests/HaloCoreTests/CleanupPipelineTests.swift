@@ -101,19 +101,18 @@ import Testing
             ])
     }
 
-    @Test func veryCasualOnTheRulesRouteHasNoFinalPeriod() async {
-        let control = CleanupControl(style: .veryCasual, lists: true, email: false)
-        let model = FakeModel(CleanupModelReply(text: "x", failure: nil, modelMilliseconds: 1))
-        let outcome = await run("Sounds good period", route: .rules, reason: .lowPower, control: control, model: model)
-        #expect(outcome.text == "sounds good")
-        let fallback = FakeModel(CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil))
-        let late = await run("Sounds good period", control: control, model: fallback)
-        #expect(late.text == "sounds good")
-        let modelRoute = FakeModel(
-            CleanupModelReply(text: "Sounds good, see you then.", failure: nil, modelMilliseconds: 50))
-        let used = await run("sounds good see you then", control: control, model: modelRoute)
-        #expect(used.text == "sounds good, see you then")
-        #expect(used.route == .model)
+    /// The style finisher ends a Very casual text, because only the app knows what follows the caret; the pipeline
+    /// leaves the period and the capitals to it on every route (add-writing-styles-and-languages D4).
+    @Test func veryCasualLeavesTheFinishToTheStyleFinisher() async {
+        let casual = CleanupControl(style: .veryCasual, lists: true, email: false)
+        let model = FakeModel(CleanupModelReply(text: "Sounds good.", failure: nil, modelMilliseconds: 40))
+        let onModel = await run("sounds good", control: casual, model: model)
+        #expect(onModel.route == .model)
+        #expect(onModel.text == "Sounds good.")
+        let onRules = await run("Sounds good period", route: .rules, reason: .lowPower, control: casual, model: model)
+        #expect(onRules.text == "Sounds good.")
+        let late = FakeModel(CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil))
+        #expect(await run("Sounds good period", control: casual, model: late).text == "Sounds good.")
     }
 
     @Test func noneKeepsTheStyleOff() async {

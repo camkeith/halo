@@ -280,7 +280,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
     private var anywhereWait: WaitReason? {
         let conditions = tryItConditions
-        return conditions.status?.canServe(dictation.settings.language) == true ? nil : conditions.wait
+        return conditions.status?.canServe(dictation.settings.mainLanguage) == true ? nil : conditions.wait
     }
 
     /// The plate's ledger, one row per model first run offers (not the word boosting model, add-personalization D6),
@@ -312,7 +312,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Parakeet Ultra, then Parakeet TDT v2 for English), else the engine that serves dictation now. With none, the
     /// model whose download stopped, which Try Again starts again, or Parakeet Ultra, which Try it offers to download.
     private var routedEngine: SpeechEngineID {
-        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        let language = step == .anywhere ? dictation.settings.mainLanguage : tryIt.language
         let pin = dictation.settings.speechPin
         let route = selfTests.speechRoute(pin: pin)
         if let preferred = route.preferred,
@@ -602,7 +602,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         guard let status = selfTests.speechStatus else { return true }
         let engine = routedEngine
         if case .failed = status.engines[engine] { return false }
-        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        let language = step == .anywhere ? dictation.settings.mainLanguage : tryIt.language
         return !SpeechServiceStatus.canServe(
             engine, language: language, ultra: status.engines[.ultra] ?? .notInstalled,
             v2: status.engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(status.appleLanguages))
@@ -673,7 +673,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         // dictation waits (add-dictation D12, add-onboarding-shortcuts D4).
         dictation.setSuspended([.tryIt, .shortcuts].contains(step))
         if step == .tryIt {
-            if !dictation.settings.hasStoredLanguage { dictation.settings.language = defaultLanguage }
+            if !dictation.settings.hasStoredLanguage { dictation.settings.setMainLanguage(defaultLanguage) }
             storeStartingKey()
             tryIt.installKeyMonitor()
             pollSpeechStatus()

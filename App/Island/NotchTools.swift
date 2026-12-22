@@ -38,6 +38,8 @@ import HaloUI
         var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
     }
 
+    /// Languages per app (add-writing-styles-and-languages D7), set by the App once its toasts exist.
+    var languageSwitch: LanguageSwitch?
     /// Shows Quick Ask; set by the App while Ask is available (add-ask).
     var openQuickAsk: (() -> Void)?
     weak var host: IslandHost?
@@ -237,15 +239,30 @@ import HaloUI
         return menu
     }
 
-    /// Language ▸, shared with the status menu (D21).
+    /// Language ▸, shared with the status menu (D21). With more than one language it lists the owner's own for the app
+    /// in front, which is read once here: the menu names the app its choice is for.
     func languageMenu() -> NSMenu {
         let menu = NSMenu(title: DictationSettingsViewState.languageTitle)
         menu.autoenablesItems = false
-        let current = deps.settings.language.rawValue
+        if let languageSwitch, deps.settings.usesSeveralLanguages {
+            let app = languageSwitch.front()
+            let current = deps.settings.language(for: app?.bundleID)
+            menu.addItem(.sectionHeader(title: languageSwitch.header(for: app)))
+            for language in deps.settings.languages {
+                menu.addItem(
+                    item(language.displayName(), on: language == current) {
+                        languageSwitch.choose(language, for: app)
+                    })
+            }
+            menu.addItem(.separator())
+            menu.addItem(item(LanguageSwitch.editLanguagesTitle) { languageSwitch.openLanguages() })
+            return menu
+        }
+        let current = deps.settings.mainLanguage.rawValue
         let add: (DictationSettingsViewState.Language) -> Void = { [deps] language in
             menu.addItem(
                 self.item(language.name, on: language.id == current) {
-                    if let chosen = DictationLanguage(rawValue: language.id) { deps.settings.language = chosen }
+                    if let chosen = DictationLanguage(rawValue: language.id) { deps.settings.setMainLanguage(chosen) }
                 })
         }
         deps.languages.filter { !$0.beta }.forEach(add)
