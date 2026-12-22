@@ -270,7 +270,8 @@ import QuartzCore
         if segments.isEmpty { path.addRect(CGRect(x: 0, y: top, width: width, height: 1)) }
         guard duration > 0 else { return path }
         for tick in source?.rulerTicks(width: Double(width)) ?? [] {
-            let height: CGFloat = tick.isMajor ? 6 : 4
+            // A labelled tick runs beside its whole label: at 6 pt it read as an apostrophe before the digits.
+            let height = tick.label != nil ? Self.rulerHeight - 1 : tick.isMajor ? 6 : 4
             path.addRect(CGRect(x: CGFloat(tick.x) - 0.5, y: top, width: 1, height: height))
         }
         return path
@@ -621,11 +622,12 @@ final class PlayerSeekElement: NSAccessibilityElement {
         field.textColor = HaloTokens.Color.ink.nsColor
         field.stringValue = text
         field.sizeToFit()
-        let size = CGSize(width: min(field.frame.width + 16, max(width, 120)), height: 22)
+        // 20 pt tall and 2 pt above the wave: it stays inside the 24 pt under the line above.
+        let size = CGSize(width: min(field.frame.width + 16, max(width, 120)), height: 20)
         field.frame = CGRect(
             x: 8, y: (size.height - field.frame.height) / 2, width: size.width - 16, height: field.frame.height)
         let originX = min(max(x - size.width / 2, 0), max(width - size.width, 0))
-        frame = CGRect(x: originX, y: -size.height - 4, width: size.width, height: size.height)
+        frame = CGRect(x: originX, y: -size.height - 2, width: size.width, height: size.height)
         viewDidChangeEffectiveAppearance()
         if isHidden {
             isHidden = false
