@@ -685,6 +685,11 @@ import SwiftUI
             drops += 1
             close()
         }
+        // Its Undo can still be waiting behind another app's toast, which `replacedPID` names: that original goes too.
+        for pending in pendingUndos where pending.original?.pid == pid {
+            pending.wanted.clear()
+            pending.original = nil
+        }
         if replacedPID == pid { retireReplaced() }
     }
 

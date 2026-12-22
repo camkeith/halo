@@ -1306,6 +1306,60 @@ extension AppCommandTests {
         #expect(rig.originals.current == 0)
     }
 
+    /// An app that quits takes its original with it, also when its Undo still waits and another app's toast is the
+    /// live one: the waiting Undo writes nothing and posts nothing.
+    @Test func anAppQuittingReachesItsUndoBehindAnotherAppsToast() async throws {
+        let notes = FrontmostApp(pid: 4_001, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
+        let rig = try Rig([Self.reply(), Self.reply("Send the plan, please.")])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        // The second command is given in another app while the first Replace is past its chord.
+        rig.front = notes
+        var first = 0..<0
+        rig.ax.edit {
+            first = $0.selection
+            $0.selection = 0..<6
+        }
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        #expect(await eventually { rig.controller.runner.job?.source == "Hi Jon" })
+        await rig.controller.runner.settle()
+        rig.ax.edit { $0.selection = first }
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        rig.held = []
+        #expect(await eventually { rig.toast?.action?.verb == "Undo" && !rig.queue.isBusy })
+        let firstToast = try #require(rig.sink.shown)
+        // A dictation being written, the second Replace behind it, another dictation, then the first Undo.
+        #expect(rig.queue.tryEnter(.dictation))
+        rig.ax.edit { $0.selection = 0..<6 }
+        rig.controller.accept()
+        for _ in 0..<100 where rig.queue.queued < 1 { await Task.yield() }
+        let behind = Task { @MainActor in await rig.queue.enter(.dictation) }
+        for _ in 0..<100 where rig.queue.queued < 2 { await Task.yield() }
+        rig.center.actOnCard(firstToast.notice, presentationID: firstToast.presentationID, surface: firstToast.surface)
+        for _ in 0..<100 where rig.queue.queued < 3 { await Task.yield() }
+        #expect(rig.queue.queued == 3)
+        rig.queue.leave()
+        await behind.value
+        #expect(await eventually { rig.toast?.title == "Replaced in Notes" })
+        #expect(rig.originals.current == 2)
+        rig.controller.appQuit(Self.mail.pid)
+        #expect(rig.originals.current == 1, "the original outlived its app")
+        #expect(rig.toast?.title == "Replaced in Notes")
+        rig.queue.leave()
+        #expect(await eventually { !rig.queue.isBusy })
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten, "Send the plan, please."])
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
+        #expect(rig.originals.current == 1)
+    }
+
     @Test(arguments: ["quit", "lock", "resign"]) func auditLeavingDuringAPendingUndoWritesNothing(how: String)
         async throws
     {
