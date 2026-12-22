@@ -12,15 +12,16 @@ Neither can harm anyone yet: connected tools and Ask's write tools are switched 
 ## What a person gets
 
 - After a crash or a quit, the card of a call that was on its way is still there. It says "Sent. Halo does not know whether it worked." and has no Allow button.
-- Every card of a sent call keeps showing the server, its address and the exact text that left, for as long as the chat exists.
-- After such an unknown call, Halo asks before it uses the same tool in that chat again, even if the tool is set to Always allow.
+- Every card of a sent call keeps showing the server and its address for as long as the chat exists. It also shows the exact text that left, until something the answer used is erased. When the answer read a dictation, the text goes with it, which by default is 30 days after the dictation. When it read a meeting, the text goes as soon as the meeting is moved to Trash (design D3).
+- A card that was not sent still says where the call would have gone, also after a restart or when the server was removed.
+- After such an unknown call, Halo asks before it uses the same tool in that chat again, even if the tool is set to Always allow. Don't Allow does not end this. Only an answer from the server does.
 - When Ask tried to change the library and nothing was changed, Halo itself writes under the answer: "Nothing was changed in your library."
 
 ## What Changes
 
 Two slices. Each is its own pull request with its own migration.
 
-1. **A record of every connected call.** Four more states in `ask_step`, a column for where the call went, and the store calls that write the record before the request leaves.
+1. **A record of every connected call.** Four more states in `ask_step`, a column for where the call goes, the store calls for each moment in the life of a card, and a list of the dictations and chats each answer has read, so that erasing one reaches the text that was sent.
 2. **The line about nothing changed.** One flag on the reply, set by the app from its own records.
 
 ## How it fits `add-agent-tools`
@@ -28,17 +29,19 @@ Two slices. Each is its own pull request with its own migration.
 | There | Here |
 |---|---|
 | D8, the step table; D11, "Halo does not know whether it worked" | The states and the column that D11 needs to survive a quit |
-| 5.5, the call while Halo runs: card, wait, Stop, no second send | The two store calls that 5.5 makes around the request |
-| 5.6, the card's look and its fixtures | Building that card from the stored row, and one more fixture |
-| 5.8, the text of the Privacy Policy for connected tools | One sentence more in it |
-| 2.4, library cards that end `declined` or `failed` | Not touched |
+| 5.5, the call while Halo runs: card, wait, Stop, no second send | The store calls that 5.5 makes: when the card appears, before the request, after it, and when the card is closed unsent |
+| 5.6, the card's look and its fixtures | Building that card from the stored row, and two more fixtures |
+| 5.8, the text of the Privacy Policy for connected tools | Two sentences more in it |
+| 2.4, Do It and Not Now on a library card | Not touched. A connected card gets a call of its own, `declineCall` |
 | D17, at most 1 false claim in 60 tasks | Stays the bar. The line helps the person, not the score |
 
 It replaces one sentence of D8: for a connected call, `arguments` is not cleared once the call was sent.
 
 ## Owner decision
 
-**May the encrypted library keep the text of a sent call until its chat is deleted?** Default: yes. The card promises to show what left the Mac, and it cannot without the text. Redact, Delete Now and Forget clear it as they clear a waiting card. Nothing is stored unless the owner has added a server, and connected tools are off in this build. If the owner says no, design D3 has the smaller version.
+**May the encrypted library keep the text of a sent call with its chat?** Default: yes, until the chat or something the answer used is erased. `add-agent-tools` already asks for a card that shows what left the Mac, also for a call that ran without asking, and that needs the text. Nothing is stored unless the owner has added a server, and connected tools are off in this build.
+
+The default holds only if the erasure tests of tasks 1.4 and 1.4a pass. If they do not, or if the owner says no, the smaller version of design D3 is built instead: Halo forgets the text as soon as the call ends.
 
 ## Out of scope
 
@@ -50,6 +53,6 @@ It replaces one sentence of D8: for a connected call, `arguments` is not cleared
 ## Impact
 
 - Specs: `connected-tools`, `agent-tools`.
-- Code: `HaloData` (two migrations, `AskStep.swift`, `LocalStore+Ask.swift`, `RemovedText.swift`), `HaloCore` (`MCPGrants`, `MCPSendCard`), `App/Ask`, `HaloUI/Ask`.
+- Code: `HaloData` (two migrations, `AskStep.swift`, `LocalStore+Ask.swift`, `MemoryEraser.swift`, `RemovedText.swift`), `HaloCore` (`MCPGrants`, `MCPSendCard`), `App/Ask`, `HaloUI/Ask`.
 - Needs `feature/agent-notes` merged. Slice 1 also needs the first part of `feature/connected-tools`.
 - No network, no permission, no dependency.
