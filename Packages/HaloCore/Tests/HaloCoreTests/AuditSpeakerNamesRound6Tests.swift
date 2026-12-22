@@ -24,10 +24,11 @@ import Testing
         #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
     }
 
-    /// A run keeps its first space; spaces at either end go.
+    /// A run keeps its first typed space (a tab before U+3000 gives way to it since the notes chore); spaces at either
+    /// end go.
     @Test(arguments: [
         ("Jon\u{00A0} Rivera", "Jon\u{00A0}Rivera"), ("Jon \u{00A0}Rivera", "Jon Rivera"),
-        ("\u{3000} Jon\u{3000}", "Jon"), ("\u{5C71}\u{7530}\t\u{3000}\u{592A}", "\u{5C71}\u{7530} \u{592A}"),
+        ("\u{3000} Jon\u{3000}", "Jon"), ("\u{5C71}\u{7530}\t\u{3000}\u{592A}", "\u{5C71}\u{7530}\u{3000}\u{592A}"),
         ("\u{200B}\u{3000}Jon", "Jon"),
     ])
     func runsKeepTheirFirstSpace(_ text: String, _ stored: String) {

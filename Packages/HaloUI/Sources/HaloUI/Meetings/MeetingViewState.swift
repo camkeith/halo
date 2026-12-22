@@ -250,6 +250,11 @@ public struct MeetingRow: Equatable, Sendable, Identifiable {
 
     /// "Others, 12:04, <text>".
     public var accessibilityLabel: String { "\(speakerName), \(time), \(text)" }
+    /// The gutter's label, isolated so a name that mixes directions keeps its own order.
+    public var gutterName: String { MeetingSpeakerNames.isolated(speakerName) }
+    /// The gutter's help tag: the track's hint, or for a separated speaker the whole name, isolated (a long name is
+    /// cut in its gutter).
+    public var gutterHelp: String { speakerHint ?? (speakerID == nil ? "" : MeetingSpeakerNames.isolated(speakerName)) }
 }
 
 /// A gap row ("Paused", "You dictated here", "Halo couldn't hear the call here").
@@ -346,6 +351,10 @@ public struct MeetingViewState: Equatable, Sendable {
         + "meeting. This can't be undone. Files you exported are not changed."
     public static let redactButton = "Redact"
     public static let playFromHere = "Play from Here"
+    /// In the menus of a line, where some of its words may be selected: it takes the whole line.
+    public static let rememberLine = "Remember Line\u{2026}"
+    /// The help tag of the button beside a line that opens its menu.
+    public static let lineActions = "Line actions"
     /// "Play from 12:04".
     static func playFrom(_ time: String) -> String { "Play from \(time)" }
     public static let nothingSaid = "Nothing said yet."

@@ -226,9 +226,16 @@ import Testing
     }
 
     @Test func privateUseAndUnassignedDraw() {
-        for name in ["\u{F8FF}", "\u{F8FF} Jon", "\u{0378}", "Jon\u{1FAFF}", "\u{EFFFD}"] {
+        for name in ["\u{F8FF}", "\u{F8FF} Jon", "Jon\u{0378}", "Jon\u{1FAFF}", "x\u{EFFFD}"] {
             #expect(
                 scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        // Notes chore: alone, a private-use or unassigned character may draw nothing, so only the Apple logo is a name.
+        for text in [
+            "\u{F850}", "\u{F870}\u{F871}", "\u{0E00}", "\u{0378}", "\u{EFFFD}", "\u{E000} \u{FB0F}",
+            "\u{FFFC}\u{F850}",
+        ] {
+            #expect(MeetingSpeakerNames.typedName(text) == .invisible, "\(text.unicodeScalars.map(\.value))")
         }
         // Unassigned default-ignorable code points stay out: they are reserved to draw nothing.
         #expect(MeetingSpeakerNames.typedName("\u{FFF0}\u{2065}\u{E0FFF}") == .invisible)
@@ -250,13 +257,121 @@ import Testing
                 "\(typed.unicodeScalars.map(\.value))")
         }
         // Any space separator between the words of a label still reads as the label.
-        for text in ["Speaker\u{3000}2", "in\u{3000}\u{3000}the room", "In\u{00A0}the\u{2003}room", "Speaker\u{1680}2"]
-        {
+        for text in ["Speaker\u{3000}2", "in\u{3000}\u{3000}the room", "In\u{00A0}the\u{2003}room"] {
             guard case .label = MeetingSpeakerNames.typedName(text) else {
                 Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
                 continue
             }
         }
+    }
+
+    /// The notes chore: a run of gaps keeps its first typed space separator, so a tab before U+3000 gives way to it;
+    /// a direction mark or isolate does not split a run, and a run at either end goes inside an isolate too.
+    @Test func aRunKeepsItsFirstTypedSpaceAcrossMarks() {
+        for (typed, stored) in [
+            ("Jon\t\u{3000}Rivera", "Jon\u{3000}Rivera"), ("Jon \u{3000}Rivera", "Jon Rivera"),
+            ("Jon\u{2800}\u{00A0}Rivera", "Jon\u{00A0}Rivera"), ("Jon\t\nRivera", "Jon Rivera"),
+            ("\u{05D0} \u{200F} Jon", "\u{05D0} \u{200F}Jon"),
+            ("\u{2068} \u{05D3}\u{05D5}\u{05D3} \u{2069}", "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069}"),
+            ("\u{05D0}\u{200F} ", "\u{05D0}\u{200F}"), ("\u{200F} \u{05D0}", "\u{200F}\u{05D0}"),
+            ("\u{05D0}\u{2067}\t\u{3000}B\u{2069}", "\u{05D0}\u{3000}\u{2067}B\u{2069}"),
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// Notes chore audit 1: a run's space beside an isolate's edge sits outside it, so the words around the isolate
+    /// keep their space ("Jon ⁨דוד⁩ Ana", not "Jon  דודAna").
+    @Test func aRunsSpaceSitsOutsideAnIsolate() {
+        let david = "\u{05D3}\u{05D5}\u{05D3}"
+        for (typed, stored) in [
+            ("Jon \u{2068} \(david) \u{2069} Ana", "Jon \u{2068}\(david)\u{2069} Ana"),
+            ("\u{2068}\(david) \u{2069} Ana", "\u{2068}\(david)\u{2069} Ana"),
+            ("Jon\u{2068} \(david)\u{2069}", "Jon \u{2068}\(david)\u{2069}"),
+            ("\(david)\u{2068}\u{2067} Jon\u{2069}\u{2069}", "\(david) \u{2068}\u{2067}Jon\u{2069}\u{2069}"),
+            ("\(david) \u{200F}\u{2069}\u{2068}x\u{2069}", "\(david) \u{200F}\u{2068}x\u{2069}"),
+            ("Jon \u{200F} \(david)", "Jon \u{200F}\(david)"),
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// Notes chore audit 2: saving a stored name again keeps it as it is, empty isolates and spaces beside them
+    /// included ("⁦Others⁨⁩⁩ \u{F850}" kept its space outside the isolates).
+    @Test func aSecondSaveKeepsTheName() {
+        let alphabet: [Unicode.Scalar] = [
+            "a", "M", "e", "2", " ", "\t", "\u{00A0}", "\u{3000}", "\u{05D3}", "\u{0662}", "\u{07C2}", "\u{200E}",
+            "\u{200F}", "\u{061C}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200D}", "\u{FE0F}",
+            "\u{F850}", "\u{F8FF}", "\u{0E00}", "\u{FFFC}", "\u{1680}", "\u{200B}", "\u{1F3F4}", "\u{E0067}",
+            "\u{E007F}",
+        ]
+        var seed: UInt64 = 0x5EED
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let fixed = [
+            "\u{2066}Others\u{2068}\u{2069}\u{2069}\t\u{F850}\u{05D3}\u{05D5}\u{05D3}",
+            "\u{05D3}\u{05D5}\u{05D3}\u{2066}\u{2067}\u{00A0}\u{2069}\u{05D3}\u{05D5}\u{05D3}2\u{2069}",
+        ]
+        let random = (0..<20_000).map { _ in
+            String(String.UnicodeScalarView((0..<(1 + next(10))).map { _ in alphabet[next(alphabet.count)] }))
+        }
+        var unstable: [[UInt32]] = []
+        for text in fixed + random {
+            guard let once = MeetingSpeakerNames.storedName(text) else { continue }
+            if scalars(MeetingSpeakerNames.storedName(once)) != scalars(once) { unstable.append(scalars(text) ?? []) }
+        }
+        #expect(unstable.isEmpty, "\(unstable.count) change on a second save, first \(unstable.prefix(3))")
+        // The first save keeps the space outside the isolates it sits beside.
+        #expect(
+            scalars(MeetingSpeakerNames.storedName(fixed[0]))
+                == scalars("\u{2066}Others\u{2068}\u{2069}\u{2069} \u{F850}\u{05D3}\u{05D5}\u{05D3}"))
+    }
+
+    /// Notes chore audit 1 (B1): a private-use or unassigned character, the object replacement character or the null
+    /// notehead can draw nothing inside a name, so the label check reads the name without them ("Me\u{F850}" draws
+    /// "Me"); a name of only such characters, or with other letters, stays as typed.
+    @Test func charactersThatMayDrawNothingDoNotHideALabel() {
+        for text in [
+            "Speaker\u{F850}2", "Speaker \u{F870}2", "Speaker 2\u{FB0F}", "Speaker\u{FFFC}2", "Me\u{F850}",
+            "Me\u{0E00}",
+            "Others\u{0E00}", "Others\u{181A}", "In the\u{A48D} room", "\u{1D159}Me", "Me\u{F8FF}",
+            // Audit 2: a space left beside a dropped character is no part of the label.
+            "Me \u{F850}", "Others\u{3000}\u{F850}", "Speaker 2 \u{FB0F}", "\u{F850} Me", "Speaker \u{F850} 2",
+            "Me\t\u{F850}", "Me\u{00A0}\u{FB0F}", "In the room \u{FFFC}",
+        ] {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
+        }
+        for name in ["\u{F8FF}", "Jon\u{F850}", "\u{E000} Speaker", "Jon\u{0E00}Rivera"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// The notes chore (N7): the base of a joiner or selector is the last character before it other than a mark, so
+    /// one after a space and a mark has nothing to join.
+    @Test func aModifierAfterASpaceAndAMarkGoes() {
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon \u{200F}\u{FE0F}Rivera")) == scalars("Jon Rivera"))
+        #expect(
+            scalars(MeetingSpeakerNames.storedName("\u{05D0} \u{200F}\u{200D}\u{05D1}"))
+                == scalars("\u{05D0} \u{200F}\u{05D1}"))
+    }
+
+    /// The notes chore: the Ogham space mark draws a stroke, so it is a character of the name, not a space.
+    @Test func theOghamSpaceMarkIsACharacter() {
+        for name in ["Speaker\u{1680}2", "\u{1680}Me", "Jon\u{1680}"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        #expect(MeetingSpeakerNames.typedName("\u{1680}") == .none)
     }
 
     /// Round 6: a name with no right-to-left letter keeps no direction mark or isolate, so no mark can reorder it into

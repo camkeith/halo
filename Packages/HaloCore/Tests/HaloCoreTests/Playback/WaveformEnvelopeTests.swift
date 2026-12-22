@@ -81,7 +81,13 @@ import Testing
 
     @Test func tenMinutesReduceQuickly() {
         let samples = [Float](repeating: 0.25, count: 16_000 * 600)
-        let elapsed = measure { _ = Self.envelope(samples, chunk: 160_000) }
-        #expect(elapsed < timingBudget(.milliseconds(50)))
+        // This thread's own processor time, the best of three: suites running beside it stretch the wall clock, not
+        // the work, and the work is what this bounds.
+        let work = (0..<3).map { _ in
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            _ = Self.envelope(samples, chunk: 160_000)
+            return Duration.nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start))
+        }.min()!
+        #expect(work < timingBudget(.milliseconds(50)))
     }
 }

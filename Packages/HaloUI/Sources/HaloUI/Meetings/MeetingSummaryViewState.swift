@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The proof behind one machine-written line: a moment of the transcript. With no segments the transcript changed and
 /// the words can no longer be checked, so it neither plays nor jumps.
@@ -21,7 +22,10 @@ public struct MeetingSummaryAnchor: Equatable, Sendable, Identifiable {
     public var time: String { MeetingViewState.time(startMilliseconds) }
     public var help: String { quote ?? MeetingSummaryViewState.citationUnavailable }
     public var accessibilityLabel: String {
-        isAvailable ? "Play from \(time). \(quote ?? "")" : "\(time). \(MeetingSummaryViewState.citationUnavailable)"
+        // The quote's speaker is isolated for drawing; VoiceOver speaks it without the isolates.
+        isAvailable
+            ? "Play from \(time). \(MeetingSpeakerNames.withoutIsolates(quote ?? ""))"
+            : "\(time). \(MeetingSummaryViewState.citationUnavailable)"
     }
 }
 

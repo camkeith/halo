@@ -72,12 +72,13 @@ extension MeetingReplayReaderTests {
 
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
-            tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false }
+            tab: MeetingTab? = nil, reached: Int? = nil, inset: CGFloat = 90,
+            mouseIsDown: @escaping () -> Bool = { false }
         ) throws {
             reader = MeetingReplayReaderTests.reader(
                 Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown)
             host = NSHostingView(
-                rootView: Self.view(segments, reader: reader, cited: cited, summary: summary, tab: tab))
+                rootView: Self.view(segments, reader: reader, cited: cited, summary: summary, tab: tab, inset: inset))
             window = KeyWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .resizable],
                 backing: .buffered, defer: false)
@@ -92,14 +93,14 @@ extension MeetingReplayReaderTests {
 
         static func view(
             _ segments: [MeetingSegmentInput], reader: MeetingReplayReader, cited: String? = nil,
-            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil
+            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, inset: CGFloat = 90
         ) -> AnyView {
             AnyView(
                 MeetingView(
                     state: state(segments), actions: MeetingViewActions(), citedSegmentID: cited, summary: summary,
                     tab: tab, replay: reader
                 )
-                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: inset) })
         }
 
         /// Frames for a while, with the call going on.
@@ -181,11 +182,13 @@ extension MeetingReplayReaderTests {
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         try #require(try await page.settles { page.shows(50) })
-        // Past the reader's own scroll and the layouts after it, also on a busy Mac: the page holds still for a while.
+        // Past the reader's own scroll and the layouts after it, also on a busy Mac: with the audio held, the page holds
+        // still for a while.
+        try await page.play(for: 0.6)
         var still = 0
         var last = page.y
         try #require(
-            try await page.settles {
+            try await Self.settle(page.host) {
                 still = abs(page.y - last) < 1 ? still + 1 : 0
                 last = page.y
                 return still >= 40
@@ -216,12 +219,13 @@ extension MeetingReplayReaderTests {
         #expect(page.reader.isFollowing)
     }
 
-    /// Another size, or a line above that gets more words, moves the page without the person.
-    @Test func aLayoutIsNotThePerson() async throws {
+    /// Another size, or a line above that gets more words or fewer, moves the page without the person, with the
+    /// player's room below the page or without it.
+    @Test(arguments: [90, 0] as [CGFloat]) func aLayoutIsNotThePerson(_ inset: CGFloat) async throws {
         PlayerMotion.override = false
         defer { PlayerMotion.override = nil }
         var segments = Self.call(300)
-        let page = try Page(segments)
+        let page = try Page(segments, inset: inset)
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         #expect(try await page.settles { page.shows(50) })
@@ -236,16 +240,98 @@ extension MeetingReplayReaderTests {
         try await page.play(for: 0.8)
         for index in 44...52 {
             segments[index].text += String(repeating: "and it goes on for longer ", count: 12)
-            page.host.rootView = Page.view(segments, reader: page.reader)
+            page.host.rootView = Page.view(segments, reader: page.reader, inset: inset)
             try await page.play(for: 0.3)
             #expect(page.reader.isFollowing, "line \(index)")
         }
         let playing = Int(page.seconds) / 4
         #expect(try await page.settles { page.shows(playing) })
         // And back, which makes the page shorter.
-        page.host.rootView = Page.view(Self.call(300), reader: page.reader)
+        page.host.rootView = Page.view(Self.call(300), reader: page.reader, inset: inset)
         try await page.play(for: 0.8)
         #expect(page.reader.isFollowing)
+    }
+
+    /// The person's wheel, scroller and Page Down are theirs also in the grace after a layout, here the one that lines
+    /// above the page getting fewer words start.
+    @Test(arguments: ["wheel", "scroller", "Page Down"])
+    func thePersonsMoveInALayoutsGraceIsTheirs(_ way: String) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        var longer = Self.call(300)
+        for index in 30...49 { longer[index].text += String(repeating: "and it goes on for longer ", count: 12) }
+        let page = try Page(longer)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        #expect(try await page.settles { page.shows(50) })
+        try await page.play(for: 0.6)
+        let line = try #require(page.texts.first { $0.string.hasPrefix("Segment 50 ") })
+        if way == "Page Down" { #expect(page.window.makeFirstResponder(line)) }
+        try #require(try await Self.settle(page.host) { !page.reader.isHoldingForLayout })
+        try #require(page.reader.isFollowing)
+        page.host.rootView = Page.view(Self.call(300), reader: page.reader)
+        page.host.layoutSubtreeIfNeeded()
+        try #require(page.reader.isHoldingForLayout)
+        let before = page.y
+        switch way {
+        case "wheel":
+            let wheel = try #require(
+                CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0))
+            page.scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        case "scroller":
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: page.scroll)
+            page.scroll.contentView.scroll(to: NSPoint(x: 0, y: before - 120))
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: page.scroll)
+        default:
+            page.window.press(121, NSPageDownFunctionKey)
+        }
+        #expect(page.reader.isHoldingForLayout, "still in the grace")
+        #expect(try await Self.settle(page.host) { !page.reader.isFollowing })
+        let at = page.y
+        try await page.play(for: 0.8)
+        #expect(abs(page.y - at) < 300, "the page stays where the person put it")
+    }
+
+    /// A busy Mac can hold the layouts after another size back past the grace's 100 ms. They still move the page
+    /// without the person, and a move after a layout pass in which the page held still is the person's again.
+    @Test func aLayoutHeldBackByAStallIsNotThePerson() async throws {
+        /// Moves the page in the next layout passes, as SwiftUI does while it measures the lines again.
+        final class Layouts: NSView {
+            var clip: NSClipView?
+            var passes = 0
+            override func layout() {
+                super.layout()
+                guard passes > 0, let clip else { return }
+                passes -= 1
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + 20))
+                DispatchQueue.main.async { self.needsLayout = true }
+            }
+        }
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let page = try Page(Self.call(300))
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        #expect(try await page.settles { page.shows(50) })
+        try await page.play(for: 0.6)
+        let layouts = Layouts(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        layouts.clip = page.scroll.contentView
+        try #require(page.window.contentView?.superview).addSubview(layouts)
+        // Only the height, so no line wraps again: the content keeps its height and starts no grace of its own.
+        page.window.setContentSize(NSSize(width: 800, height: 500))
+        // Within the grace, once the new size is laid out.
+        try await page.play(for: 0.04)
+        layouts.passes = 2
+        layouts.needsLayout = true
+        // The main thread is held well past 100 ms before the layouts come.
+        usleep(300_000)
+        #expect(try await Self.settle(page.host) { layouts.passes == 0 })
+        try await page.play(for: 0.5)
+        #expect(page.reader.isFollowing)
+        // Then a move nobody asked for is the person's.
+        let clip = page.scroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY - 200))
+        #expect(!page.reader.isFollowing)
     }
 
     /// At the end of the call the page cannot go lower, and a wider window or fewer words take it up.
@@ -405,6 +491,8 @@ extension MeetingReplayReaderTests {
             })
         clock.now += 1
         reader.advance(to: 800.5)
+        // The lines built there are measured over the next layouts, and a move with them is theirs.
+        #expect(try await Self.settle(host) { !reader.isHoldingForLayout })
         clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 300))
         #expect(!reader.isFollowing)
     }
@@ -454,6 +542,37 @@ extension MeetingReplayReaderTests {
     }
 
     // MARK: Keys
+
+    /// A key is the person's also while the page's own jump has not landed, in the page and in a line.
+    @Test(arguments: ["page", "line"]) func aKeyDuringAJumpIsThePersons(_ place: String) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let page = try Page(Self.call(300))
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        #expect(try await page.settles { page.shows(50) })
+        try await page.play(for: 0.6)
+        if place == "line" {
+            let line = try #require(page.texts.first { $0.string.hasPrefix("Segment 50 ") })
+            #expect(page.window.makeFirstResponder(line))
+        } else {
+            // Beside the words, clear of a scroll bar that is always shown.
+            try page.window.click(NSPoint(x: 770, y: 300))
+            #expect(page.focusIsOnThePage)
+        }
+        #expect(page.reader.isFollowing)
+        // As a citation does: the page is on its way to a line.
+        page.reader.holdTarget()
+        let before = page.y
+        // The page's Page Down is a live scroll anyway; its arrows move the page themselves.
+        if place == "line" {
+            page.window.press(121, NSPageDownFunctionKey)
+        } else {
+            page.window.press(125, NSDownArrowFunctionKey)
+        }
+        #expect(try await Self.settle(page.host) { page.y > before + 20 })
+        #expect(!page.reader.isFollowing)
+    }
 
     /// A focused line that scrolls away leaves its keys with the page.
     @Test func theKeysWorkAfterTheFocusedLineHasGone() async throws {
@@ -547,6 +666,63 @@ extension MeetingReplayReaderTests {
         #expect(page.window.makeFirstResponder(control))
         page.window.space()
         #expect(page.toggles == 1 && control.keys == " ")
+    }
+
+    /// The line actions button beside a line shows itself while it has the focus, as under the pointer, so Tab finds it;
+    /// with memory's Remember Line… in it and with Redact… alone.
+    @Test(arguments: [false, true], [false, true])
+    func aFocusedLineActionsButtonShows(_ replays: Bool, _ remembers: Bool) async throws {
+        let segments = Self.segments(["One", "Two", "Three"])
+        var actions = MeetingViewActions()
+        if remembers { actions.remember = { _, _ in } }
+        let host = NSHostingView(
+            rootView: MeetingView(
+                state: Self.state(segments), actions: actions, replay: replays ? Self.reader(segments) : nil))
+        let window = KeyWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        func image() async throws -> NSBitmapImageRep {
+            for _ in 0..<5 {
+                try await Task.sleep(for: .milliseconds(20))
+                host.layoutSubtreeIfNeeded()
+            }
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            return image
+        }
+        /// Where two pictures differ, in points.
+        func changed(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) throws -> NSRect? {
+            let (pa, pb) = (try #require(a.bitmapData), try #require(b.bitmapData))
+            var box: NSRect?
+            for y in 0..<a.pixelsHigh where memcmp(pa + y * a.bytesPerRow, pb + y * a.bytesPerRow, a.bytesPerRow) != 0 {
+                for x in 0..<a.pixelsWide {
+                    let at = y * a.bytesPerRow + x * a.bitsPerPixel / 8
+                    guard (0..<3).contains(where: { abs(Int(pa[at + $0]) - Int(pb[at + $0])) > 12 }) else { continue }
+                    let point = NSRect(x: x, y: y, width: 1, height: 1)
+                    box = box?.union(point) ?? point
+                }
+            }
+            let scale = CGFloat(a.pixelsWide) / host.bounds.width
+            return box.map {
+                NSRect(x: $0.minX / scale, y: $0.minY / scale, width: $0.width / scale, height: $0.height / scale)
+            }
+        }
+        let rest = try await image()
+        var shown: [NSRect] = []
+        for proxy in Self.all(NSView.self, in: host) where String(describing: type(of: proxy)) == "KeyViewProxy" {
+            #expect(window.makeFirstResponder(proxy))
+            if let box = try changed(rest, try await image()) { shown.append(box) }
+        }
+        // One small mark at the end of each line, and nothing else on the page changes with the focus.
+        #expect(shown.count == segments.count)
+        #expect(shown.allSatisfy { $0.width < 24 && $0.height < 24 && $0.minX > host.bounds.width * 0.75 })
+        #expect(Set(shown.map { Int($0.minY / 10) }).count == segments.count)
     }
 
     @Test func aSpaceTypedInTheTitleOrASummaryLineIsTyped() async throws {
