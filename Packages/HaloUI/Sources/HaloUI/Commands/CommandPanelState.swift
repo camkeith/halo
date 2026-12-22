@@ -27,6 +27,8 @@ public struct CommandPanelState: Equatable {
     }
 
     public enum Content: Equatable, Sendable {
+        /// Give a Command… (slice 3): an empty field that has the focus. Nothing runs until Return.
+        case typing
         case working(Phase, Body)
         case result(Body)
         /// Stopped by the person; nil when nothing was written yet.
@@ -39,6 +41,10 @@ public struct CommandPanelState: Equatable {
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
+        /// The command changes text, and nothing was selected.
+        case needsSelection
+        /// A question, while Quick Ask holds a draft that must not be lost (slice 3). The panel keeps the question.
+        case quickAskBusy
 
         public var text: String {
             switch self {
@@ -51,14 +57,18 @@ public struct CommandPanelState: Equatable {
             case .modelCheckFailed: "The language model didn't load because its file check failed."
             case .stillChecking: "Halo is still checking the language model. Try again in a moment."
             case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
+            case .needsSelection:
+                "Nothing is selected. Select the text you want to change, then give the command again."
+            case .quickAskBusy:
+                "This is a question, but Quick Ask still holds a draft. Copy the question, or send or clear the draft and try again."
             }
         }
 
         /// Running the same words again can help.
         var canRetry: Bool {
             switch self {
-            case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory: true
-            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed: false
+            case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory, .quickAskBusy: true
+            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed, .needsSelection: false
             }
         }
 
@@ -72,6 +82,8 @@ public struct CommandPanelState: Equatable {
         case selectionChanged
         /// Another app: the paste did not happen, so nothing changed there.
         case notPasted
+        /// Another app, a draft: its field is not in front, or text is selected there now. Going back to it helps.
+        case fieldUnavailable
 
         public var text: String {
             switch self {
@@ -79,6 +91,7 @@ public struct CommandPanelState: Equatable {
             case .noteUnavailable: "Halo can't change the note now. Copy the result or go back to the note."
             case .selectionChanged: "The selection changed. Copy the result instead."
             case .notPasted: "Halo couldn't paste the result. Try again or copy it."
+            case .fieldUnavailable: "Halo can't insert the text there now. Copy the result or click in the field again."
             }
         }
 
@@ -86,8 +99,26 @@ public struct CommandPanelState: Equatable {
         var leavesCopyOnly: Bool { self == .textChanged || self == .selectionChanged }
     }
 
+    /// What the checks call the text a command worked on.
+    public enum Source: Equatable, Sendable {
+        /// A note in Halo.
+        case note
+        /// Text selected in another app.
+        case text
+        /// Nothing was selected in another app, so the result came from the command's words alone (slice 3).
+        case command
+
+        var words: String {
+            switch self {
+            case .note: "your note"
+            case .text: "your text"
+            case .command: "your command"
+            }
+        }
+    }
+
     public enum Button: Equatable, Sendable {
-        case accept, copy, retry, openSettings, discard, stop
+        case run, accept, copy, retry, openSettings, discard, stop
     }
 
     public var instruction: String
@@ -102,13 +133,13 @@ public struct CommandPanelState: Equatable {
     public var copied: Bool
     /// The command's words are a text field now, not a line to click.
     public var isEditing: Bool
-    /// The source is in a note, not text selected in another app. The checks name it.
-    public var inNote: Bool
+    /// Where the source came from. The checks name it ("isn't in your note", "your text", "your command").
+    public var source: Source
 
     public init(
         instruction: String, kind: CommandJob.Kind, content: Content, warnings: [CommandGuard.Warning] = [],
         refusal: Refusal? = nil, startedAt: Date? = nil, isBusy: Bool = false, copied: Bool = false,
-        isEditing: Bool = false, inNote: Bool = true
+        isEditing: Bool = false, source: Source = .note
     ) {
         self.instruction = instruction
         self.kind = kind
@@ -119,7 +150,7 @@ public struct CommandPanelState: Equatable {
         self.isBusy = isBusy
         self.copied = copied
         self.isEditing = isEditing
-        self.inNote = inNote
+        self.source = source
     }
 
     /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied.
@@ -129,11 +160,13 @@ public struct CommandPanelState: Equatable {
 
     private var shownButtons: [Button] {
         switch content {
+        case .typing: [.run, .discard]
         case .working: [.stop]
         case .result: [.accept, .copy, .retry, .discard]
         case .stopped(nil): [.retry, .discard]
         // Half a rewrite is never wanted.
         case .stopped: kind == .write ? [.accept, .copy, .retry, .discard] : [.copy, .retry, .discard]
+        case .message(.quickAskBusy): [.copy, .retry, .discard]
         case .message(let message):
             (message.opensSettings ? [.openSettings] : []) + (message.canRetry ? [.retry] : []) + [.discard]
         }
@@ -141,6 +174,7 @@ public struct CommandPanelState: Equatable {
 
     public func title(_ button: Button) -> String {
         switch button {
+        case .run: "Run"
         case .accept: kind == .change ? "Replace" : "Insert"
         case .copy: copied ? "Copied" : "Copy"
         case .retry: "Retry"
@@ -153,12 +187,30 @@ public struct CommandPanelState: Equatable {
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
-    /// Return copies a result that can no longer be accepted because its text changed.
-    public var returnCopies: Bool { refusal?.leavesCopyOnly == true && buttons.first == .copy }
+    /// The typed command has words to run.
+    public var canRun: Bool { content == .typing && !instruction.allSatisfy(\.isWhitespace) }
+
+    /// Return copies a result that can no longer be accepted because its text changed, and a question that Quick Ask
+    /// could not take.
+    public var returnCopies: Bool {
+        (refusal?.leavesCopyOnly == true || content == .message(.quickAskBusy)) && buttons.first == .copy
+    }
+
+    /// The command's words are a field: a typed command always, a heard one after a click on it.
+    public var showsField: Bool { isEditing || content == .typing }
+
+    /// What a typed command works on, said under its empty field.
+    public var typingHint: String {
+        switch (kind, source) {
+        case (.change, _): "Halo changes the text you selected."
+        case (.write, .command): "Nothing is selected, so Halo writes new text at the cursor."
+        case (.write, _): "Nothing is selected, so Halo reads the note and writes new text at the cursor."
+        }
+    }
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
-        button == .accept || button == .openSettings || (button == .copy && returnCopies)
+        button == .run || button == .accept || button == .openSettings || (button == .copy && returnCopies)
     }
 
     /// What VoiceOver says when this replaces `previous`.
@@ -166,11 +218,13 @@ public struct CommandPanelState: Equatable {
         if let refusal, refusal != previous?.refusal { return refusal.text }
         guard content != previous?.content else { return nil }
         switch content {
+        // VoiceOver reads the field that takes the focus.
+        case .typing: return nil
         case .working(let phase, _):
             if case .working(phase, _)? = previous?.content { return nil }
             return phase.text
         case .result:
-            return (["Command result ready"] + Self.lines(warnings, inNote: inNote)).joined(separator: ". ")
+            return (["Command result ready"] + Self.lines(warnings, source: source)).joined(separator: ". ")
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
@@ -182,9 +236,10 @@ public struct CommandPanelState: Equatable {
 
     static let listed = 5
 
-    /// What to check, one line each. `inNote` false says "your text": the source was selected in another app.
-    public static func lines(_ warnings: [CommandGuard.Warning], inNote: Bool = true) -> [String] {
-        warnings.map { line($0, source: inNote ? "your note" : "your text") }
+    /// What to check, one line each. `source` names where the text came from: a note, text selected in another app,
+    /// or, with nothing selected there, the command's own words.
+    public static func lines(_ warnings: [CommandGuard.Warning], source: Source = .note) -> [String] {
+        warnings.map { line($0, source: source.words) }
     }
 
     private static func line(_ warning: CommandGuard.Warning, source: String) -> String {

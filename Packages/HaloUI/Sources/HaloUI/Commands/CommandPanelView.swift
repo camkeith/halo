@@ -78,15 +78,20 @@ public struct CommandPanelView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            if state.isEditing {
-                TextField("Say or type what to do", text: $instruction, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...4)
-                    .haloTextStyle(HaloTokens.Typography.readingHuman)
-                    .focused($fieldFocused)
-                    .onAppear { fieldFocused = true }
-                    .modifier(InstructionShape(fill: HaloTokens.Color.sunken, highContrast: highContrast))
-                    .accessibilityLabel("Command")
+            if state.showsField {
+                TextField(
+                    state.content == .typing ? "Type what to do" : "Say or type what to do", text: $instruction,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .lineLimit(1...4)
+                .haloTextStyle(HaloTokens.Typography.readingHuman)
+                .focused($fieldFocused)
+                .onAppear { fieldFocused = true }
+                // Give a Command… in a panel whose field is already open.
+                .onChange(of: state.content == .typing) { if state.content == .typing { fieldFocused = true } }
+                .modifier(InstructionShape(fill: HaloTokens.Color.sunken, highContrast: highContrast))
+                .accessibilityLabel("Command")
             } else {
                 SwiftUI.Button(action: actions.edit) {
                     Text(verbatim: instruction)
@@ -140,6 +145,11 @@ public struct CommandPanelView: View {
 
     @ViewBuilder private var result: some View {
         switch state.content {
+        case .typing:
+            Text(state.typingHint)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color(highContrast: highContrast))
+                .fixedSize(horizontal: false, vertical: true)
         case .working(_, let body): content(body)
         case .result(let body): content(body)
         case .stopped(let body):
@@ -235,7 +245,8 @@ public struct CommandPanelView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             let lines =
-                CommandPanelState.lines(state.warnings, inNote: state.inNote) + [state.refusal?.text].compactMap(\.self)
+                CommandPanelState.lines(state.warnings, source: state.source)
+                + [state.refusal?.text].compactMap(\.self)
             if !lines.isEmpty {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in warning(line) }
@@ -245,7 +256,7 @@ public struct CommandPanelView: View {
                 ForEach(state.buttons, id: \.self) { button in
                     SwiftUI.Button(state.title(button)) { actions.perform(button) }
                         .buttonStyle(HaloButtonStyle(state.isPrimary(button) ? .primary : .plain))
-                        .disabled(button == .accept && !state.canAccept)
+                        .disabled((button == .accept && !state.canAccept) || (button == .run && !state.canRun))
                         .help(Self.help(button, in: state))
                 }
             }
@@ -273,7 +284,7 @@ public struct CommandPanelView: View {
     private static func help(_ button: CommandPanelState.Button, in state: CommandPanelState) -> String {
         let title = state.title(button)
         return switch button {
-        case .accept: "\(title) (Return)"
+        case .run, .accept: "\(title) (Return)"
         case .copy: state.returnCopies ? "\(title) (Return)" : "\(title) (⌘C)"
         case .discard: "\(title) (Esc)"
         case .stop: "\(title) (⌘.)"

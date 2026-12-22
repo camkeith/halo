@@ -68,20 +68,87 @@ import Testing
 
     @Test func inAnotherAppTheChecksSayYourTextAndAMovedSelectionLeavesCopy() {
         #expect(
-            CommandPanelState.lines([.notInSource(["$1,540"]), .notInSource(["Friday", "Jon Smith"])], inNote: false)
+            CommandPanelState.lines([.notInSource(["$1,540"]), .notInSource(["Friday", "Jon Smith"])], source: .text)
                 == [
                     "Check $1,540: Halo added it, and it isn't in your text.",
                     "Check Friday and Jon Smith: Halo added them, and they aren't in your text.",
                 ])
         var app = CommandPanelState(
             instruction: "Make this friendlier", kind: .change, content: .result(text),
-            warnings: [.notInSource(["$1,540"])], inNote: false)
+            warnings: [.notInSource(["$1,540"])], source: .text)
         #expect(app.announcement(after: nil)?.contains("isn't in your text") == true)
         app.refusal = .selectionChanged
         #expect(app.buttons == [.copy, .retry, .discard] && app.returnCopies && app.isPrimary(.copy))
         #expect(app.refusal?.text == "The selection changed. Copy the result instead.")
         app.refusal = .notPasted
         #expect(app.buttons.first == .accept && app.canAccept && !app.returnCopies)
+    }
+
+    @Test func withNothingSelectedTheChecksSayYourCommand() {
+        #expect(
+            CommandPanelState.lines([.notInSource(["March 4"])], source: .command)
+                == ["Check March 4: Halo added it, and it isn't in your command."])
+        #expect(
+            CommandPanelState.lines([.notInSource(["Friday", "Jon"])], source: .command)
+                == ["Check Friday and Jon: Halo added them, and they aren't in your command."])
+        let draft = CommandPanelState(
+            instruction: "Draft a reply accepting Tuesday", kind: .write, content: .result(text),
+            warnings: [.notInSource(["March 4"])], source: .command)
+        #expect(draft.title(.accept) == "Insert")
+        #expect(draft.announcement(after: nil)?.contains("isn't in your command") == true)
+        // The source decides the words, not the kind: a write in a note still names the note.
+        #expect(
+            CommandPanelState.lines([.notInSource(["March 4"])])
+                == ["Check March 4: Halo added it, and it isn't in your note."])
+    }
+
+    // MARK: Drafts, questions and typing (slice 3)
+
+    /// Give a Command…: an empty field that runs nothing by itself, and Return only once there are words.
+    @Test func aTypedCommandWaitsForItsWords() {
+        var typing = state(.typing)
+        #expect(typing.showsField && typing.buttons == [.run, .discard] && typing.isPrimary(.run))
+        #expect(typing.canRun && !typing.canAccept && !typing.returnCopies)
+        for blank in ["", "  \n"] {
+            typing.instruction = blank
+            #expect(!typing.canRun)
+        }
+        #expect(typing.announcement(after: nil) == nil)
+        // Only the typed command can be run by the button; a heard one is edited in its field.
+        #expect(!state(.result(text)).canRun && !state(.result(text)).showsField)
+        #expect(typing.title(.run) == "Run" && typing.title(.discard) == "Discard")
+    }
+
+    @Test func theTypedFieldSaysWhatTheCommandWorksOn() {
+        func hint(_ kind: CommandJob.Kind, _ source: CommandPanelState.Source) -> String {
+            CommandPanelState(instruction: "", kind: kind, content: .typing, source: source).typingHint
+        }
+        #expect(hint(.change, .note) == "Halo changes the text you selected.")
+        #expect(hint(.change, .text) == "Halo changes the text you selected.")
+        #expect(hint(.write, .command) == "Nothing is selected, so Halo writes new text at the cursor.")
+        #expect(
+            hint(.write, .note) == "Nothing is selected, so Halo reads the note and writes new text at the cursor.")
+    }
+
+    /// A question that Quick Ask could not take stays here with Copy, and Return copies it. Nothing says Insert.
+    @Test func aQuestionThatQuickAskCannotTakeCanBeCopied() {
+        let kept = state(.message(.quickAskBusy))
+        #expect(kept.buttons == [.copy, .retry, .discard])
+        #expect(kept.returnCopies && kept.isPrimary(.copy) && !kept.canAccept)
+        #expect(kept.announcement(after: nil)?.contains("Quick Ask still holds a draft") == true)
+        #expect(state(.message(.needsSelection)).buttons == [.discard])
+        #expect(!state(.message(.needsSelection)).returnCopies)
+    }
+
+    /// A draft whose field is not in front keeps Insert: the person can click in the field again.
+    @Test func aDraftThatCannotGoInYetKeepsInsert() {
+        var draft = CommandPanelState(
+            instruction: "Say Friday works", kind: .write, content: .result(text), source: .command)
+        draft.refusal = .fieldUnavailable
+        #expect(draft.buttons == [.accept, .copy, .retry, .discard] && draft.canAccept && !draft.returnCopies)
+        #expect(
+            draft.announcement(after: nil)
+                == "Halo can't insert the text there now. Copy the result or click in the field again.")
     }
 
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
@@ -205,5 +272,30 @@ import Testing
         let short = await height(of: line)
         #expect(short > 80 && short < 180)
         #expect(await height(of: long) > short + 1_000)
+    }
+
+    /// The typed command's field takes the focus as the panel opens, so the person can type at once, and Return finds
+    /// an editable field (`CommandPanel.isEditingCommand` in the App).
+    @Test func theTypedFieldHasTheFocusAtOnce() async {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: CommandPanelFrame.width, height: 200), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        func focused(_ content: CommandPanelState.Content) async -> Bool {
+            let view = NSHostingView(
+                rootView: CommandPanelView(
+                    state: CommandPanelState(instruction: "", kind: .write, content: content, source: .command),
+                    instruction: .constant("")))
+            view.sizingOptions = []
+            window.contentView = view
+            for _ in 0..<50 {
+                view.layoutSubtreeIfNeeded()
+                if (window.firstResponder as? NSTextView)?.isEditable == true { return true }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+        #expect(await focused(.typing))
+        #expect(await !focused(.message(.unusable)))
     }
 }
