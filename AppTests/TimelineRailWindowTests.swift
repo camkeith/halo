@@ -94,8 +94,12 @@ import Testing
         let away = try #require(host.frame(of: RailHost.nowID))
         #expect(!host.inMiddleThird(away), "now did not leave the middle: \(host.report)")
         host.model.state.scrollTimelineToNow()
-        try await Task.sleep(for: .milliseconds(700))
-        let now = try #require(host.frame(of: RailHost.nowID), "\(host.report)")
+        // A loaded Mac took longer than a fixed 700 ms once, so wait for the scroll, then see where the row stays.
+        try await waitUntil {
+            guard let frame = host.frame(of: RailHost.nowID) else { return false }
+            return host.inMiddleThird(frame)
+        }
+        let now = try #require(try await host.settledFrame(of: RailHost.nowID), "\(host.report)")
         #expect(host.inMiddleThird(now), "now \(now); \(host.report)")
     }
 

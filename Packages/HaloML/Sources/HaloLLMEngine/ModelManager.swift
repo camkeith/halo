@@ -40,6 +40,10 @@ public actor ModelManager {
         public var exit: @Sendable (Int32) -> Void
         public var thermalState: @Sendable () -> ProcessInfo.ThermalState
         var generationDiagnostic: (@Sendable (String) -> Void)? = nil
+        #if DEBUG
+            /// Gets each generation's tokens and timings as it ends; only `LatencyBench` sets it.
+            var generationObserver: (@Sendable (GenerationOutput) -> Void)? = nil
+        #endif
 
         public init(
             loader: any ModelLoading, verifier: ServiceVerifier, memory: any MemoryProbe,
@@ -88,6 +92,11 @@ public actor ModelManager {
     public static let lastExitKey = "llm.lastExit"
     /// The embedding model unloads after this long without a request.
     public static let embedderIdle: Duration = .seconds(120)
+    /// What the last Ask prompts left goes this long, at the latest, after the last Ask request that began to read its
+    /// prompt with it ended (speed-up-answers D6). The Privacy Policy is to name this time (task 2.8).
+    static let reuseIdle: Duration = .seconds(300)
+    /// A kept state's bytes beside its attention keys and values: the linear layers' fixed state, rounded up.
+    static let keptStateFixedBytes: Int64 = 64 << 20
 
     private enum Priority: Int, Comparable {
         case background, interactive, control
@@ -137,6 +146,10 @@ public actor ModelManager {
     private var holder: UUID?
     private var waiters: [Waiter] = []
     private var jobs: [UUID: Job] = [:]
+    /// Cancels that arrived before their job: the request takes more hops to get here than its cancel does.
+    private var earlyCancels: [UUID: ContinuousClock.Instant] = [:]
+    /// How long an early cancel waits for its job.
+    static let earlyCancelLifetime = Duration.seconds(30)
     private var reservations: [UUID: Reservation] = [:]
     private var backgroundPaused = false
     private var normalTimer: Task<Void, Never>?
@@ -155,6 +168,13 @@ public actor ModelManager {
     private var embedderTimer: Task<Void, Never>?
     /// Embedding jobs ended to give their memory to a language model.
     private var evictedJobs: Set<UUID> = []
+    /// What the last Ask prompts left for the next one, for every loaded model (speed-up-answers D3). The owner's text
+    /// as numbers: never logged, never written to disk.
+    private let reuse = PromptReuse<any RunnerCheckpoint>()
+    private var reuseTimer: Task<Void, Never>?
+    /// Ask requests that began to read their prompt with `reuse`. Only these may have kept or used a state, so only
+    /// these start the five minutes again when they end; one cancelled before its turn does not (D6).
+    private var reuseReaders: Set<UUID> = []
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
@@ -279,10 +299,15 @@ public actor ModelManager {
     /// Jobs waiting for the token; tests wait for a queue to form.
     var waitingJobs: Int { waiters.count }
 
+    /// No Ask prompt left anything for the next one.
+    var keepsNothing: Bool { reuse.isEmpty }
+
     /// Runs `body` as a cancellable job, tracked for `cancel`, unload, pressure and the XPC transaction.
     private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let task = Task { try await body() }
         jobs[id] = Job(cancel: { task.cancel() })
+        forgetExpiredCancels()
+        if earlyCancels.removeValue(forKey: id) != nil { task.cancel() }
         updateTransaction()
         defer {
             jobs[id] = nil
@@ -366,16 +391,28 @@ public actor ModelManager {
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         try await generate(
-            request,
-            render: { tokenizer in
-                let messages = try request.messages.map { message in
-                    var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
-                    if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
-                    return rendered
-                }
-                let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
-                return try tokenizer.render(messages, tools: tools.isEmpty ? nil : tools)
-            }, privateDiagnostics: privateDiagnostics, events: events)
+            request, render: { tokenizer in try Self.prompt(request, tokenizer: tokenizer) },
+            privateDiagnostics: privateDiagnostics, events: events)
+    }
+
+    /// The prompt's tokens: the chat template with its generation prompt. A last assistant message without calls is
+    /// the start of the reply, not a finished turn: its text follows the generation prompt, and the model writes on
+    /// from there (add-voice-commands, `CommandPrompt.replyStart`).
+    static func prompt(_ request: LLMRequest, tokenizer: any ChatTemplateTokenizer) throws -> [Int] {
+        var messages = request.messages
+        var start = ""
+        if messages.count > 1, let last = messages.last, last.role == .assistant, last.calls == nil {
+            start = last.content
+            messages.removeLast()
+        }
+        let rendered = try messages.map { message in
+            var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
+            if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
+            return rendered
+        }
+        let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
+        let tokens = try tokenizer.render(rendered, tools: tools.isEmpty ? nil : tools)
+        return start.isEmpty ? tokens : tokens + tokenizer.encode(text: start, addSpecialTokens: false)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
@@ -389,6 +426,8 @@ public actor ModelManager {
         case .embeddings, .cleanup: throw LLMServiceError.unsupportedRole
         case .agent, .rewrite, .notes: break
         }
+        if let removals = request.removals, removals > reuse.removals { textRemoved(count: removals) }
+        defer { if reuseReaders.remove(request.id) != nil { scheduleReuseExpiry() } }
         do {
             return try await runJob(id: request.id) { [self] in
                 try await generateHoldingToken(
@@ -399,8 +438,19 @@ public actor ModelManager {
         }
     }
 
+    /// Cancels the job for `requestID`, or the job that registers under it within `earlyCancelLifetime`.
     public func cancel(requestID: UUID) {
-        jobs[requestID]?.cancel()
+        if let job = jobs[requestID] {
+            job.cancel()
+        } else {
+            forgetExpiredCancels()
+            earlyCancels[requestID] = env.now()
+        }
+    }
+
+    private func forgetExpiredCancels() {
+        let now = env.now()
+        earlyCancels = earlyCancels.filter { now - $0.value < Self.earlyCancelLifetime }
     }
 
     private func generateHoldingToken(
@@ -415,6 +465,10 @@ public actor ModelManager {
         defer {
             reservations[request.id] = nil
             release(request.id)
+        }
+        if request.role == .agent, request.maxTokens == 0, let id = request.expectedModelID {
+            try await loadEarly(id)
+            return LLMResult(text: "", finish: .length, stats: LLMStats(modelID: id))
         }
         let loadStart = env.now()
         let willLoad: () -> Void = { events?(.phase(.loading(fraction: 0))) }
@@ -440,11 +494,26 @@ public actor ModelManager {
         let maxTokens = min(max(request.maxTokens, 0), Self.maxReplyTokens)
         let context = prompt.count + maxTokens
         let kv = target.model.kvBytesPerToken
+        var peak =
+            kv * Int64(context) + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv)
+        var removals = request.role == .agent ? request.removals : nil
+        if removals != nil {
+            // Two states may be kept. They are a convenience: without room for both, this request runs without.
+            let withStates = peak + 2 * (kv * Int64(prompt.count) + Self.keptStateFixedBytes)
+            let free = env.memory.freeBytes() - outstandingReservations(excluding: request.id)
+            if Admission.admits(freeBytes: free, peakBytes: withStates, memoryBytes: env.memory.memoryBytes) {
+                peak = withStates
+            } else {
+                clearReuse()
+                removals = nil
+            }
+        }
         try await admit(
-            peak: kv * Int64(context)
-                + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
-            interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
+            peak: peak, interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
         guard isResident(target.epoch) else { throw CancellationError() }
+        // Whatever was cleared while this prompt ran, its own buffers held too; they go when it has ended.
+        let clears = reuse.clears
+        defer { if reuse.clears != clears || (request.removals ?? .max) < reuse.removals { env.mlx.clearCache() } }
 
         let parameters = GenerationParameters(
             maxTokens: maxTokens, stopTokens: target.model.stopTokens, role: request.role,
@@ -460,9 +529,14 @@ public actor ModelManager {
             }
             return GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
         }
+        if removals != nil, maxTokens > 0 { reuseReaders.insert(request.id) }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
-            stream: stream, privateDiagnostics: privateDiagnostics)
+            stream: stream, reuse: removals.map { (reuse, model: target.epoch, removals: $0) },
+            privateDiagnostics: privateDiagnostics)
+        #if DEBUG
+            env.generationObserver?(output)
+        #endif
         if prompt.count > MemoryPolicy.clearCacheAbovePromptTokens { env.mlx.clearCache() }
         noteActivity(on: target)
 
@@ -502,6 +576,34 @@ public actor ModelManager {
         return generator
     }
 
+    /// An Ask request for no tokens loads its model while the owner types (speed-up-answers D2). It must stay harmless:
+    /// it waits for dictation, and it throws rather than wait for memory or unload anything, the search model included.
+    /// The question itself may do both. Holds the token.
+    private func loadEarly(_ id: ModelSpec.ID) async throws {
+        if main?.spec.id == id || second?.spec.id == id { return }
+        await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
+        guard second == nil, checking == nil else { throw LLMServiceError.loadFailed("model busy") }
+        let chosen = main?.spec ?? selection
+        guard let spec = chosen?.id == id ? chosen : ModelRegistry.languageModels.first(where: { $0.id == id }) else {
+            throw LLMServiceError.loadFailed("model changed")
+        }
+        let memoryBytes = env.memory.memoryBytes
+        let free = env.memory.freeBytes() - outstandingReservations(excluding: nil)
+        let needed = predictedBytes(spec, context: 0)
+        let beside =
+            chosen == nil || chosen == spec
+            || ResidencyPlanner.plan(
+                memoryBytes: memoryBytes,
+                budgetBytes: LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes),
+                mainBytes: main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0,
+                secondBytes: predictedBytes(spec, context: FitEstimator.agentContext), freeBytes: free) == .beside
+        guard beside, Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes) else {
+            throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: free)
+        }
+        _ = try await askModel(id: id, willLoad: {})
+    }
+
     /// Resolve and bind a qualified Ask request while holding the scheduler token, not in a separate RPC.
     private func askModel(id: ModelSpec.ID, willLoad: () -> Void) async throws -> (Loaded, Bool) {
         if second?.spec.id == id { return try await model(for: .agent, willLoad: willLoad) }
@@ -520,6 +622,7 @@ public actor ModelManager {
             throw LLMServiceError.loadFailed("model changed")
         }
         try await evictCheck()
+        clearReuse()
         let memoryBytes = env.memory.memoryBytes
         let free = env.memory.freeBytes() + embedderBytes - outstandingReservations(excluding: nil)
         let mainBytes = main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0
@@ -599,6 +702,7 @@ public actor ModelManager {
                 }
                 return
             }
+            if clearReuse() { continue }
             // Only when it makes room, and once for background work: indexing would load it again at every poll.
             if interactive || !evicted,
                 Admission.admits(
@@ -624,6 +728,47 @@ public actor ModelManager {
             }
             try Task.checkCancellation()
         }
+    }
+
+    // MARK: What the last Ask prompts left (speed-up-answers D3 to D6)
+
+    /// The app removed text from what Ask may read, for the `count`th time. Drops whatever was read before it, also what
+    /// a running request would leave, and gives MLX's buffers back.
+    public func textRemoved(count: Int) {
+        reuse.removed(count)
+        env.mlx.clearCache()
+    }
+
+    /// The app's connection ended, so it can no longer say that text was removed. Also a prompt that is being read
+    /// keeps nothing when it ends.
+    func dropKept() { clearReuse() }
+
+    /// Drops what is kept and frees its memory, and a prompt that is being read keeps nothing when it ends. True when
+    /// something was kept.
+    @discardableResult
+    private func clearReuse() -> Bool {
+        let held = !reuse.isEmpty
+        reuse.clear()
+        if held { env.mlx.clearCache() }
+        return held
+    }
+
+    private func scheduleReuseExpiry() {
+        reuseTimer?.cancel()
+        guard !reuse.isEmpty else { return }
+        let sleep = env.sleep
+        reuseTimer = Task { [weak self] in
+            do { try await sleep(Self.reuseIdle) } catch { return }
+            await self?.expireReuse()
+        }
+    }
+
+    /// Five minutes after the last request that began to read its prompt with `reuse` ended (a reply, or a question
+    /// stopped or failed while it read), even while a question waits for its turn or for dictation; a prompt being read
+    /// then keeps nothing. Such a request that ends sooner starts the time again.
+    private func expireReuse() {
+        guard !Task.isCancelled else { return }
+        clearReuse()
     }
 
     // MARK: Embedding
@@ -765,6 +910,7 @@ public actor ModelManager {
         if let modelType = await env.loader.unsupportedArchitecture(spec: spec, directory: directory) {
             return .refused(.unsupportedArchitecture(modelType))
         }
+        if spec != (request.slot == .main ? main : second)?.spec { clearReuse() }
         let free = env.memory.freeBytes() + embedderBytes
         let memoryBytes = env.memory.memoryBytes
         let needed = predictedBytes(spec, context: 0)
@@ -829,6 +975,7 @@ public actor ModelManager {
     /// may still have been reading its weights, so it is tested again first.
     private func switchMain(to spec: ModelSpec, initiator: LoadInitiator) async throws -> Int {
         try await evictCheck()
+        clearReuse()
         try requireMemory(
             predictedBytes(spec, context: 0),
             free: env.memory.freeBytes() + embedderBytes + (main?.model.bytes ?? 0))
@@ -860,6 +1007,7 @@ public actor ModelManager {
     /// Loads the second model, in place of the main one with `borrow`. Tests the memory first, as `switchMain` does.
     private func loadSecond(_ spec: ModelSpec, borrow: Bool, initiator: LoadInitiator) async throws -> Int {
         try await evictCheck()
+        clearReuse()
         try requireMemory(
             predictedBytes(spec, context: 0),
             free: env.memory.freeBytes() + embedderBytes + (borrow ? main?.model.bytes ?? 0 : 0))
@@ -924,6 +1072,7 @@ public actor ModelManager {
         borrowing = false
         borrowTimer?.cancel()
         borrowTimer = nil
+        reuse.clear()
         env.mlx.clearCache()
         updateTransaction()
         if let selection, main == nil {
@@ -951,6 +1100,7 @@ public actor ModelManager {
         borrowing = false
         borrowTimer?.cancel()
         borrowTimer = nil
+        reuse.clear()
         env.mlx.clearCache()
         updateTransaction()
         HaloLog.llm.notice("llm unloaded")
@@ -1133,6 +1283,7 @@ public actor ModelManager {
             // Looked at on every turn: it may have loaded while the check waited.
             if let main, main.spec == spec { return main }
             if let second, second.spec == spec { return second }
+            clearReuse()
             let free = env.memory.freeBytes()
             let memoryBytes = env.memory.memoryBytes
             let fits = Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes)
@@ -1222,6 +1373,7 @@ public actor ModelManager {
         case .warning:
             // A running step keeps its own reference; its job ends at the next boundary and is sent again later.
             embedder = nil
+            reuse.clear()
             updateTransaction()
             env.mlx.clearCache()
             backgroundPaused = true
