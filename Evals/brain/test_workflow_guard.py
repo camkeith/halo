@@ -56,6 +56,7 @@ class WorkflowGuardTests(unittest.TestCase):
             "another command": text + "      - run: make test\n",
             "a private run": text.replace("make corpus-s-nightly", "make retrieval-eval-local"),
             "a chosen target": text.replace("make corpus-s-nightly", "make ${{ vars.TARGET }}"),
+            "an expression": text.replace("    env:\n", "    env:\n      CORPUS: ${{ vars.CORPUS }}\n"),
             "an extra argument": text.replace("make corpus-s-nightly", "make corpus-s-nightly CORPUS=R"),
             "no run": text.replace("      " + NIGHTLY_STEP + "\n", ""),
             "a multi-line command": text + "      - run: |\n          make retrieval-eval-local\n",
