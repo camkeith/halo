@@ -11,6 +11,9 @@ struct NoteItemView: View {
     private let graphInspector: ((GraphTimeFilter?) -> AnyView?)?
     @State private var host: NoteEditorHost
     @FocusState private var titleFocused: Bool
+    @FocusState private var pageFocused: Bool
+    /// True until the page's first focus moves on, so the page is never a stop for Tab.
+    @State private var takesFirstFocus = true
 
     init(host: NoteEditorHost, graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil) {
         self.graphInspector = graphInspector
@@ -120,6 +123,19 @@ struct NoteItemView: View {
             .onChange(of: host.focusTitleRequest) { titleFocused = true }
             .onChange(of: titleFocused) { _, focused in
                 if !focused { host.commitTitle() }
+            }
+            // The page takes the window's first focus, not the title with its text selected, where a stray key would
+            // replace it.
+            .background {
+                Color.clear
+                    .focusable(takesFirstFocus)
+                    .focusEffectDisabled()
+                    .focused($pageFocused)
+                    .accessibilityHidden(true)
+            }
+            .defaultFocus($pageFocused, true)
+            .onChange(of: pageFocused) { _, focused in
+                if !focused { takesFirstFocus = false }
             }
     }
 

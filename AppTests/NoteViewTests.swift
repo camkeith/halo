@@ -64,6 +64,26 @@ import Testing
         #expect(rig.controller.window.title == "Notes")
     }
 
+    /// A window that opens on a note gives its first focus to the page: AppKit gave it to the title and selected the
+    /// text, so a stray key replaced it.
+    @Test func theTitleDoesNotTakeTheWindowsFirstFocus() async throws {
+        let rig = try await NoteViewRig(shown: false)
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Q1 planning", body: "Text", at: rig.notes.instant)
+        rig.model.state.select(.section(.notes))
+        rig.model.state.open(.item(.note, id))
+        rig.controller.show()
+        let host = try await rig.openedHost(id)
+        try await waitUntil { rig.controller.window.isKeyWindow }
+        for _ in 0..<20 {
+            #expect(rig.titleEditor() == nil)
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        // Asked for, the title still takes it.
+        host.focusTitle()
+        try await waitUntil { rig.titleEditor() != nil }
+    }
+
     /// A new note's title typed without Return is kept when the view goes away, so the note is not discarded as an
     /// empty "Untitled" (D7).
     @Test func typedTitleIsKeptWhenLeavingANewNote() async throws {
@@ -450,7 +470,8 @@ import Testing
     var store: LocalStore { notes.store }
     var undo: UndoManager { controller.window.undoManager! }
 
-    init(dictation: NoteDictation = NoteDictation()) async throws {
+    /// `shown` false leaves the window for the test to show.
+    init(dictation: NoteDictation = NoteDictation(), shown: Bool = true) async throws {
         notes = try await NotesRig()
         model = LibraryWindowModel(store: notes.store, registry: LibraryFixtures.registry, defaults: notes.defaults)
         let attachments = NoteAttachments(store: notes.store) { [coordinator = notes.coordinator] view in
@@ -469,7 +490,7 @@ import Testing
         let window = controller.window
         notes.coordinator.undoManager = { window.undoManager }
         await model.storeOpened()
-        controller.show()
+        if shown { controller.show() }
     }
 
     /// Opens the note in the window and waits for its view to load.
