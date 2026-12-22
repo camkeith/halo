@@ -187,10 +187,12 @@ enum AskCards {
                 SELECT id, COALESCE(corrected_text, cleaned_text, raw_text) AS name,
                   trashed_at IS NOT NULL AS trashed FROM dictation WHERE id = ?
                 """
+        // A line of an older summary is gone too: no list and no page shows it.
         case "action":
             sql = """
                 SELECT line.id, line.text AS name,
-                  line.removed = 1 OR line.replaced_by IS NOT NULL OR meeting.trashed_at IS NOT NULL AS trashed
+                  line.removed = 1 OR line.replaced_by IS NOT NULL OR meeting_summary.is_current = 0
+                    OR meeting.trashed_at IS NOT NULL AS trashed
                 FROM meeting_summary_line AS line JOIN meeting_summary ON meeting_summary.id = line.summary_id
                 JOIN meeting ON meeting.id = meeting_summary.meeting_id WHERE line.id = ?
                 """
