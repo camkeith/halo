@@ -130,6 +130,22 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 - **WHEN** Cameron asks "Jon, could you send the plan?", a speaker is named Jon, and Speaker 2, or a line nobody could place, answers "Sure, I'll send it"
 - **THEN** the suggested task has no owner, and no sentence of the summary says that Jon will send it
 
+#### Scenario: A known person takes what somebody else was asked
+- **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron, or the owner, answers "Okay, I'll send it tonight", "I'm on it" or "Leave it with me"
+- **THEN** the suggested task is Cameron's, or the owner's, and no sentence of the summary says that Jon will send it
+
+#### Scenario: Another person only agrees or goes on
+- **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron answers "Okay, next topic", "Yes, please" or "I'll book the venue"
+- **THEN** the suggested task is Jon's
+
+#### Scenario: An answer that may mean something else
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?", a speaker is named Jon, and Cameron answers "Okay, I'll send it tonight"
+- **THEN** the suggested task has no owner
+
+#### Scenario: Somebody else is on it
+- **WHEN** Speaker 2 says "Jon will send the plan", a speaker is named Jon, and Cameron says "I'm on it"
+- **THEN** the suggested task is Cameron's, and it has no owner when a voice without a name says so
+
 #### Scenario: Nobody is called Jon
 - **WHEN** Cameron asks "Jon, could you send the plan?", no speaker has that name, and Speaker 2 answers "Sure, I'll send it"
 - **THEN** the suggested task has the owner Jon

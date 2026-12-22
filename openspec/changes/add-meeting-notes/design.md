@@ -59,7 +59,7 @@ Preserve verified evidence across revisions. Context ranking belongs to row 18. 
 
 **In the code.** The meeting page (`MeetingSummaryView`) and Action items share `MeetingSummaryEditor` (D9). `MeetingExport` writes Markdown and PDF. The opt-in quality run is `MeetingSummaryEvalTests` (`Evals/meeting-summary/README.md`).
 
-**Not built:** the Notes tab and transcript embeds (D8), custom templates (D10), graph relations from summaries (D11), reminders, and telling speakers apart (`add-meeting-capture` 13).
+**Not built:** the Notes tab and transcript embeds (D8), custom templates (D10), graph relations from summaries (D11) and reminders. Telling speakers apart and their names in summaries are built in `add-meeting-speakers`.
 
 ## Risks / Trade-offs
 
