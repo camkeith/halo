@@ -38,7 +38,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Exists:** the capture hub, the only microphone input (`openspec/changes/add-capture-hub`)
 - **Exists:** the library window: sections, view modes, Lens, search, palette, folders and tags (`openspec/changes/archive/2026-12-11-add-library-views`)
 - **Exists:** dictation cleanup: rules, s1-mini and the output guard (`openspec/changes/add-dictation-cleanup`)
-- **Partly exists:** writing styles per kind of writing, a dictation language per app, and learned punctuation habits; the period put back between two dictations, signs from the same field, and the Switch language shortcut wait for a hook in `DictationController` (`openspec/changes/add-writing-styles-and-languages`)
+- **Exists:** writing styles per kind of writing, a dictation language per app with a Switch language shortcut, and learned punctuation habits (`openspec/changes/add-writing-styles-and-languages`)
 - **Exists:** the timeline rail (`openspec/changes/improve-timeline`)
 - **Exists:** personalization: dictionary, snippets, boosting, snap, auto-learn and Teach Halo (`openspec/changes/add-personalization`)
 - **Exists:** word calibration, "Teach Halo your words" and Say It (`openspec/changes/add-word-calibration`)

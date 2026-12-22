@@ -28,6 +28,10 @@ import Testing
         #expect(S.addAppTitle == "Add App…")
         #expect(S.restoreDefaultsTitle == "Restore Defaults")
         #expect(S.keepsWordingCaption == "Keeps your wording")
+        #expect(
+            S.repairFootnote
+                == "Two dictations in one message are joined with a period when Match the text around the cursor is "
+                + "on.")
         #expect(S.sectionID == "cleanup.styles")
     }
 

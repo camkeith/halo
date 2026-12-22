@@ -51,6 +51,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
         /// The notch's four (improve-notch-island D20): Show Halo Controls and Hide While Presenting are bound.
         case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
+        /// The next of the owner's languages for the app in front (add-writing-styles-and-languages D7).
+        case switchLanguage
         case teachHalo
 
         public var id: String { rawValue }
@@ -66,6 +68,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .hideWhilePresenting: "Hide while presenting"
             case .undoAIEdit: "Undo AI edit"
             case .openDictations: "Open Dictations"
+            case .switchLanguage: "Switch language"
             }
         }
 
@@ -79,6 +82,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
                     : "Adds the word you selected in any app to your dictionary."
             case .showHaloControls: "Opens Paste, Copy and more at the notch. Arrow keys move, Return chooses."
             case .hideWhilePresenting: "Hides the notch and the floating bar until you press it again."
+            case .switchLanguage: "Goes to your next language for the app you are in. Halo remembers it there."
             case .undoAIEdit: "Paste and Copy then use your last dictation as spoken. Press it again to redo."
             case .toggleDictation, .pasteLastTranscript, .copyLastTranscript, .openDictations: nil
             }
@@ -540,7 +544,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let languageFooter = "Halo writes in the language you choose. It doesn't guess."
     /// With more than one language the footer says where a choice is made and that Halo keeps it per app.
     public static let severalLanguagesFooter =
-        "Choose a language from the Halo menu, and Halo remembers it for the app you are in. It doesn't guess."
+        "Choose a language from the Halo menu or with the Switch language shortcut. Halo remembers it for the app "
+        + "you are in. It doesn't guess."
     /// The Language section's id, a scroll target for Edit Languages… and the notice's Open.
     public static let languageSectionID = "language"
     public static let addedLanguagesTitle = "Also dictate in"
@@ -1191,4 +1196,7 @@ public struct WritingStyleRowsState: Sendable, Equatable {
     public static let keepsWordingCaption = "Keeps your wording"
     public static let undoTitle = "Undo"
     public static let learnedLine = "Learned from your edits"
+    /// Only the editions that can read the text around the cursor can put a period back (D4).
+    public static let repairFootnote =
+        "Two dictations in one message are joined with a period when Match the text around the cursor is on."
 }

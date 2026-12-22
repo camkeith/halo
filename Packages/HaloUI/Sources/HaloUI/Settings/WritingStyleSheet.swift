@@ -42,6 +42,9 @@ public struct WritingStyleSheet: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            if !HaloEdition.isAppStore, row.finalPeriod != .keep {
+                SettingsLine(text: S.repairFootnote)
+            }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Button(S.restoreDefaultsTitle) { actions.restoreKind(row.kind) }
                     .disabled(!row.isCustomized && row.learned.isEmpty)

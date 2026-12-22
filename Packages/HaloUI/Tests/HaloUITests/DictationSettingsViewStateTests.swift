@@ -205,13 +205,13 @@ import Testing
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
                 "Show Halo controls", "Hide while presenting", "Undo AI edit", "Open Dictations",
-                "Teach Halo the selected word",
+                "Switch language", "Teach Halo the selected word",
             ])
         // Each raw value names HaloPlatform's `ShortcutAction` case, which the App's recorder looks up.
         #expect(
             S.Shortcut.allCases.map(\.rawValue) == [
                 "toggleDictation", "pauseDictation", "pasteLastTranscript", "copyLastTranscript", "showHaloControls",
-                "hideWhilePresenting", "undoAIEdit", "openDictations", "teachHalo",
+                "hideWhilePresenting", "undoAIEdit", "openDictations", "switchLanguage", "teachHalo",
             ])
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")

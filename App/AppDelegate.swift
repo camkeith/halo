@@ -2427,6 +2427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.settingsController()?.showDictation(section: DictationSettingsViewState.languageSectionID)
                 }))
         tools.languageSwitch = languages
+        wiring.switchLanguage = { languages.next() }
         styleNotice = StyleNotice(
             StyleNotice.Dependencies(
                 cleanup: wiring.cleanupSettings, store: { [weak self] in self?.personalizationStore },

@@ -33,6 +33,8 @@ final class DictationWiring {
     let commonWords: SpellCheckerCommonWords
     /// The Teach Halo shortcut's action, set by the app once Teach Halo is wired (add-personalization D13).
     var teachHalo: @MainActor () -> Void = {}
+    /// The Switch language shortcut's action, set with the Language menus (add-writing-styles-and-languages D7).
+    var switchLanguage: @MainActor () -> Void = {}
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -137,7 +139,11 @@ final class DictationWiring {
         settings.frontApp = { [weak self] in self?.dictationApp?.bundleID }
 
         shortcuts.handlers.dictation = { [weak self] action in
-            if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
+            switch action {
+            case .teachHalo: self?.teachHalo()
+            case .switchLanguage: self?.switchLanguage()
+            default: self?.controller.shortcutPressed(action)
+            }
         }
         // Open Today goes to the App, not the dictation controller (add-notes-editor D16).
         shortcuts.handlers.openToday = { [weak self] in self?.openToday() }

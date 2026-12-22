@@ -33,8 +33,8 @@ import Testing
         let state = state(added: [S.AddedLanguage(id: "es", name: "Spanish")])
         #expect(
             state.languageFooterText
-                == "Choose a language from the Halo menu, and Halo remembers it for the app you are in. It doesn't "
-                + "guess.")
+                == "Choose a language from the Halo menu or with the Switch language shortcut. Halo remembers it for "
+                + "the app you are in. It doesn't guess.")
         #expect(state.addableLanguages.map(\.id) == ["de", "pl", "ja"])
         #expect(state.ownLanguages.map(\.id) == ["en", "es"])
     }
