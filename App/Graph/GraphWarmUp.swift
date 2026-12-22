@@ -8,14 +8,14 @@ import IOKit.ps
 
 /// Reads the Graph once in the background after the library window has been visible for a minute, so the first visit
 /// opens from memory (add-graph-view D1, D6, O9). There is one attempt per window controller, which lives as long as
-/// the app. It never waits its turn: a dictation, a meeting, memory pressure or a low battery ends it for this launch,
-/// and Graph then opens cold as it always could.
+/// the app. It never waits its turn: a hidden window, a dictation, a meeting, memory pressure or a low battery ends it
+/// for this launch, and Graph then opens cold as it always could.
 @MainActor final class GraphWarmUp {
     nonisolated static let delay: Duration = .seconds(60)
     nonisolated static let batteryFloor = 20
 
     nonisolated enum Outcome: String, Equatable, Sendable {
-        case warmed, resident, locked, dictating, meeting, pressure, battery, stopped, failed
+        case warmed, resident, locked, hidden, dictating, meeting, pressure, battery, stopped, failed
     }
 
     /// The Mac's own state. Tests pass their own.
@@ -66,7 +66,7 @@ import IOKit.ps
         startTimer()
     }
 
-    /// A minute of visibility in a row. Hiding the window starts it over.
+    /// A minute of visibility in a row. Hiding the window starts it over, and ends a read that has begun.
     func setWindowVisible(_ visible: Bool) {
         self.visible = visible
         if visible {
@@ -87,7 +87,7 @@ import IOKit.ps
     }
 
     private func attempt() async {
-        guard !spent, let reader, let settings, let library else { return }
+        guard visible, !spent, let reader, let settings, let library else { return }
         spent = true
         let started = ContinuousClock.now
         let result: Outcome
@@ -125,6 +125,7 @@ import IOKit.ps
 
     /// Why background reading may not run now. Asked before the attempt and before each page of it.
     private var refusal: Outcome? {
+        if !visible { return .hidden }
         if !admission.allowed || admission.shouldPause?() == true { return .dictating }
         if admission.isRecordingMeeting?() == true { return .meeting }
         if conditions.memoryIsTight() { return .pressure }

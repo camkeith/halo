@@ -27,6 +27,16 @@ import Testing
         func add() { count.withLock { $0 += 1 } }
     }
 
+    /// Counts the attempt's own questions about the Mac: one when it starts, then one before each page.
+    @MainActor private final class Asks {
+        private(set) var count = 0
+        var changed: (Int) -> Void = { _ in }
+        func add() {
+            count += 1
+            changed(count)
+        }
+    }
+
     @MainActor private struct Setup {
         let fixture: LibraryTestStore
         let library: LibraryWindowModel
@@ -38,15 +48,19 @@ import Testing
         let settings: GraphWindowSettings
     }
 
-    /// Two linked notes in an open library, with the warm-up attached and the window not visible yet.
+    /// A note with `links` notes that link to it in an open library, with the warm-up attached and the window not
+    /// visible yet.
     private func setUp(
-        tight: Bool = false, lowBattery: Bool = false, meeting: Bool = false, opened: Bool = true
+        tight: Bool = false, lowBattery: Bool = false, meeting: Bool = false, opened: Bool = true, links: Int = 1,
+        asks: Asks? = nil
     ) async throws -> Setup {
         let fixture = try await LibraryTestStore()
         let store = fixture.store
         await store.setNoteIndexer(NoteIndexAdapter())
         _ = try await store.createNote(title: "Plan", body: "Outline", at: start)
-        _ = try await store.createNote(title: "Journal", body: "[[Plan]]", at: start)
+        for index in 0..<links {
+            _ = try await store.createNote(title: "Journal \(index)", body: "[[Plan]]", at: start)
+        }
         let library = LibraryWindowModel(
             store: store, registry: .init(shipped: LibrarySectionRegistry.shipping.shipped.union([.notes, .graph])),
             defaults: LibraryTestStore.defaults())
@@ -61,7 +75,11 @@ import Testing
             admission: GraphCanvasAdmission(
                 gate: gate, resources: Resources(), isRecordingMeeting: { meeting }),
             library: library,
-            conditions: .init(memoryIsTight: { tight }, batteryIsLow: { lowBattery }), clock: clock)
+            conditions: .init(
+                memoryIsTight: {
+                    MainActor.assumeIsolated { if let asks { asks.add() } }
+                    return tight
+                }, batteryIsLow: { lowBattery }), clock: clock)
         warmUp.attach(reader: reader, settings: settings)
         return Setup(
             fixture: fixture, library: library, reader: reader, pages: pages, clock: clock, gate: gate,
@@ -146,6 +164,29 @@ import Testing
         try await waitUntil { setup.warmUp.outcome != nil }
         #expect(setup.warmUp.outcome == reason)
         #expect(await setup.reader.hasResidentSnapshot == false)
+    }
+
+    /// The person closes the window while the library is being read. The page in flight ends, and no other is read for
+    /// a window nobody sees (spec: background reading happens only while the library window is visible).
+    @Test(arguments: [false, true]) func hidingTheWindowBetweenTwoPagesEndsTheRead(_ hides: Bool) async throws {
+        let asks = Asks()
+        // One link more than a page of 64 holds.
+        let setup = try await setUp(links: 65, asks: asks)
+        defer { setup.fixture.remove() }
+        let (warmUp, clock) = (setup.warmUp, setup.clock)
+        // The second question comes right before the first page.
+        if hides { asks.changed = { if $0 == 2 { warmUp.setWindowVisible(false) } } }
+        warmUp.setWindowVisible(true)
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: GraphWarmUp.delay)
+        try await waitUntil { warmUp.outcome != nil }
+        #expect(warmUp.outcome == (hides ? .hidden : .warmed))
+        #expect(asks.count == (hides ? 2 : 3))
+        #expect(await setup.reader.hasResidentSnapshot == !hides)
+
+        // That was this launch's attempt. Showing the window again starts no other.
+        warmUp.setWindowVisible(true)
+        #expect(clock.sleepers == 0)
     }
 
     /// The guard closes between two pages: the unwatched read stops, and nothing is kept from it.
