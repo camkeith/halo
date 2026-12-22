@@ -647,6 +647,24 @@
             ("settings-dictation-cleanup-language", { S.cleanupWindow(S.cleanupLanguage) }),
             ("settings-dictation-cleanup-custom-list", { S.cleanupWindow(S.cleanupCustomList, list: true) }),
             ("settings-dictation-cleanup-low-power", { S.cleanupWindow(S.cleanupLowPower) }),
+            // Writing style and languages (add-writing-styles-and-languages D6, D7).
+            ("settings-dictation-styles", { S.stylesWindow(S.stylesInputs(languages: [.de])) }),
+            ("settings-dictation-styles-off", { S.stylesWindow(S.stylesInputs { $0.enabled = false }) }),
+            ("settings-dictation-style-personal", { S.stylesWindow(S.stylesInputs(), editing: .personal) }),
+            (
+                "settings-dictation-style-very-casual",
+                {
+                    S.stylesWindow(
+                        S.stylesInputs {
+                            $0.setPreset(.veryCasual, for: .workChat)
+                            $0.add("com.tinyspeck.slackmacgap")
+                        }, editing: .workChat)
+                }
+            ),
+            ("settings-dictation-style-other", { S.stylesWindow(S.stylesInputs(), editing: .other) }),
+            ("settings-dictation-style-learned", { S.stylesWindow(S.stylesLearned, editing: .workChat) }),
+            ("settings-dictation-languages", { S.languagesWindow(S.languages) }),
+            ("settings-dictation-languages-unavailable", { S.languagesWindow(S.languagesUnavailable) }),
             // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
@@ -718,6 +736,14 @@
             ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
             ("floating-bar-command", { FloatingBarFixtures.window(.command) }),
             ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
+            ("floating-bar-language", { FloatingBarFixtures.window(.languageListening) }),
+            ("floating-bar-language-push-to-talk", { FloatingBarFixtures.window(.languagePushToTalk) }),
+            (
+                "floating-bar-language-push-to-talk-hover",
+                { FloatingBarFixtures.window(.languagePushToTalk, hovered: true) }
+            ),
+            ("floating-bar-language-paused", { FloatingBarFixtures.window(.languagePaused) }),
+            ("floating-bar-language-writing", { FloatingBarFixtures.window(.languageWriting) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
@@ -996,6 +1022,8 @@
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
+            ("notification-toast-language", { featureToastWindow(S.languageToast()) }),
+            ("notification-toast-learned-style", { featureToastWindow(S.styleToast()) }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
             ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
             ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),

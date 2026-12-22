@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HaloCore
 
 /// "Announce when listening starts" (improve-notch-island D18, O18). Stored under `notices.announceListening`.
 public enum AnnounceListening: String, Sendable, CaseIterable {
@@ -14,7 +15,7 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
 }
 
 /// The one poster of capture announcements (improve-notch-island D18), whichever surface draws the dictation:
-/// "Listening" by output route, "No microphone input from <device>", "Dictation paused", "Writing" only past 1 s,
+/// "Listening" by output route ("Listening, Spanish" with more than one language), "No microphone input from <device>", "Dictation paused", "Writing" only past 1 s,
 /// "Inserted into <app>" and "Dictation cancelled". The capture hub has no echo cancellation, so on speakers the
 /// start cue is a tone instead of speech, and only while VoiceOver runs; without VoiceOver Halo stays silent. At
 /// key-down, an announcement Halo posted in the last 3 s is interrupted. The output route is the cached one; the
@@ -57,6 +58,12 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
     private let isHeadphones: @Sendable () -> Bool
     private let setting: @MainActor () -> AnnounceListening
     private let clock: any InsertionClock
+    private let shownLanguage: @MainActor () -> DictationLanguage?
+
+    /// The language of the dictation that started last, nil while the owner dictates in one language. Read once at
+    /// key-down, in the same turn as the session's own, so what the bar and the notch show is what the session uses
+    /// even after the focus moves (add-writing-styles-and-languages D7).
+    public private(set) var language: DictationLanguage?
 
     private var state = DictationState.idle
     private var cue: Cue?
@@ -68,14 +75,17 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
 
     /// - Parameters:
     ///   - isHeadphones: the cached route (`OutputRouteCache.isHeadphones`), never a CoreAudio read.
+    ///   - language: the language a dictation started now uses, nil when there is only one (D7).
     public init(
         post: @escaping @MainActor (Announcement) -> Void,
         playTone: @escaping @MainActor () -> Void,
         isVoiceOverEnabled: @escaping @MainActor () -> Bool,
         isHeadphones: @escaping @Sendable () -> Bool,
         setting: @escaping @MainActor () -> AnnounceListening,
+        language: @escaping @MainActor () -> DictationLanguage? = { nil },
         clock: any InsertionClock
     ) {
+        shownLanguage = language
         postAnnouncement = post
         self.playTone = playTone
         self.isVoiceOverEnabled = isVoiceOverEnabled
@@ -100,6 +110,7 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
             isVoiceOverEnabled: { NSWorkspace.shared.isVoiceOverEnabled },
             isHeadphones: { route.isHeadphones },
             setting: { [weak settings] in settings?.announceListening ?? .headphonesElseTone },
+            language: { [weak settings] in settings?.shownLanguage },
             clock: clock)
     }
 
@@ -123,6 +134,7 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
 
     /// A dictation session's key-down: interrupts recent speech, chooses the start cue and plays the tone.
     public func keyDown() {
+        language = shownLanguage()
         if let lastPost, clock.now - lastPost < Self.interruptWindow {
             postAnnouncement(Self.interruption)
             self.lastPost = nil
@@ -146,7 +158,8 @@ public enum AnnounceListening: String, Sendable, CaseIterable {
             if case .listening = previous { return }
             if case .paused = previous { likelyUntil = clock.now + Self.interruptWindow }
             if (cue ?? Self.cue(for: setting(), headphones: isHeadphones())) == .speak {
-                emit(Announcement("Listening", priority: .high))
+                let spoken = language.map { "Listening, \($0.displayName())" } ?? "Listening"
+                emit(Announcement(spoken, priority: .high))
             }
         case .paused:
             if case .paused = previous { return }

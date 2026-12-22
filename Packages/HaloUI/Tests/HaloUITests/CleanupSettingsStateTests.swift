@@ -28,7 +28,6 @@ import Testing
                 == "Removes filler words, applies spoken corrections like “scratch that”, and formats punctuation. "
                 + "“New line” and “new paragraph” work either way. Your exact words stay available: hold Option in "
                 + "the Halo menu to paste them as spoken, or choose Undo AI Edit in Dictations.")
-        #expect(S.styleTitle == "Style")
         #expect(S.Style.allCases.map(\.title) == ["Standard", "Casual", "Very casual"])
         #expect(
             S.Style.allCases.map(\.description) == [
@@ -57,7 +56,6 @@ import Testing
     @Test func defaultsAreOnAndStandard() {
         let state = S()
         #expect(state.enabled && state.lists && state.matchContext)
-        #expect(state.style == .standard)
         #expect(state.controlsEnabled && state.listsEnabled)
         #expect(!state.isCustomized)
         #expect(state.languageLine == nil)
@@ -178,7 +176,7 @@ import Testing
     /// No shipped string is a TODO, promises something later, or has an em dash.
     @Test func noPlaceholderCopy() {
         var texts = [
-            S.title, S.enabledTitle, S.enabledFootnote, S.styleTitle, S.listsTitle, S.listsFootnote,
+            S.title, S.enabledTitle, S.enabledFootnote, S.listsTitle, S.listsFootnote,
             S.matchContextTitle, S.matchContextFootnote, S.appsTitle, S.fixedCaption, S.addAppTitle,
             S.restoreDefaultsTitle, S.appsFootnote, S.profileName, S.downloadTitle,
         ]

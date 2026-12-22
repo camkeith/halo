@@ -484,7 +484,7 @@ import Testing
 
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers().last == "v47-ask-steps")
+        #expect(try await store.migrationIdentifiers().contains("v47-ask-steps"))
         #expect(try await store.meetingSpeakers(id: meeting).map(\.name) == ["Jon"])
         #expect(try await store.meetingSegments(id: meeting).map(\.speakerID) == [speaker])
         #expect(try await store.markInterruptedReplies(at: askEpoch) == 1)
