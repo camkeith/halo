@@ -187,18 +187,19 @@ import Testing
     /// A finished dictation with one second of audio, `minutesAgo` before `now`.
     @discardableResult func dictate(
         _ store: LocalStore, _ raw: String, cleaned: String? = nil, minutesAgo: Double,
-        replacements: [StoredReplacement] = []
+        replacements: [StoredReplacement] = [], bundleID: String? = nil, cleanupModel: String? = nil
     ) async throws -> UUID {
         let id = UUID()
         try await store.beginDictationJournal(
             id: id, createdAt: Self.now.addingTimeInterval(-minutesAgo * 60), language: "en", mode: "pushToTalk",
-            appName: "Notes", bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+            appName: "Notes", bundleID: bundleID, expiresAt: nil, audioExpiresAt: nil)
         try await store.appendJournal(id: id, samples: historySamples(16_000))
         try await store.finishDictationJournal(
             id: id,
             text: DictationTextFields(
-                rawText: raw, cleanedText: cleaned, engine: SpeechEngineID.ultra.rawValue, language: "en",
-                audioMilliseconds: 1_000, decodeMilliseconds: 210, replacements: replacements))
+                rawText: raw, cleanedText: cleaned, cleanupModel: cleanupModel,
+                engine: SpeechEngineID.ultra.rawValue, language: "en", audioMilliseconds: 1_000,
+                decodeMilliseconds: 210, replacements: replacements))
         return id
     }
 
@@ -1173,6 +1174,56 @@ import Testing
         #expect(try await fixture.store.aliases(entryID: nil).isEmpty)
         #expect(model.state.detail?.learnedLine == nil)
         #expect(model.state.detail?.shownText == "send it to Szaphir")
+    }
+
+    /// Correct… also says whether the owner keeps the final period in that kind of writing
+    /// (add-writing-styles-and-languages D8), and its Undo takes that back.
+    @Test func aCorrectionTeachesItsPunctuationAndUndoTakesItBack() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let slack = "com.tinyspeck.slackmacgap"
+        let id = DictationHistory.key(
+            try await dictate(
+                fixture.store, "send it to Jon", cleaned: "Send it to Jon", minutesAgo: 5, bundleID: slack,
+                cleanupModel: "rules"))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal, cleanup: rulesRetryCleanup())
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.correct(id: id, text: "Send it to Jon.")
+        let signs = try await fixture.store.writingSigns()
+        #expect(signs.map(\.kind) == [.workChat])
+        #expect(signs.map(\.trait) == [.finalPeriod] && signs.map(\.value) == [.keep])
+        undo.undo()
+        #expect(await eventuallyAsync { (try? await fixture.store.writingSigns().isEmpty) == true })
+    }
+
+    /// Nothing is read from a rewording, from an app without a kind, from raw words, or with learning off.
+    @Test func aCorrectionThatSaysNothingAboutStyleStoresNothing() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let slack = "com.tinyspeck.slackmacgap"
+        func corrected(
+            _ text: String, bundleID: String?, cleanupModel: String? = "rules", learns: Bool = true
+        ) async throws -> Int {
+            let id = DictationHistory.key(
+                try await dictate(
+                    fixture.store, "send it to Jon", cleaned: "Send it to Jon", minutesAgo: 5, bundleID: bundleID,
+                    cleanupModel: cleanupModel))
+            personal.learn.on = learns
+            let model = await makeModel(
+                fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal,
+                cleanup: rulesRetryCleanup())
+            await model.correct(id: id, text: text)
+            return try await fixture.store.writingSigns().count
+        }
+        #expect(try await corrected("Please ask Cameron for the deck.", bundleID: slack) == 0)
+        #expect(try await corrected("Send it to Jon.", bundleID: "com.apple.Notes") == 0)
+        #expect(try await corrected("Send it to Jon.", bundleID: slack, cleanupModel: nil) == 0)
+        #expect(try await corrected("Send it to Jon.", bundleID: slack, learns: false) == 0)
+        #expect(try await corrected("Send it to Jon.", bundleID: slack) == 1)
     }
 
     @Test func theLearnedLineGoesWithTheSelection() async throws {

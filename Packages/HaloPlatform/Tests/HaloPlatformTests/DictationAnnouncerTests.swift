@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Testing
 
 @testable import HaloPlatform
@@ -12,6 +13,7 @@ import Testing
         var tones = 0
         var voiceOver = true
         var setting = AnnounceListening.headphonesElseTone
+        var language: DictationLanguage?
         let headphones = HeadphonesFlag()
         var announcer: DictationAnnouncer!
 
@@ -22,6 +24,7 @@ import Testing
                 isVoiceOverEnabled: { [unowned self] in voiceOver },
                 isHeadphones: { [headphones] in headphones.value },
                 setting: { [unowned self] in setting },
+                language: { [unowned self] in language },
                 clock: clock)
         }
 
@@ -113,6 +116,39 @@ import Testing
         rig.headphones.value = false
         rig.announcer.stateChanged(from: .idle, to: Rig.listening)
         #expect(rig.texts == ["Listening"])
+    }
+
+    // MARK: Language (add-writing-styles-and-languages D7)
+
+    @Test func listeningNamesTheLanguageReadAtKeyDown() {
+        let rig = Rig()
+        rig.headphones.value = true
+        rig.language = .es
+        rig.announcer.keyDown()
+        // The focus moved to an app in another language before the state changed.
+        rig.language = .de
+        rig.announcer.stateChanged(from: .idle, to: Rig.listening)
+        #expect(rig.posted == [.init("Listening, \(DictationLanguage.es.displayName())", priority: .high)])
+        #expect(rig.announcer.language == .es)
+    }
+
+    @Test func oneLanguageIsNotNamed() {
+        let rig = Rig()
+        rig.headphones.value = true
+        rig.language = .es
+        rig.announcer.keyDown()
+        rig.language = nil
+        rig.hold()
+        #expect(rig.texts.last == "Listening")
+        #expect(rig.announcer.language == nil)
+    }
+
+    @Test func theToneSaysNoLanguage() {
+        let rig = Rig()
+        rig.language = .es
+        rig.hold()
+        #expect(rig.tones == 1)
+        #expect(rig.texts.isEmpty)
     }
 
     // MARK: Strings

@@ -58,7 +58,7 @@ import Testing
         add(
             [
                 "applyAskRetention", "applyDictationRetention", "applyMeetingRetention", "runRetention", "expireChats",
-                "setFindsGraphNames", "useSemanticSpace", "setPropertyType",
+                "setFindsGraphNames", "useSemanticSpace", "setPropertyType", "deleteWrittenTitles",
             ], .exception(.retentionAndSettings))
         add(
             [
@@ -87,7 +87,7 @@ import Testing
                 "undoChangeSet", "undoTurn", "undoStep", "undoReplacement", "undoTeachWords", "restoreNote",
                 "restoreMeeting", "restoreConversation", "restoreDictations", "restoreNoteVersion",
                 "restorePersonalization", "restorePreviousTranscript", "restoreReplacements", "restoreGraphIdentity",
-                "setAIEditUndone",
+                "setAIEditUndone", "restoreItemTitle",
             ], .exception(.undoAndPutBack))
         add(
             [
@@ -95,9 +95,10 @@ import Testing
                 "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
                 "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
-                "clearLearned", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
+                "clearLearned", "clearWritingSigns", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText",
+                "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
-                "linkMeetingCalendar", "branchConversationWithUndo",
+                "linkMeetingCalendar", "branchConversationWithUndo", "removeItemTitle",
             ], .notYet)
         add(
             [
@@ -112,7 +113,7 @@ import Testing
                 "insertDictation", "markUntranscribed", "retryDictation", "setDictationOutcome", "setDictationText",
                 "dictationAudioCount", "dictationCount", "readFrames", "readSamples", "readSampleBuffer",
                 "readMeetingPlaybackFrames", "writeRecording", "learn", "learnInField", "recordCandidate",
-                "recordUse", "recordSnippetUse",
+                "recordUse", "recordSnippetUse", "recordWritingSigns", "removeCorrectionSigns", "saveItemTitle",
                 // Meeting capture and processing.
                 "beginMeetingJournal", "finishMeetingJournal", "insertMeeting", "insertLiveSegments", "replaceSegments",
                 "addSpan", "commitFinalTranscript", "markFinalDone", "markFinalFailed", "setMeetingState",

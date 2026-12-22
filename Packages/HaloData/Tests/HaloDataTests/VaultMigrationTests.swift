@@ -60,6 +60,7 @@ import Testing
             "v46-meeting-speakers",
             "v47-ask-steps",
             "v50-item-titles",
+            "v53-writing-signs",
         ]
         for pass in 1...2 {
             let store = fixture.store()
