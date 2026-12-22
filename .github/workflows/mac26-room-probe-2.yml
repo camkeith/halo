@@ -25,7 +25,5 @@ jobs:
           sed -i '' 's/\.treatAllWarnings(as: \.error)//' Packages/*/Package.swift
       - run: swift build --package-path Packages/HaloUI --build-tests
       - run: swift test --package-path Packages/HaloUI --skip-build --filter 'probeRoom'
-      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'chaptersComingAsVoiceOver|theRoomComesOnceAndNeverGoes'
-        if: always()
-      - run: swift test --package-path Packages/HaloUI --skip-build --skip 'probeRoom'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay' --skip 'probeRoom'
         if: always()

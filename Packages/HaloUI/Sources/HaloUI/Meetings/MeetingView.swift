@@ -164,7 +164,7 @@ public struct MeetingView: View {
     @State private var atEnd = true
     @State private var width: CGFloat = 0
     @State private var height: CGFloat = 0
-    @State private var position = MeetingProbe.position
+    @State private var position = ScrollPosition(edge: .top)
     /// The transcript takes keyboard focus when the page opens, so the inline title is never put into editing with
     /// its text selected; the arrow and page keys scroll the transcript.
     @FocusState private var transcriptFocused: Bool
@@ -234,6 +234,7 @@ public struct MeetingView: View {
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xl2) {
+                if MeetingProbe.has("insert"), chapters?.hasChapters == true { Color.clear.frame(height: 34) }
                 MeetingHeader(state: state, actions: actions)
                 if !state.notes.isEmpty || state.redoTitle != S.redo(in: nil) && state.redoEnabled {
                     MeetingNotes(state: state, actions: actions, redo: { redo($0) })
@@ -249,7 +250,16 @@ public struct MeetingView: View {
                 if showsSummary, let summary {
                     MeetingSummaryView(state: summary, perform: actions.summary, cite: follow)
                 } else {
-                    transcript
+                    if MeetingProbe.has("equatable") {
+                        EquatableView(
+                            content: SameTranscript(
+                                items: state.items, collapsed: collapsed, cited: citedSegments,
+                                content: AnyView(transcript)))
+                    } else if MeetingProbe.has("targetlayout") {
+                        transcript.scrollTargetLayout()
+                    } else {
+                        transcript
+                    }
                     MeetingFooter(state: state)
                 }
             }
@@ -262,7 +272,7 @@ public struct MeetingView: View {
             } action: {
                 width = $0
             }
-            .background(alignment: .top) { RoomKeeper(room: stripRoom, replay: replay).frame(width: 0, height: 0) }
+            .background(alignment: .top) { RoomKeeper(room: stripRoom, replay: replay, turn: MeetingProbe.turn()).frame(width: 0, height: 0) }
             .background(alignment: .top) {
                 // Also under a page shorter than the window, so a click there ends an edit of the title.
                 PageKeys(replay: replay).focused($transcriptFocused).frame(minHeight: height, maxHeight: .infinity)
@@ -280,19 +290,19 @@ public struct MeetingView: View {
         // As a margin, the room is outside what the page shows, as the toolbar is: the reader follows a line to below
         // it, Page Down and VoiceOver's scroll to a line stop at it, and no line is ever under the strip. The margin
         // is the scroller's too, so its knob starts below the strip and can always be grabbed.
-        .contentMargins(.top, MeetingProbe.has("nomargin") ? 0 : stripRoom)
+        .contentMargins(.top, stripRoom)
         .overlay(alignment: .top) {
             if stripRoom > 0, !showsSummary, let chapters, chapters.hasChapters {
                 MeetingChapterTitleStrip(chapter: chapters.current)
             }
         }
         .onChange(of: offersRoom) { _, offers in if offers { chapterRoom = true } }
-        .modifier(ProbePosition(position: $position))
+        .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
-        .defaultScrollAnchor(MeetingProbe.has("nosize") ? nil : state.isLive ? .bottom : .top, for: .sizeChanges)
-        .defaultScrollAnchor(MeetingProbe.has("noalign") ? nil : .top, for: .alignment)
-        .scrollBounceBehavior(MeetingProbe.has("nobounce") ? .automatic : .basedOnSize)
+        .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             // The visible rect includes the band under the toolbar, so a page that fits is at its end and Jump to
             // live never shows over it.
@@ -964,6 +974,7 @@ private struct PageKeys: View {
 private struct RoomKeeper: NSViewRepresentable {
     let room: CGFloat
     let replay: MeetingReplayReader?
+    let turn: Int
 
     @MainActor final class Coordinator {
         var room: CGFloat?
@@ -1030,6 +1041,10 @@ private struct RoomKeeper: NSViewRepresentable {
     func updateNSView(_ view: Probe, context: Context) {
         let old = context.coordinator.room
         context.coordinator.room = room
+        if MeetingProbe.has("keeper"), let old, room == old, let scroll = view.enclosingScrollView {
+            context.coordinator.keep(scroll, at: scroll.contentView.bounds.minY, margin: scroll.contentInsets.top)
+            return
+        }
         guard let old, room > old, let scroll = view.enclosingScrollView else { return }
         let y = scroll.contentView.bounds.minY
         guard y > -scroll.contentInsets.top + 0.5 else { return }
@@ -1187,15 +1202,21 @@ public struct RenameCallAudioSheet: View {
 /// Probe only, never merged.
 @MainActor enum MeetingProbe {
     static var variant = ""
+    private static var turns = 0
     static func has(_ name: String) -> Bool { variant.contains(name) }
-    static var position: ScrollPosition {
-        has("idposition") ? ScrollPosition(idType: String.self) : ScrollPosition(edge: .top)
+    static func turn() -> Int {
+        turns += 1
+        return has("keeper") ? turns : 0
     }
 }
 
-private struct ProbePosition: ViewModifier {
-    @Binding var position: ScrollPosition
-    func body(content: Content) -> some View {
-        if MeetingProbe.has("noposition") { content } else { content.scrollPosition($position) }
+private struct SameTranscript: View, @MainActor Equatable {
+    let items: [MeetingTranscriptItem]
+    let collapsed: Bool
+    let cited: Set<String>
+    let content: AnyView
+    var body: some View { content }
+    static func == (a: Self, b: Self) -> Bool {
+        a.items == b.items && a.collapsed == b.collapsed && a.cited == b.cited
     }
 }
