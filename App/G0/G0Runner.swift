@@ -105,6 +105,13 @@
 
             let load = G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples) ?? IdleLoad()
             let idle = IdleLoad()
+            if let search = load as? SearchIndexLoad {
+                controller.onBackgroundWorkSignal = { signal in
+                    search.gate.receive(signal)
+                    search.guardChanged()
+                }
+                search.gate.onFixtureWorkReleased = { search.guardChanged() }
+            }
             for trial in trials {
                 let fixture = fixtures[trial.fixture]
                 let condition: any G0Load = trial.underLoad ? load : idle

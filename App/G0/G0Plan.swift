@@ -4,8 +4,8 @@
     /// What one `make g0` run does (add-dictation-cleanup design.md D13), read from the absolute path after `-HaloG0`.
     /// `fixtures` are absolute paths of 16 kHz mono WAV files, used in turn by pair; `load` names the load condition
     /// (`spin`, `meeting` for a meeting recording with live captions (add-meeting-capture D20), `notes` for the notes
-    /// index (add-notes-editor D22), or `idle` for an idle-against-idle control run); `output` is the absolute JSON
-    /// lines path.
+    /// index (add-notes-editor D22), `search` for the index of search by meaning (add-context-retrieval), or `idle` for an
+    /// idle-against-idle control run); `output` is the absolute JSON lines path.
     nonisolated struct G0Plan: Codable, Equatable, Sendable {
         var fixtures: [String]
         var pairs: Int
@@ -42,7 +42,9 @@
             return plan
         }
 
-        @MainActor static let loads: Set<String> = ["spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams]
+        @MainActor static let loads: Set<String> = [
+            "spin", "notes", "search", "idle", "meeting", LLMConditionLoad.askTwoStreams,
+        ]
 
         /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
         /// records over `speech` with `fixture` on both tracks.
@@ -52,6 +54,7 @@
             switch name {
             case "spin": SpinLoad()
             case "notes": NotesIndexLoad()
+            case "search": SearchIndexLoad.installed()
             case "idle": IdleLoad(name: "control")
             case "meeting": speech.map { MeetingLoad(speech: $0, fixture: fixture) }
             case LLMConditionLoad.askTwoStreams: LLMConditionLoad(condition: LLMConditionLoad.askTwoStreams)
