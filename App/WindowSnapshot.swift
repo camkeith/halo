@@ -817,6 +817,13 @@
             ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
             ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
             ("meeting-speakers-sheet-refused", { M.window(.speakers, dialog: .speakers(focus: "b", typed: "Me")) }),
+            ("meeting-speakers-sheet-person", { M.window(.speakersLinked, dialog: .speakers(focus: "a")) }),
+            ("meeting-speakers-sheet-joined", { M.window(.speakersJoined, dialog: .speakers(focus: "a")) }),
+            ("meeting-speakers-people", { M.people() }),
+            (
+                "meeting-speakers-spoken-by",
+                { M.window(.speakers, dialog: .spokenBy(lineID: "final-0-4", wholeTurn: true)) }
+            ),
             ("meeting-speakers-sheet-no-model", { M.window(.final, dialog: .speakers(focus: nil)) }),
             ("meeting-speakers-redo", { M.window(.speakers, dialog: .redo(.redoFinalTranscript)) }),
             ("meeting-replay-ready", { M.replay(.ready) }),

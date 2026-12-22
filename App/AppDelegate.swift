@@ -1164,6 +1164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloadSpeakerModel: { [weak self] in
                 _ = self?.resourceCoordinator?.install(ModelRegistry.speakerSeparation.id)
             },
+            openPerson: { [weak self] id in self?.libraryModel.state.open(.graphIdentity(id)) },
+            onPersonAdded: { [weak self] in self?.libraryModel.readNames(24) },
+            onUndoProblem: { [weak self] problem, isRedo in
+                let operation: NoticeCatalog.LibraryOutcome.Revert = isRedo ? .redo : .undo
+                self?.libraryModel.host.postOutcome(
+                    problem == .gone
+                        ? .revertUnavailable(operation, .transcriptChanged, partial: false)
+                        : .keptLaterChange(operation))
+            },
             summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
