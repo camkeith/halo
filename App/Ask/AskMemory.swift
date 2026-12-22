@@ -370,8 +370,11 @@ nonisolated enum AskMemory {
             guard isLast, !choice.isDismissed else { return nil }
             return AskMemoryCard(title: "Turn on Use memory to save this", actions: [.turnOn, .notNow])
         case .save where saved == nil:
+            // After Undo or Forget the reply above still says that Halo saved it.
+            let wasSaved = version.reply?.text == savedLine(.fact)
             return AskMemoryCard(
-                title: "Not in Memory", note: choice.problem, actions: isLast ? [.save] : [], isBusy: choice.isBusy)
+                title: wasSaved ? "No longer in Memory" : "Not in Memory", note: choice.problem,
+                actions: isLast ? [.save] : [], isBusy: choice.isBusy)
         case .card(let card) where saved == nil:
             guard isLast, !choice.isDismissed else { return nil }
             let words = words(card.words, in: version)
