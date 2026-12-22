@@ -35,6 +35,8 @@ public struct AlwaysOnSettingsViewState: Sendable, Equatable {
     public var spaceUsed: String?
     /// A shorter window would erase something now: the question to ask first.
     public var confirmation: String?
+    /// What a shorter window would erase could not be counted, so it was not changed.
+    public var shortenFailed: Bool
     /// The library is open, so Delete All Conversations… can run.
     public var canDeleteAll: Bool
     public var deleteAllFailed: Bool
@@ -42,7 +44,7 @@ public struct AlwaysOnSettingsViewState: Sendable, Equatable {
     public init(
         isOn: Bool = false, stateLine: String? = nil, offer: Offer? = nil, textRetention: String = "ninetyDays",
         audioRetention: String = "oneDay", spaceUsed: String? = nil, confirmation: String? = nil,
-        canDeleteAll: Bool = false, deleteAllFailed: Bool = false
+        shortenFailed: Bool = false, canDeleteAll: Bool = false, deleteAllFailed: Bool = false
     ) {
         self.isOn = isOn
         self.stateLine = stateLine
@@ -51,6 +53,7 @@ public struct AlwaysOnSettingsViewState: Sendable, Equatable {
         self.audioRetention = audioRetention
         self.spaceUsed = spaceUsed
         self.confirmation = confirmation
+        self.shortenFailed = shortenFailed
         self.canDeleteAll = canDeleteAll
         self.deleteAllFailed = deleteAllFailed
     }
@@ -84,6 +87,8 @@ public struct AlwaysOnSettingsViewState: Sendable, Equatable {
     public static let deleteAllErase = "Erase Immediately"
     public static let deleteAllFailedLine = "Couldn't delete the conversations. They are still on this Mac."
     public static let shortenConfirmTitle = "Delete Now"
+    public static let shortenFailedLine =
+        "Couldn't check what a shorter time would delete, so nothing changed. Try again."
 
     public static let privacyTitle = "Privacy"
     public static let policyTitle = "Privacy Policy"
@@ -212,6 +217,7 @@ public struct AlwaysOnSettingsView: View {
                 Picker(S.keepAudioTitle, selection: binding(state.audioRetention, actions.setAudioRetention)) {
                     ForEach(S.audioOptions) { Text($0.title).tag($0.id) }
                 }
+                if state.shortenFailed { attention(S.shortenFailedLine) }
                 if let used = state.spaceUsed {
                     LabeledContent(S.spaceUsedTitle) {
                         Text(used)
@@ -221,13 +227,7 @@ public struct AlwaysOnSettingsView: View {
                 }
                 if state.canDeleteAll {
                     Button(S.deleteAllTitle, role: .destructive) { askingDeleteAll = true }
-                    if state.deleteAllFailed {
-                        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                            StatusGlyph(.attention)
-                            SettingsLine(text: S.deleteAllFailedLine)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
+                    if state.deleteAllFailed { attention(S.deleteAllFailedLine) }
                 }
             } header: {
                 Text(S.keepingTitle)
@@ -268,6 +268,14 @@ public struct AlwaysOnSettingsView: View {
                     cancel: actions.cancelShorterWindow, confirm: actions.confirmShorterWindow)
             }
         }
+    }
+
+    private func attention(_ line: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+            StatusGlyph(.attention)
+            SettingsLine(text: line)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var shortening: Binding<Bool> {
