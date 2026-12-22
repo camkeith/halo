@@ -90,8 +90,7 @@ public enum AskPrompt {
 
         var systemText: String {
             "\n" + (offersCard ? Self.onlyOffers : Self.cannotSave)
-                + (preferences.isEmpty
-                    ? "" : "\n" + Self.preferencesRule + Self.list(preferences.map(AskPrompt.seen)))
+                + (preferences.isEmpty ? "" : "\n" + Self.preferencesRule + Self.list(preferences))
         }
     }
 

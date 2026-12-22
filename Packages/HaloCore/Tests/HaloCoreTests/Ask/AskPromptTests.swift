@@ -184,11 +184,11 @@ import Testing
         let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
         let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}"
         let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"
-        for text in [england, family, persian, "Café\ttea 東京", "cafe\u{301}"] {
+        for text in [england, family, persian, "Café 東京", "cafe\u{301}"] {
             let content = try everywhere(text).map(\.content).joined(separator: "\n")
             #expect(content.components(separatedBy: text).count == 15)
         }
-        #expect(try everywhere("a\r\nb").last?.content.contains("passage a\r\nb\n</passage>") == true)
+        #expect(try everywhere("a\tb\r\nc").last?.content.contains("passage a\tb\r\nc\n</passage>") == true)
     }
 
     /// Taken out first, then escaped: a closing tag with a hidden character in it is still a closing tag to the model.
