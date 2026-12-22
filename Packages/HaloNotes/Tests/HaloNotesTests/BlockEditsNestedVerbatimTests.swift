@@ -69,7 +69,8 @@ import Testing
             for caret in [start, start + line.utf16.count] {
                 let selection = NSRange(location: caret, length: 0)
                 #expect(BlockEdits.turnIntoRefusal(in: note, selection: selection) == reason, "\(line) in \(note)")
-                for component in Self.components {
+                // A box after a bullet moves none of the lines under it.
+                for component in Self.components where component != .checklist || line != "- a" {
                     #expect(
                         BlockEdits.turnInto(component, in: note, selection: selection) == nil,
                         "\(component) on \(line) in \(note)")

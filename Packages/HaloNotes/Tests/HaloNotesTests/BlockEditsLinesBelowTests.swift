@@ -125,6 +125,17 @@ import Testing
         let check = BlockEdits.TurnIntoCheck(in: note, selection: Self.caret(note, "b"))
         #expect(check.refusal(for: .bodyText("")) == .innerItem)
         #expect(check.refusal(for: .bulletedList) == .innerItem)
+        // Behind a tab the line looks two columns deep in the quote, and is four deep out of it.
+        for note in ["> - a\n> \t- b", "> [!note] T\n> - a\n> \t- b", "> 1. a\n>\n> \tb"] {
+            let check = BlockEdits.TurnIntoCheck(in: note, selection: Self.caret(note, "b"))
+            for kind in [BlockEdits.Component.bodyText(""), .quote] {
+                #expect(check.refusal(for: kind) != nil, "\(kind) in \(note.debugDescription)")
+                #expect(BlockEdits.turnInto(kind, in: note, selection: Self.caret(note, "b")) == nil)
+            }
+        }
+        // A tab that ends where the quote's content starts makes nothing deep.
+        let plain = ">\tb"
+        #expect(BlockEdits.turnInto(.bodyText(""), in: plain, selection: Self.caret(plain, "b"))?.change.text == "b")
         // Lines in a fence are code already, so its words may stay indented.
         let fence = "```\na\n    b\n```"
         #expect(
@@ -264,12 +275,31 @@ import Testing
         #expect(BlockEdits.turnInto(.heading(1), in: fence, selection: through)?.change.text == "# a\n# x\n\n\tcode")
     }
 
-    /// Checklist puts a box after the bullet and moves no line, so a list nested with tabs keeps it, as in 0.0.2.
-    @Test func checklistActsOverTabIndentedLines() {
-        let note = "- a\n\t- b\n\t\t- c"
-        for (word, after) in [("a", "- [ ] a\n\t- b\n\t\t- c"), ("b", "- a\n\t- [ ] b\n\t\t- c")] {
-            let edit = BlockEdits.turnInto(.checklist, in: note, selection: Self.caret(note, word))
+    /// Checklist puts a box after the bullet and moves no line, so lines nested with tabs, code and raw HTML under the
+    /// item keep it on, as in 0.0.2.
+    @Test func checklistActsOverLinesItDoesNotMove() {
+        for (note, word, after) in [
+            ("- a\n\t- b\n\t\t- c", "a", "- [ ] a\n\t- b\n\t\t- c"),
+            ("- a\n\t- b\n\t\t- c", "b", "- a\n\t- [ ] b\n\t\t- c"),
+            ("- a\n\n\t\tcode", "a", "- [ ] a\n\n\t\tcode"),
+            ("- a\n\n\t```\n\tx\n\t```", "a", "- [ ] a\n\n\t```\n\tx\n\t```"),
+            ("- a\n\n  ```\n  x\n\nNext", "a", "- [ ] a\n\n  ```\n  x\n\nNext"),
+            ("- a\n\n  <div>\n  x\n  </div>\nNext", "a", "- [ ] a\n\n  <div>\n  x\n  </div>\nNext"),
+        ] {
+            let selection = Self.caret(note, word)
+            let edit = BlockEdits.turnInto(.checklist, in: note, selection: selection)
             #expect(edit?.change.text == after)
+            #expect(BlockEdits.TurnIntoCheck(in: note, selection: selection).refusal(for: .checklist) == nil)
+            let code = BlockEditsNestedVerbatimTests.verbatim(note)
+            #expect(BlockEditsNestedVerbatimTests.verbatim(edit?.change.text ?? "") == code)
+        }
+        // Not on code or raw HTML of the bullet's own line.
+        for (note, reason) in [
+            ("- ```\n  a\n  ```", BlockEdits.TurnIntoRefusal.nestedCode), ("- <div>\n  a\n  </div>", .html),
+            ("-     a", .nestedCode),
+        ] {
+            let check = BlockEdits.TurnIntoCheck(in: note, selection: NSRange(location: 2, length: 0))
+            #expect(check.refusal(for: .checklist) == reason, "\(note.debugDescription)")
         }
         // Taking the box off, or a number's wider marker, would move the lines.
         for (note, kind) in [

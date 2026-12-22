@@ -36,7 +36,8 @@ import Testing
         let selection = NSRange(location: caret, length: 0)
         #expect(BlockEdits.turnInto(kind, in: note, selection: selection)?.change.text != wrong, "case \(index)")
         #expect(BlockEdits.turnIntoRefusal(in: note, selection: selection) != nil, "case \(index) gives no reason")
-        for component in Self.components {
+        // A box after a bullet moves none of the lines under it (`checklistActsOverLinesItDoesNotMove`).
+        for component in Self.components where component != .checklist || !note.hasPrefix("- a") {
             #expect(
                 BlockEdits.turnInto(component, in: note, selection: selection) == nil, "\(component) in case \(index)")
         }
@@ -76,8 +77,8 @@ import Testing
         for (note, caret, reason) in cases {
             let selection = NSRange(location: caret, length: 0)
             #expect(BlockEdits.turnIntoRefusal(in: note, selection: selection) == reason, "\(note.debugDescription)")
-            // A box after a bullet moves no line, so a tab under the item does not stop Checklist.
-            let boxes = reason == .unevenIndent && note.hasPrefix("- ")
+            // A box after a bullet moves no line, so what is under the item does not stop Checklist.
+            let boxes = note.hasPrefix("- a") && caret < 4
             for component in Self.components where !(boxes && component == .checklist) {
                 #expect(
                     BlockEdits.turnInto(component, in: note, selection: selection) == nil,

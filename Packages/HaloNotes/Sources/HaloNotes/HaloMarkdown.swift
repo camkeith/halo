@@ -47,6 +47,13 @@ public enum HaloMarkdown {
             if case .code = self { return true }
             return false
         }
+
+        var isVerbatim: Bool {
+            switch self {
+            case .code, .html: true
+            default: false
+            }
+        }
     }
 
     /// What starts on each line of the note, by line number from 1, as swift-markdown reads it. A line with nothing

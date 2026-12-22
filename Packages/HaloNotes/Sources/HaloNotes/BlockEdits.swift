@@ -65,6 +65,10 @@ public enum BlockEdits {
             let new = change.text as NSString
             return change.replacements.map { ($0.original, new.substring(with: $0.updated)) }
         }
+
+        /// The text once a word is typed over the selection. An empty block reads differently until it holds one: two
+        /// halves of a split list are still one loose list, and a blank line under an empty item ends it.
+        var typed: String { (change.text as NSString).replacingCharacters(in: selection, with: "x") }
     }
 
     /// Where a selection sits, for "Where a block can go" (design D2): the strictest region any touched line is in.
@@ -256,14 +260,17 @@ extension BlockEdits {
             let units = Array(text.utf16)
             self.units = units
             lineEnding = units.lineEnding
-            let blocks = Self.joiningRawHTML(units, Self.joiningFences(BlockScanner.scanAll(units)))
+            let blocks = Self.joiningRawHTML(units, Self.joiningFences(units, BlockScanner.scanAll(units)))
             self.blocks = blocks
             boundaries = Self.boundaries(units, blocks)
         }
 
         /// The scan reads a fenced code block with a blank line in it as one block per run of lines; every edit here
-        /// treats the whole fence, blank lines included, as one block.
-        static func joiningFences(_ scanned: [BlockScanner.ScannedBlock]) -> [BlockScanner.ScannedBlock] {
+        /// treats the whole fence, blank lines included, as one block. A fence that never closes runs to the note's
+        /// end, its empty last lines included.
+        static func joiningFences(
+            _ units: [UInt16], _ scanned: [BlockScanner.ScannedBlock]
+        ) -> [BlockScanner.ScannedBlock] {
             var result: [BlockScanner.ScannedBlock] = []
             result.reserveCapacity(scanned.count)
             for block in scanned {
@@ -277,6 +284,9 @@ extension BlockEdits {
                 } else {
                     result.append(block)
                 }
+            }
+            if let last = result.last, case .codeBlock(fenced: true) = last.kind, last.endState.fence != nil {
+                result[result.count - 1].range = NSRange(last.range.location, units.count)
             }
             return result
         }
@@ -619,6 +629,8 @@ extension BlockEdits.Document {
         var range: NSRange
         var text: String
         var caret: Int?
+        /// Written after the words of a line, so a caret at their end stays with them.
+        var trails = false
     }
 
     /// The Markdown of a component and the caret inside it. A unit's text holds only the unit.
@@ -818,7 +830,9 @@ extension BlockEdits.Document {
             listMarker.map { ($0, ($0 as NSString).length) } ?? markup(component)
         let leadLength = (lead as NSString).length
         if listMarker != nil {
-            return [Piece(range: range, text: content, caret: caret)] + renumbering
+            // Words right below would carry on the new item's own.
+            let joins = following.breaks == 1 && following.next.map { marked(line(at: $0)).kind == .plain } == true
+            return [Piece(range: range, text: content + (joins ? lineEnding : ""), caret: caret)] + renumbering
         }
         if following.next == nil {
             if component.isUnit {
@@ -1003,7 +1017,8 @@ extension BlockEdits.Document {
     }
 
     /// Renumbers the later items of the list when they counted up by one from the item before them, so they
-    /// continue from `number` (design D4 "Numbers"); a list that did not count up by one is left alone.
+    /// continue from `number` (design D4 "Numbers"); a list that did not count up by one is left alone. An item whose
+    /// number grows a digit takes its nested lines along (`widening`).
     func renumber(_ list: (before: [ItemMarker], after: [ItemMarker]), from number: Int?) -> [Piece] {
         guard let number, let previous = list.before.last?.number else { return [] }
         var expected = previous + 1
@@ -1011,10 +1026,26 @@ extension BlockEdits.Document {
             guard item.number == expected else { return [] }
             expected += 1
         }
-        var value = number + 1
-        return list.after.compactMap { item in
-            defer { value += 1 }
-            return item.numberRange.map { Piece(range: $0, text: String(value), caret: nil) }
+        return list.after.enumerated().flatMap { renumbered($0.element, to: number + 1 + $0.offset) }
+    }
+
+    /// `item` with `number` before it, and the lines nested in it where a longer number moves its words in.
+    func renumbered(_ item: ItemMarker, to number: Int) -> [Piece] {
+        guard let range = item.numberRange, item.number != number else { return [] }
+        return [Piece(range: range, text: String(number), caret: nil)]
+            + widening(item, by: String(number).count - range.length)
+    }
+
+    /// The lines nested in `item` moved in by the columns its longer number adds (`9.` to `10.`): left where they were,
+    /// they would fall out of the item. The columns go in front, before any tabs of theirs, and a line that starts with
+    /// a tab stays where that already reaches the item's words, as it does past a number of two digits.
+    func widening(_ item: ItemMarker, by columns: Int) -> [Piece] {
+        guard columns > 0 else { return [] }
+        let content = contentWidth(of: item) + columns
+        return nestedLines(after: item, from: item.line.next).compactMap { nested in
+            let startsWithTab = units[nested.start] == Unit.tab
+            if startsWithTab, units.indentation(nested.start, nested.end).columns >= content { return nil }
+            return movingIndent(nested, by: columns, keepsTabs: !startsWithTab)
         }
     }
 }

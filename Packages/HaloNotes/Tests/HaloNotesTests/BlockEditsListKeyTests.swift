@@ -120,7 +120,7 @@ extension BlockEditsTests {
         key({ edit(BlockEdits.outdent(in: $0, selection: $1)) }, "1. a\n   1. b‸\n2. c", "1. a\n2. b‸\n3. c")
         key(
             { edit(BlockEdits.outdent(in: $0, selection: $1)) }, "1. a\n   1. x\n   2. y‸\n   3. z\n2. c",
-            "1. a\n   1. x\n2. y‸\n   2. z\n3. c")
+            "1. a\n   1. x\n2. y‸\n   1. z\n3. c")
         #expect(result({ BlockEdits.outdent(in: $0, selection: $1) }, "- a‸") == .refuse)
     }
 
