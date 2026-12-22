@@ -16,9 +16,9 @@
 
 ## 3. Acceptance
 
-- [x] 3.1 `make lint`, `make build`, `make smoke`, `make test`, `make docs-check`. `make lint` and `make docs-check`
-  pass on this branch; `make build`, `make smoke` and `make test` ran on GitHub CI (`ci.yml`, `workflow_dispatch` on
-  `fix/startup-setting-checks`), because this Mac does not build the app.
+- [ ] 3.1 `make lint`, `make build`, `make smoke`, `make test`, `make docs-check`. `make lint` and `make docs-check`
+  pass on this branch, and `make build` and `make smoke` passed in GitHub CI run 50971418498 (at 28eee3ef5). Open
+  until the `make test` step of that run passes: whoever reads the finished run (the lead) ticks it.
 - [x] 3.2 Review `onboarding-complete*` and `settings-general*` snapshots in light and dark.
 - [ ] 3.3 **Owner acceptance, nobody else can close it:** needs a signed build and a real logout. Turn the setting on
   in a signed build, log out and in, and check that Halo starts without a window and that dictation works after login
