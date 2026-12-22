@@ -93,8 +93,22 @@ public enum AskQueryTerms {
             if !day.date.isOpen { words = rest }
             found = day.date
         }
+        let own = ownDates(time)
+        let ownTime: Time = (time.words, own, time.rest)
         // Reading one day of a longer time, or one that the words beside it change, would hide the rest.
-        var range = found.flatMap { $0.isOpen || isPartOfALongerTime(time) ? nil : $0.range }
+        var range = found.flatMap { $0.isOpen || own.count > 1 || saysMore(ownTime) ? nil : $0.range }
+        // A real range: "since Monday" is Monday until today, and "from March 8 to March 12" is one span (D12
+        // follow-up). Only when every date belongs to the time, so a date in the topic stays a search term, and only
+        // when the words say how far the time reaches; otherwise every date is still searched.
+        if range == nil, !own.isEmpty, own.count == time.dates.count, !saysMore(ownTime),
+            own.count > 1 || own[0].reach != .itself,
+            let whole = wholeTime(own, now: now, calendar: calendar)
+        {
+            range = whole
+            // The dates are the time, so their words, and the words that only say how far it reaches, are nothing
+            // to search for.
+            words = time.rest.filter { !limitWords.contains($0) }
+        }
         var everyDate =
             range == nil
             && (found != nil || namesLongerTime(unquoted, months: months)
@@ -345,9 +359,9 @@ public enum AskQueryTerms {
         ["up", "till"], ["and", "before"], ["but", "before"], ["and", "also"],
     ]
 
-    /// Whether a date beside other words does not stand alone. A calendar date in the topic does not count: "what did
-    /// Jon say yesterday about the March 8 invoice".
-    private static func isPartOfALongerTime(_ time: Time) -> Bool {
+    /// The dates that are the question's own time. A calendar date in the topic does not count: "what did Jon say
+    /// yesterday about the March 8 invoice".
+    private static func ownDates(_ time: Time) -> [FoundDate] {
         let (words, dates) = (time.words, time.dates)
         func joins(_ first: FoundDate, _ second: FoundDate) -> Bool {
             words[first.place.upperBound..<second.place.lowerBound].allSatisfy {
@@ -368,7 +382,7 @@ public enum AskQueryTerms {
             }
             own.append(date)
         }
-        return own.count > 1 || saysMore((words, own, time.rest))
+        return own
     }
 
     /// Whether words right beside the dates change the time that they name. The ways to do that never end, so Halo

@@ -151,8 +151,7 @@ import Testing
     }
 
     @Test(arguments: [
-        "cobalt since 2026-03-08", "cobalt before March 8, 2026", "cobalt on 2026-02-30", "cobalt on September 3",
-        "cobalt from 2026-03-08 to 2026-03-09", "cobalt on 2027-03-08", "the 2026-03-08 cobalt invoice",
+        "cobalt on 2026-02-30", "cobalt on September 3", "cobalt on 2027-03-08", "the 2026-03-08 cobalt invoice",
     ])
     func aDateThatNamesNoSingleDayStaysInTheWords(question: String) {
         let query = parse(question)
@@ -173,35 +172,118 @@ import Testing
         #expect(parse("last month", now: date(2027, 1, 5)).afterDay == "2026-12-01")
     }
 
-    /// A question about a longer time must not read one day or month and miss the rest.
+    /// A question about a longer time must not read one day or month and miss the rest. These name a time that Halo
+    /// cannot place, so every date is searched.
     @Test(arguments: [
-        "cobalt from March 8, 2026 until now", "cobalt from March 8, 2026 onwards", "cobalt from 2026-03-08 on",
         "cobalt from 8 March 2026 to April", "cobalt from 2026-03-08 through the summer",
         "cobalt ticket on 2026-03-08-17",
-        "cobalt since last month", "cobalt before last month", "the last month of the cobalt lease",
+        "the last month of the cobalt lease",
         "cobalt first and last month deposit", "every last month of cobalt", "our last month in the cobalt flat",
-        "cobalt from March 8, 2026, until now", "cobalt from March 8, 2026 up to now",
-        "cobalt on March 8, 2026 or later", "cobalt on March 8, 2026 and after",
-        "cobalt from March 8, 2026 until today",
+        "cobalt on March 8, 2026 and after", "cobalt on or after March 8, 2026",
+        "cobalt this month and last month",
         "cobalt from March 8, 2026 and March 9", "cobalt from March 8, 2026 \u{2014} March 12",
         "cobalt from March 8, 2026 \u{2192} March 12", "anything about cobalt not on 2026-03-08",
-        "cobalt between March 8, 2026 and March 12, 2026", "cobalt on or after March 8, 2026",
-        "cobalt le 8 mars 2026 au 12 mars", "cobalt from last month until now", "cobalt from last month on",
-        "cobalt since the beginning of last month", "cobalt up to last month", "cobalt by last month",
-        "cobalt through last month", "cobalt except last month", "cobalt not last month",
-        "cobalt older than last month",
-        "cobalt prior to last month", "cobalt between last month and now", "cobalt this month and last month",
-        "cobalt since yesterday", "cobalt before yesterday", "cobalt until today", "cobalt since Monday",
-        "cobalt from Monday to Friday", "cobalt since last week", "cobalt, yesterday or later",
-        "how has cobalt moved since the meeting on March 8, 2026", "cobalt after the call on March 8, 2026",
-        "cobalt since we met on Monday", "cobalt starting from March 8, 2026", "cobalt on March 8, 2026 & March 11",
-        "cobalt from March 8, 2026 all the way to March 12", "cobalt from March 8, 2026 going forward",
+        "cobalt le 8 mars 2026 au 12 mars",
+        "cobalt except last month", "cobalt not last month",
+        "cobalt on March 8, 2026 & March 11",
+        "cobalt from March 8, 2026 all the way to March 12",
         "cobalt in the last week of November",
     ])
     func anOpenOrLongerTimeNamesNoSingleDayOrMonth(question: String) {
         let query = parse(question)
         #expect(query.range == nil)
         #expect(query.terms.contains { $0.text == "cobalt" })
+    }
+
+    /// Any time Halo reads must be a real one: it never ends before it starts, and its days agree with it.
+    @Test func everyRangeItReadsIsWellFormed() {
+        let leads = [
+            "", "cobalt", "what did I say", "what did Jon say about the offer", "\"cobalt lease\"", "summarize",
+        ]
+        let times = [
+            "since Monday", "from March 8 to March 12", "between March 8, 2026 and March 12, 2026",
+            "until today", "before yesterday", "from Monday to Friday", "since last month", "up to last month",
+            "from March 8, 2026 onwards", "since 2026-03-08", "since March", "since 2025", "after the call on Monday",
+            "from December 28 to January 3", "from Friday to Monday", "since Sunday", "between November and January",
+            "from 2026-03-08 to 2026-03-09", "since the beginning of last month", "prior to last month",
+            "not on 2026-03-08", "except last month", "from 8 March 2026 to April", "on or after March 8, 2026",
+            "this month and last month", "yesterday or later", "older than last month", "from Monday for three days",
+        ]
+        let nows = [monday, date(2026, 12, 18, 15), date(2027, 1, 2), date(2026, 3, 1), date(2026, 12, 31, 23)]
+        for lead in leads {
+            for time in times {
+                for now in nows {
+                    let query = parse("\(lead) \(time)".trimmingCharacters(in: .whitespaces), now: now)
+                    guard let range = query.range else {
+                        #expect(query.afterDay == nil && query.beforeDay == nil, "\(lead) \(time)")
+                        continue
+                    }
+                    #expect(range.start < range.end, "\(lead) \(time) at \(now)")
+                    #expect(range.end <= calendar.dateInterval(of: .day, for: now)?.end ?? now, "\(lead) \(time)")
+                    #expect(query.beforeDay != nil, "\(lead) \(time) at \(now)")
+                    if let after = query.afterDay, let before = query.beforeDay {
+                        #expect(after < before, "\(lead) \(time) at \(now)")
+                    }
+                    // A question that searches every date reads the newest of all of them, from the beginning.
+                    if query.searchesEveryDate { #expect(query.afterDay == nil, "\(lead) \(time) at \(now)") }
+                }
+            }
+        }
+    }
+
+    /// A time with ends that Halo can read narrows the search, even beside words to search for (D12 follow-up).
+    /// Now is Monday, December 7, 2026. A nil day is an open end.
+    @Test(
+        arguments: [
+            ("cobalt since Monday", "2026-11-30", "2026-12-08"),
+            ("cobalt since yesterday", "2026-12-06", "2026-12-08"),
+            ("cobalt since last week", "2026-11-29", "2026-12-08"),
+            ("cobalt since last month", "2026-11-01", "2026-12-08"),
+            ("cobalt since the beginning of last month", "2026-11-01", "2026-12-08"),
+            ("cobalt since March", "2026-03-01", "2026-12-08"),
+            ("cobalt since 2026-03-08", "2026-03-08", "2026-12-08"),
+            ("cobalt since we met on Monday", "2026-11-30", "2026-12-08"),
+            ("how has cobalt moved since the meeting on March 8, 2026", "2026-03-08", "2026-12-08"),
+            ("cobalt after the call on March 8, 2026", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026 until now", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026, until now", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026 up to now", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026 until today", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026 onwards", "2026-03-08", "2026-12-08"),
+            ("cobalt from March 8, 2026 going forward", "2026-03-08", "2026-12-08"),
+            ("cobalt starting from March 8, 2026", "2026-03-08", "2026-12-08"),
+            ("cobalt from 2026-03-08 on", "2026-03-08", "2026-12-08"),
+            ("cobalt on March 8, 2026 or later", "2026-03-08", "2026-12-08"),
+            ("cobalt, yesterday or later", "2026-12-06", "2026-12-08"),
+            ("cobalt from last month until now", "2026-11-01", "2026-12-08"),
+            ("cobalt from last month on", "2026-11-01", "2026-12-08"),
+            ("cobalt between last month and now", "2026-11-01", "2026-12-08"),
+            ("cobalt from Monday to Friday", "2026-11-30", "2026-12-05"),
+            ("cobalt from 2026-03-08 to 2026-03-09", "2026-03-08", "2026-03-10"),
+            ("cobalt between March 8 and March 12", "2026-03-08", "2026-03-13"),
+            ("cobalt between March 8, 2026 and March 12, 2026", "2026-03-08", "2026-03-13"),
+            ("cobalt before March 8, 2026", nil, "2026-03-08"),
+            ("cobalt before yesterday", nil, "2026-12-06"),
+            ("cobalt before last month", nil, "2026-11-01"),
+            ("cobalt until today", nil, "2026-12-08"),
+            ("cobalt up to last month", nil, "2026-12-01"),
+            ("cobalt by last month", nil, "2026-12-01"),
+            ("cobalt through last month", nil, "2026-12-01"),
+            ("cobalt older than last month", nil, "2026-11-01"),
+            ("cobalt prior to last month", nil, "2026-11-01"),
+        ] as [(String, String?, String)])
+    func aRealRangeNarrowsASearch(question: String, afterDay: String?, beforeDay: String) {
+        let query = parse(question)
+        #expect(query.afterDay == afterDay, "\(question)")
+        #expect(query.beforeDay == beforeDay, "\(question)")
+        #expect(!query.searchesEveryDate, "\(question)")
+        #expect(query.terms.contains { $0.text == "cobalt" }, "\(question)")
+        // The words of the time, and the words that only say how far it reaches, are nothing to search for.
+        let timeWords: Set<String> = [
+            "march", "monday", "friday", "yesterday", "today", "2026", "week", "month", "going", "forward",
+            "starting", "prior", "older", "onwards",
+        ]
+        #expect(!query.terms.contains { timeWords.contains($0.text) }, "\(question)")
     }
 
     @Test func aDayFollowedByOtherWordsIsStillThatDay() {
@@ -272,13 +354,6 @@ import Testing
             let query = parse(question)
             #expect(query.dateOnly && query.searchesEveryDate)
             #expect(query.afterDay == nil && query.beforeDay == "2026-12-08")
-        }
-        for question in [
-            "cobalt since Monday", "cobalt from March 8, 2026 until now", "cobalt before March 8, 2026",
-            "cobalt between March 8 and March 12", "cobalt since March",
-        ] {
-            let query = parse(question)
-            #expect(query.range == nil && query.searchesEveryDate, "\(question)")
         }
         // Halo does not narrow to these dates, so it says that it looked at every date.
         for question in ["cobalt on March 8", "cobalt in March", "the 2026-03-08 cobalt invoice", "cobalt last night"] {
