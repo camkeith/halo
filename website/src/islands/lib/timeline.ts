@@ -13,6 +13,23 @@ export type Ease = Bezier | 'linear';
  * curve of the segment that arrives at it (ease-out when omitted). */
 export type Point = readonly [ms: number, value: number | string, ease?: Ease];
 
+/** The Listening fill's liquid top edge, from the generated `--live-surface-*` properties
+ * (update-live-mark-surface D10, this change's D4). Times are in ms, rates in ribbon heights per
+ * second, `maxAmplitude` in points on the `canvas` point ribbon, so every number is read, never
+ * copied. */
+export interface SurfaceTokens {
+  maxAmplitude: number;
+  canvas: number;
+  rateWindow: number;
+  deadRate: number;
+  fullRate: number;
+  attack: number;
+  decay: number;
+  flatRatio: number;
+  cycles: number;
+  driftWidthsPerSecond: number;
+}
+
 export interface MotionTokens {
   stamp: number;
   quick: number;
@@ -23,6 +40,7 @@ export interface MotionTokens {
   fade: number;
   out: Bezier;
   inOut: Bezier;
+  surface: SurfaceTokens;
 }
 
 let cached: MotionTokens | undefined;
@@ -35,6 +53,11 @@ export function motionTokens(): MotionTokens {
   const ms = (name: string) => {
     const v = css.getPropertyValue(name).trim();
     return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000);
+  };
+  const num = (name: string) => {
+    const v = parseFloat(css.getPropertyValue(name));
+    if (Number.isNaN(v)) throw new Error(`${name} is not a number`);
+    return v;
   };
   const bezier = (name: string): Bezier => {
     const n = css.getPropertyValue(name).match(/-?[\d.]+/g)?.map(Number) ?? [];
@@ -51,6 +74,18 @@ export function motionTokens(): MotionTokens {
     fade: ms('--dur-reduce-motion-fade'),
     out: bezier('--ease-out'),
     inOut: bezier('--ease-in-out'),
+    surface: {
+      maxAmplitude: num('--live-surface-max-amplitude'),
+      canvas: num('--bar-mark'),
+      rateWindow: ms('--live-surface-rate-window'),
+      deadRate: num('--live-surface-dead-rate'),
+      fullRate: num('--live-surface-full-rate'),
+      attack: ms('--live-surface-attack'),
+      decay: ms('--live-surface-decay'),
+      flatRatio: num('--live-surface-flat-ratio'),
+      cycles: num('--live-surface-cycles'),
+      driftWidthsPerSecond: num('--live-surface-drift-widths-per-second'),
+    },
   };
   return cached;
 }
