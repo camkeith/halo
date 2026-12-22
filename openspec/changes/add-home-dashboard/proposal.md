@@ -18,9 +18,14 @@ The owner asked on 2026-12-07 for Home to be a dashboard. Home is a timeline of 
 
 - `home-overview`: the Overview view of Home.
 
+### Modified Capabilities
+
+- `library-navigation`: Home's modes and their chords, the Home header and the empty Home.
+- `library-timeline-rail`: the rail no longer draws the Home header.
+
 ## Impact
 
-`HaloUI` (state and view), the App (owner view, calendar visibility, attention list, a one-time mode reset), the Privacy Policy. No migration, no new dependency, no model, no network.
+`HaloUI` (state and view), the App (owner view, calendar visibility, attention list, a one-time mode reset), the Privacy Policy and the Terms. No migration, no new dependency, no model, no network.
 
 ## Out of Scope
 

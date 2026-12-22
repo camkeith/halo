@@ -22,6 +22,10 @@ Overview SHALL draw, in this order, the dictation key with this week's count, No
 - **WHEN** nothing is on now, due or wrong and nothing was made today or yesterday
 - **THEN** Overview shows the key and one sentence naming the last dictation
 
+#### Scenario: Empty library
+- **WHEN** the library holds nothing
+- **THEN** Overview shows the key, the empty Home's title and sentence, and Dictation Settings…
+
 ### Requirement: Now
 
 Now SHALL show the meeting being recorded or paused with the time it began, and the calendar's now and next line when Halo has full calendar access. Overview SHALL never ask for calendar access.
@@ -29,6 +33,14 @@ Now SHALL show the meeting being recorded or paused with the time it began, and 
 #### Scenario: Calendar not allowed
 - **WHEN** calendar access was never asked for or was denied
 - **THEN** Overview has no calendar line and no prompt appears
+
+#### Scenario: Nothing left today
+- **WHEN** calendar access is allowed and no event is on now or still to come today
+- **THEN** Overview has no calendar line
+
+#### Scenario: First visit to Calendar
+- **WHEN** the person clicks an event in the line before Calendar was ever shown
+- **THEN** Calendar opens with that event selected and scrolled into view
 
 ### Requirement: Needs attention
 
@@ -48,7 +60,7 @@ Due SHALL list open and waiting action items whose due day is today or earlier, 
 
 ### Requirement: Since yesterday and Today so far
 
-Since yesterday SHALL be drawn before noon until hidden, with yesterday's counts and recovered dictations. Today so far SHALL count today's dictations and meetings, leaving out a kind with none, and list at most five of the newest.
+Since yesterday SHALL be drawn before noon until hidden, with yesterday's counts and recovered dictations. Today so far SHALL count today's dictations, meetings and notes, leaving out a kind with none, and list at most five of the newest.
 
 #### Scenario: Only dictations today
 - **WHEN** there are 3 dictations and no meetings today
