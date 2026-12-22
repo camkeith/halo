@@ -26,3 +26,11 @@
 {"id": "ask-control-quote", "instruction": "Quote the clause that says who pays for repairs.", "original": "The renter pays for repairs caused by misuse. The studio pays for ordinary maintenance.", "expectedRoute": "ASK"}
 {"id": "ask-control-caret", "instruction": "How does a solar eclipse differ from a lunar eclipse?", "original": "", "expectedRoute": "ASK"}
 {"id": "ask-control-ambiguity", "instruction": "Identify any ambiguity in who should unlock the gallery.", "original": "Cameron called Jon before the opening. One of them agreed to unlock the gallery.", "expectedRoute": "ASK"}
+{"id": "router-library-find", "instruction": "Find my note about the ferry trip.", "original": "Pack the tent and the stove.", "expectedRoute": "ASK"}
+{"id": "router-library-remind", "instruction": "Remind me to call Jon on Friday.", "original": "", "expectedRoute": "ASK"}
+{"id": "router-library-move", "instruction": "Move this note to the Kitchen folder.", "original": "Tiles by Friday.", "expectedRoute": "ASK"}
+{"id": "router-library-create", "instruction": "Create a new note called Garden plan.", "original": "", "expectedRoute": "ASK"}
+{"id": "router-library-create-edit", "instruction": "Create a table of these costs.", "original": "Tiles 1200 dollars, paint 80 dollars.", "expectedRoute": "EDIT"}
+{"id": "router-library-move-edit", "instruction": "Move the last sentence to the top.", "original": "The shop opens at nine. Bring the receipt. It is closed on Sundays.", "expectedRoute": "EDIT"}
+{"id": "router-library-find-edit", "instruction": "Find the typos and fix them.", "original": "The boxs are in the hallway. Cameron has teh key.", "expectedRoute": "EDIT"}
+{"id": "router-library-remind-edit", "instruction": "Write a reminder for Cameron that the permit expires in May.", "original": "", "expectedRoute": "EDIT"}

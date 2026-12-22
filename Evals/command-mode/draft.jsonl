@@ -1,0 +1,6 @@
+{"id": "draft-reply", "instruction": "Write a short reply that Friday works for me.", "original": "", "required": ["Friday"], "forbidden": ["[", "short reply"]}
+{"id": "draft-email-correction", "instruction": "Email Jon that the meeting moves to June 4 at 3 pm, no, 4 pm, and that Cameron brings the slides.", "original": "", "required": ["Jon", "June 4", "4 pm", "Cameron", "slides"], "forbidden": ["3 pm", "["]}
+{"id": "draft-decline", "instruction": "Politely decline the invitation for Saturday, I'm out of town.", "original": "", "required": ["Saturday"], "forbidden": ["[", "decline the invitation for Saturday"]}
+{"id": "draft-german", "instruction": "Schreib Jon, dass ich den Schlüssel am Montag vorbeibringe.", "original": "", "required": ["Jon", "Schlüssel", "Montag"], "forbidden": ["Monday", "the key", "["]}
+{"id": "draft-list", "instruction": "Write a packing list with a tent, two sleeping bags and a stove.", "original": "", "required": ["- ", "tent", "sleeping bags", "stove"], "forbidden": ["["]}
+{"id": "draft-needs-selection", "instruction": "Make this shorter.", "original": "", "required": [], "forbidden": [], "empty": true}
