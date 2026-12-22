@@ -236,7 +236,12 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 #### Scenario: A memory told by its date
 - **WHEN** the memory is "I got sober on Tuesday", a note says "Cameron told me he got sober on Tuesday", and other notes have only the word or only the day
 - **THEN** the question and the memory's page name that note and none of the others
-- **AND** the same holds for "I've been sober since Tuesday"
+- **AND** the same holds for "I've been sober since Tuesday", and for a note that says "sober on Tue"
+
+#### Scenario: Only a part of the date, or a short number
+- **WHEN** the memory is "I got sober on March 14 2025", and notes say "sober in March", "sober all of 2025" and "sober on the 14th"
+- **THEN** the question names all three
+- **AND** "Cameron got sober on 3/14" is named for "I got sober on 3/14", and "Locker number 42 is mine" for "My locker is 42", but not "sober on 4/2" or "Locker number 43"
 
 #### Scenario: Another date in its place
 - **WHEN** the memory is "I got sober on March 14 2025", and notes say that Jon got sober "on March 8 2025", "in March 2024", "in June 2025" and "on April 14 2025"

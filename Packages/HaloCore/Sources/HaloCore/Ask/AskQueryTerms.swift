@@ -1003,11 +1003,13 @@ public enum AskQueryTerms {
         let short = weekdays.flatMap { name, day in
             shortWeekdays.filter { name.hasPrefix($0.prefix(3)) }.map { ($0, day) }
         }
-        return (monthNumbers(calendar), weekdays.merging(short) { day, _ in day })
+        // The calendar only has "Sep".
+        let months = monthNumbers(calendar).merging(["sept": 9]) { month, _ in month }
+        return (months, weekdays.merging(short) { day, _ in day })
     }
 
     /// Short weekdays that are also words, so they are a day only right after a word such as "on": "I sat with Jon".
-    private static let wordsLikeWeekdays: Set<String> = ["mon", "wed", "sat", "sun"]
+    public static let wordsLikeWeekdays: Set<String> = ["mon", "wed", "sat", "sun"]
     private static let weekdayLeads = boundWords.union(["on", "by", "last", "next", "this", "every"])
 
     /// The words split at each apostrophe, without contractions. What is left of "I've" or "we'll" is too short to count,

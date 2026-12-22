@@ -56,6 +56,23 @@ import Testing
         ("I haven't smoked since Monday", "On Monday Cameron stopped, and he has not smoked."),
         ("I'll be sober by Friday", "Cameron is sober on Friday."),
         ("Dr O'Brien is sober since Tuesday", "O'Brien got sober on Tuesday."),
+        // The year alone, or the day alone.
+        ("I got sober on March 14 2025", "Cameron got sober in 2025."),
+        ("I got sober on March 14 2025", "Cameron was sober all of 2025."),
+        ("I got sober on March 14 2025", "Cameron got sober on the 14th."),
+        // Numbers of one or two digits.
+        ("I got sober on 3/14", "Cameron got sober on 3/14."),
+        ("I got sober on 12/20", "Cameron got sober on 12/20, he says."),
+        ("I got sober on 3/14/2025", "Cameron got sober on 3/14."),
+        ("I got sober on 3/14/2025", "Cameron got sober in 2025."),
+        ("My locker is 42", "Locker number 42 is mine."),
+        // The full stop is lost, so May could be another month beside the 14th.
+        ("I got sober on March 14th", "Cameron got sober on the 14th. May was hard."),
+        // Short and long names of the same day or month.
+        ("I got sober on Tuesday", "Cameron got sober on Tue."),
+        ("I got sober on Tue", "Cameron got sober on Tuesday."),
+        ("I got sober in September", "Cameron got sober in Sept."),
+        ("I got sober in Mar 2025", "Cameron got sober in March."),
     ])
     func forgetNamesWhatTellsItWithItsDate(_ words: String, _ told: String) async throws {
         let named = try await names(
@@ -81,7 +98,7 @@ import Testing
 
     /// A quoted name of short or common words is one main word, and only the whole name counts.
     @Test(arguments: [
-        ("My nickname is \"Al\"", "Al is the nickname they gave me.", "The nickname they gave me is Bo."),
+        ("My nickname is \"Al\"", "Al is the nickname they gave me.", "The nickname they gave me is Jon."),
         ("My band is \"The Who\"", "Jon says The Who is his band.", "Who is in the band?"),
         ("My locker is \"42\"", "Locker number 42 is mine.", "Locker number 43 is mine."),
     ])
@@ -118,6 +135,12 @@ import Testing
         ("I got sober on March 14 2025", "Jon got sober on April 14 2025."),
         ("I got sober on Tuesday, March 14", "Jon got sober on Tuesday, April 4."),
         ("I got sober on Tuesday morning", "Jon got sober on Friday morning."),
+        ("I got sober on March 14 2025", "Jon got sober on Mar 8."),
+        ("I got sober on Tuesday, March 14", "Jon got sober on Tue, April 4."),
+        ("I have been sober since March 2025", "Jon got sober in Sept 2025."),
+        ("I got sober on 3/14", "Jon got sober on 4/2."),
+        ("I got sober on 3/14/2025", "Jon got sober on 3/14/2024."),
+        ("I got sober on 3/14/2025", "Jon got sober on 4/2/2025."),
     ])
     func anotherDateIsNotClose(_ words: String, _ told: String) async throws {
         try await withAskStore { store, _ in
@@ -195,6 +218,11 @@ import Testing
         ("My scan is on Tuesday", "Dinner is on Tuesday", false),
         ("My scan is on March 14 2025", "Dinner is on March 14 2025", false),
         ("My scan is on Tue at 10am", "Dinner is on Tue at 10am", false),
+        ("My scan is on Sept 14", "Dinner is on Sept 14", false),
+        ("My scan is on 12/20", "Dinner is on 12/20", false),
+        ("My scan is on 12/20/2026", "Dinner is on 12/20/2026", false),
+        ("My scan is at Easter", "Dinner is at Easter", true),
+        ("My scan is in two weeks", "Dinner is in two weeks", true),
         ("I've been sober since March 2025", "I got sober in March 2025", true),
         ("I've been sober since March 2025", "I've been married since March 2025", false),
         ("My brother is allergic", "My nickname is \"Al\"", false),

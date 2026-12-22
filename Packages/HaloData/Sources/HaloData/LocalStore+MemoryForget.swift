@@ -523,9 +523,11 @@ struct MemoryMentions {
     private struct Way {
         /// Numbers are not here: "1,200" and "twelve hundred" are the same one.
         let terms: [Term]
-        /// The numbers of the memory, with the words beside them.
-        let numbers: [(number: String, before: String?, after: String?)]
-        /// The words of the memory that only say when, without its numbers.
+        /// The numbers of the memory, with the words beside them. A date has all its names: "tuesday", "tues", "tue".
+        let numbers: [(number: String, before: Set<String>, after: Set<String>)]
+        /// Beside one word alone, a text must have all the numbers of one of these.
+        let needed: [[String]]
+        /// The words of the memory that only say when, with all their names and without its numbers.
         let dates: Set<String>
         /// The memory has one main word or none, so its date must tell the fact.
         let needsItsDate: Bool
@@ -544,11 +546,15 @@ struct MemoryMentions {
     init(_ words: [String], calendar: Calendar = .current) {
         self.words = words
         phrases = MemoryPhrases(words)
-        ways = words.flatMap { Self.ways($0, calendar) }
         let names = AskQueryTerms.dateNames(calendar)
-        dateNames = [names.months, names.weekdays].map { names in
-            Dictionary(names.map { (MemoryPhrases.folded($0), $1) }, uniquingKeysWith: { first, _ in first })
+        // Some languages have a full stop in short names: "janv."
+        let dateNames = [names.months, names.weekdays].map { names in
+            Dictionary(
+                names.map { (MemoryPhrases.tokens($0).joined(separator: " "), $1) },
+                uniquingKeysWith: { first, _ in first })
         }
+        self.dateNames = dateNames
+        ways = words.flatMap { Self.ways($0, calendar, dateNames) }
         var needles: [Needle] = []
         let sets: [[Needle]] =
             words.map { MemoryPhrases.tokens($0).map { ($0, nil) } }
@@ -564,47 +570,67 @@ struct MemoryMentions {
     /// Two main words or more say the memory together, and its date is not needed: a text that says the rest says it.
     /// One main word alone, such as "sober", says too little, and would name half the library. With a date it says enough,
     /// so then it counts beside any one of the memory's date words, because another text can tell the same day with only
-    /// a part of it: "on Tuesday", "in March". It also counts beside the memory's numbers, when one has three characters or
-    /// more. A memory with one main word and none of these has no way here, and is found by its exact words alone.
-    private static func ways(_ words: String, _ calendar: Calendar) -> [Way] {
+    /// a part of it: "on Tuesday", "in March". It also counts beside the memory's year, and beside all its other numbers:
+    /// "in 2025", "on the 14th", "on 3/14". A memory with one main word and none of these has no way here, and is found by
+    /// its exact words alone.
+    private static func ways(_ words: String, _ calendar: Calendar, _ dateNames: [[String: Int]]) -> [Way] {
         let main = AskQueryTerms.mainTerms(words, calendar: calendar)
         // Another text can have "dont" or "OBrien" for the memory's "don't" or "O'Brien".
         let joined = AskQueryTerms.mainTerms(words, calendar: calendar, joinsApostrophes: true)
         // Texts are read without accents, so "café" is looked for as "cafe".
-        let dates = Set(main.dates.map { MemoryPhrases.folded($0.text) }.filter { !isNumber($0) })
-        let numbers = numbers(in: words, dates: dates)
-        let needsItsDate = main.words.count { !isNumber($0.text) } < 2
-        return (main == joined ? [main] : [main, joined]).flatMap(sets).compactMap { set in
+        let dates = main.dates.map { MemoryPhrases.folded($0.text) }.filter { !isNumber($0) }
+            .reduce(into: Set()) { $0.formUnion(names(of: $1, dateNames)) }
+        let numbers = numbers(in: words, dates: dates, dateNames)
+        let named = main.words.count { !isNumber($0.text) }
+        let all = numbers.map(\.number)
+        // The date alone says nothing without the whole of it.
+        let needed = (named == 0 ? [all] : [all.filter(isYear), all.filter { !isYear($0) }]).filter { !$0.isEmpty }
+        return (main == joined ? [main] : [main, joined]).flatMap { sets($0, dateNames) }.compactMap { set in
             let terms: [Term] = set.map { term in
                 let words = MemoryPhrases.tokens(term.text)
                 return (words, words.count == 1 ? term.prefix.map(MemoryPhrases.folded) : nil)
             }
-            // No text can have a word of signs alone.
-            guard terms.allSatisfy({ !$0.words.isEmpty }) else { return nil }
-            return Way(terms: terms, numbers: numbers, dates: dates, needsItsDate: needsItsDate)
+            // No text can have a word of signs alone, and one word without a number would name half the library.
+            guard terms.allSatisfy({ !$0.words.isEmpty }), terms.count > 1 || !needed.isEmpty else { return nil }
+            return Way(
+                terms: terms, numbers: numbers, needed: terms.count == 1 ? needed : [], dates: dates,
+                needsItsDate: named < 2)
         }
     }
 
-    private static func sets(_ main: (words: [AskQuery.Term], dates: [AskQuery.Term])) -> [[AskQuery.Term]] {
+    /// "Tue", "Tues" and "Tuesday" are one day.
+    private static func names(of date: String, _ dateNames: [[String: Int]]) -> Set<String> {
+        Set(dateNames.flatMap { names in names.keys.filter { names[$0] == names[date] && names[date] != nil } })
+            .union([date])
+    }
+
+    private static func sets(
+        _ main: (words: [AskQuery.Term], dates: [AskQuery.Term]), _ dateNames: [[String: Int]]
+    ) -> [[AskQuery.Term]] {
         let all = main.words + main.dates
         let named = main.words.filter { !isNumber($0.text) }
         let times = main.dates.filter { !isNumber($0.text) }
         if named.count > 1 { return [named] }
         guard let word = named.first else { return all.count > 1 ? [times.isEmpty ? all : times] : [] }
-        return times.map { [word, $0] } + (all.contains { isNumber($0.text) } ? [[word]] : [])
+        let others = times.flatMap { time in
+            let time = MemoryPhrases.folded(time.text)
+            return names(of: time, dateNames).subtracting(AskQueryTerms.wordsLikeWeekdays.union([time])).sorted()
+        }
+        return (times + others.map { AskQuery.Term(text: $0) }).map { [word, $0] } + [[word]]
     }
 
     /// The year of "March 14 2025" stands beside "March", as the day does.
     private static func numbers(
-        in words: String, dates: Set<String>
-    ) -> [(number: String, before: String?, after: String?)] {
+        in words: String, dates: Set<String>, _ dateNames: [[String: Int]]
+    ) -> [(number: String, before: Set<String>, after: Set<String>)] {
         let tokens = wholeNumbers(MemoryPhrases.tokens(words))
+        func names(at place: Int) -> Set<String> {
+            guard tokens.indices.contains(place) else { return [] }
+            return dates.contains(tokens[place]) ? Self.names(of: tokens[place], dateNames) : [tokens[place]]
+        }
         return tokens.indices.filter { isNumber(tokens[$0]) }.map { place in
             let isYear = place > 1 && isNumber(tokens[place - 1]) && dates.contains(tokens[place - 2])
-            return (
-                tokens[place], place > 0 ? tokens[place - (isYear ? 2 : 1)] : nil,
-                place + 1 < tokens.count ? tokens[place + 1] : nil
-            )
+            return (tokens[place], names(at: place - (isYear ? 2 : 1)), names(at: place + 1))
         }
     }
 
@@ -625,7 +651,16 @@ struct MemoryMentions {
     /// The words of the way, in a text that tells another fact with them.
     private func isAnother(_ way: Way, in text: [String]) -> Bool {
         let tokens = Self.wholeNumbers(text)
-        return Self.hasAnotherNumber(way, in: tokens, of: text) || way.needsItsDate && hasAnotherDate(way, in: tokens)
+        return !Self.hasNeededNumbers(way, in: tokens, of: text) || Self.hasAnotherNumber(way, in: tokens, of: text)
+            || way.needsItsDate && hasAnotherDate(way, in: tokens)
+    }
+
+    private static func hasNeededNumbers(_ way: Way, in tokens: [String], of text: [String]) -> Bool {
+        way.needed.isEmpty
+            || way.needed.contains { numbers in
+                let terms = way.terms + numbers.map { ([$0], nil) }
+                return areNear(terms, in: tokens) || areNear(terms, in: text)
+            }
     }
 
     /// "June 2025" is not March 2025, "Tuesday, April 4" is not Tuesday, March 14, and "Friday morning" is not Tuesday
@@ -645,9 +680,10 @@ struct MemoryMentions {
             guard !own.isEmpty else { continue }
             if tokens.contains(where: { names[$0].map(own.contains) == true }) { return false }
             let isAnother = shared.allSatisfy { place in
-                // A month after a year starts another sentence: "… in 2025. June was …"
+                // A month after a year starts another sentence, and so can one alone after a day: "… on the 14th. May was …"
                 let after = Self.isYear(tokens[place]) ? [] : tokens[(place + 1)...].prefix(while: isPartOfDate)
-                return (tokens[..<place].reversed().prefix(while: isPartOfDate) + after).contains { names[$0] != nil }
+                return (tokens[..<place].reversed().prefix(while: isPartOfDate) + (after.count > 1 ? after : []))
+                    .contains { names[$0] != nil }
             }
             if isAnother { return true }
         }
@@ -655,19 +691,17 @@ struct MemoryMentions {
     }
 
     /// Floor 4 is not close to floor 2, but "floor two" is: what is spoken has numbers as words. A word beside the number
-    /// must have another number there each time, and the text must not have the number of the memory at all. Beside only
-    /// one main word, the text must have it. In a date the day and the year are two numbers, so "March 2025" is not
-    /// another day than March 14, and "March 14" not another year than 2025.
+    /// must have another number there each time, and the text must not have the number of the memory at all. In a date the
+    /// day and the year are two numbers, so "March 2025" is not another day than March 14, and "March 14" not another year
+    /// than 2025.
     private static func hasAnotherNumber(_ way: Way, in tokens: [String], of text: [String]) -> Bool {
         way.numbers.contains { number, before, after in
             guard !tokens.contains(number), !text.contains(number) else { return false }
-            guard way.terms.count != 1 else { return true }
-            return [(before, 1), (after, -1)].contains { word, step in
-                guard let word else { return false }
-                let places = tokens.indices.filter { tokens[$0] == word }
+            return [(before, 1), (after, -1)].contains { names, step in
+                let places = tokens.indices.filter { names.contains(tokens[$0]) }
                 return !places.isEmpty
                     && places.allSatisfy { place in
-                        guard way.dates.contains(word) else {
+                        guard way.dates.contains(tokens[place]) else {
                             return tokens.indices.contains(place + step) && isNumber(tokens[place + step])
                         }
                         // "March 8 2025", "8 March 2025"
@@ -678,7 +712,9 @@ struct MemoryMentions {
         }
     }
 
-    private static func isYear(_ number: String) -> Bool { number.wholeMatch(of: /(19|20)\d\d/) != nil }
+    private static func isYear(_ number: String) -> Bool {
+        number.count == 4 && (number.hasPrefix("19") || number.hasPrefix("20")) && number.allSatisfy(\.isNumber)
+    }
     private static func isNumber(_ token: String) -> Bool { token.contains(where: \.isNumber) }
 
     /// "15th" is 15, and the two tokens of "1,200" are 1200.
@@ -692,13 +728,14 @@ struct MemoryMentions {
                 whole.append(token)
                 continue
             }
-            let isDigits = token.allSatisfy(\.isNumber)
+            let digits = token.prefix(while: \.isNumber)
+            let isDigits = digits.count == token.count
             if isOpen, isDigits, token.count == 3 {
                 whole[whole.count - 1] += token
                 continue
             }
             isOpen = isDigits && token.count <= 3
-            whole.append(token.wholeMatch(of: /(\d+)(?:st|nd|rd|th)/).map { String($0.1) } ?? token)
+            whole.append(["st", "nd", "rd", "th"].contains(token.dropFirst(digits.count)) ? String(digits) : token)
         }
         return whole
     }

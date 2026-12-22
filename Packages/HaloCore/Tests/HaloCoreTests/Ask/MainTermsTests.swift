@@ -36,6 +36,7 @@ import Testing
     @Test(arguments: [
         ("My scan is tomorrow", "scan", "tomorrow"), ("My scan is on Tue at 10am", "scan", "tue 10am"),
         ("My scan is at 5 o'clock", "scan", "clock"), ("My scan is on Sat", "scan", "sat"),
+        ("My scan is on Sept 14", "scan", "sept"),
         ("Jon sat in the sun", "jon sat sun", ""), ("Cameron got engaged in April", "cameron engaged", "april"),
         ("Cameron is dating April", "cameron dating april", ""),
     ])
@@ -60,6 +61,7 @@ import Testing
         ("hes working 'til Friday", "working", "hes working til"),
         ("Jon's doctor is O'Brien", "jon doctor brien", "jon doctor obrien"),
         ("N'Dour sings", "dour sings", "ndour sings"),
+        ("Jon sails the Kon'tiki", "jon sails kon tiki", "jon sails kontiki"),
     ])
     func contractionsAreNoMainWords(_ text: String, _ words: String, _ joined: String) {
         #expect(main(text).words.joined(separator: " ") == words)
@@ -78,7 +80,7 @@ import Testing
 
     @Test func namesOfMonthsAndWeekdaysHaveTheirNumber() {
         let names = AskQueryTerms.dateNames(calendar)
-        #expect(names.months["march"] == 3 && names.months["mar"] == 3)
+        #expect(names.months["march"] == 3 && names.months["mar"] == 3 && names.months["sept"] == 9)
         let days = ["sun", "mon", "tues", "weds", "thurs", "fri", "saturday"]
         #expect(days.compactMap { names.weekdays[$0] } == Array(1...7))
     }

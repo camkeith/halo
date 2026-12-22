@@ -28,8 +28,15 @@ import Testing
         ("I have been sober since March 2025", "Jon came in June 2025. Cameron was sober all of 2025."),
         ("I have been sober since March 2025", "Cameron was sober in 2025. June was hard."),
         ("I got sober on March 14 2025", "2025-04-14: sober."),
-        // The memory names no month.
+        ("I got sober on March 14 2025", "2025-06-08: sober."),
+        // "Tuesdays" is no other day than Tuesday.
+        ("I got sober on Tuesday", "Cameron is sober on Tuesdays."),
+        // A month right after the day can start another sentence.
+        ("I got sober on Tuesday, March 14", "Cameron got sober on Tuesday. May was hard."),
+        ("I got sober on March 14", "Cameron got sober on 14 June."),
+        // The memory names no month, or tells it as a number.
         ("I got sober on Tuesday", "Cameron got sober on Tuesday, April 4."),
+        ("I got sober on 3/14/2025", "Cameron got sober in June 2025."),
         // The 8 is not a day of March.
         ("I got sober on March 14 2025", "Cameron got sober in March, and 8 of us came."),
     ])
@@ -41,9 +48,41 @@ import Testing
         ("I have been sober since March 2025", "Jon got sober on June 8th, 2025."),
         ("I got sober on March 14 2025", "Jon got sober on the 14th of April 2025."),
         ("I got sober at the end of March", "Jon got sober at the end of June."),
+        ("I got sober on March 14 2025", "Jon got sober on June the 14th, 2025."),
+        ("I got sober on March 14 2025", "Jon got sober on 14 June 2025."),
     ])
     func anotherMonthBesideTheSamePartIsNotClose(_ words: String, _ told: String) {
         #expect(!isClose(words, told))
+    }
+
+    /// With one main word the text needs the year, or all the other numbers, unless another number stands in its place.
+    @Test(arguments: [
+        ("My locker is 42", "Locker 42 or 43, he says.", true),
+        ("My locker is 42", "Locker 43 is mine.", false),
+        ("My locker is 12 or 120", "Locker 120 or 12 is mine.", true),
+        ("My locker is 12 or 120", "Locker 12 is mine.", false),
+        ("My budget for 2025 is 4471", "The budget for 2025 is 5000.", false),
+        ("My budget for 2025 is 4471", "The budget is 4471.", true),
+        ("Jon's phone is 555 1234", "Jon's phone is 555 something.", true),
+        // "14, 200" is read as 14200 too.
+        ("I got sober on 3/14", "Cameron got sober on 3/14, 200 people came.", true),
+    ])
+    func numbersCountBesideOneMainWord(_ words: String, _ told: String, _ isClose: Bool) {
+        #expect(self.isClose(words, told) == isClose)
+    }
+
+    /// A short number is in most long texts, so it counts only near the word.
+    @Test func aNumberFarFromTheWordIsNotClose() {
+        let between = String(repeating: "and we talked ", count: 30)
+        #expect(!isClose("My locker is 42", "The locker is new, \(between) 42 people came."))
+        #expect(!isClose("I got sober on March 14 2025", "Jon is sober, \(between) 2025 was hard."))
+        #expect(isClose("My locker is 42", "\(between) my locker, the one with the 42 on it, \(between)"))
+    }
+
+    /// "Sat" is Saturday too, but it is mostly another word.
+    @Test func aWordLikeAWeekdayIsNoDay() {
+        #expect(!isClose("I got sober on Saturday", "Jon sat with a sober friend."))
+        #expect(isClose("I got sober on Sat", "Cameron got sober on Saturday."))
     }
 
     /// Some type "dont" and "OBrien", in the memory or in the text.
@@ -75,6 +114,8 @@ import Testing
     @Test func aMemoryWithoutAMainWordNeedsItsWholeDate() {
         #expect(isClose("It was on Tuesday, March 14", "On March 14, a Tuesday, it was."))
         #expect(!isClose("It was on Tuesday, March 14", "On Tuesday 14 of us came."))
+        #expect(isClose("It was on March 14 2025", "On 14 March 2025 it was."))
+        #expect(!isClose("It was on March 14 2025", "Jon came in March 2025."))
     }
 
     /// Accents are gone from the names of months too, as from every text.
@@ -82,5 +123,7 @@ import Testing
         #expect(isClose("Sobre depuis f\u{E9}vrier 2025", "Jon est sobre depuis f\u{E9}vrier.", language: "fr_FR"))
         #expect(isClose("Sobre f\u{E9}vrier 14 2025", "Jon, sobre en f\u{E9}vrier 2025.", language: "fr_FR"))
         #expect(!isClose("Sobre en mars 2025", "Jon, sobre en f\u{E9}vrier 2025.", language: "fr_FR"))
+        #expect(isClose("Sobre en f\u{E9}vrier 2025", "Jon, sobre en f\u{E9}vr.", language: "fr_FR"))
+        #expect(!isClose("Sobre en f\u{E9}vrier 2025", "Jon, sobre en janv. 2025.", language: "fr_FR"))
     }
 }
