@@ -30,7 +30,7 @@ Halo SHALL ship the existing Graph section as the global route after rows 16a an
 
 ### Requirement: Graph displays scoped relationships without asserting more than their evidence
 
-Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance, with keyboard and list parity. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes; B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Hiding hubs SHALL be opt-in. Items the canvas does not draw SHALL stay in the list, Find and Connections.
+Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance, with keyboard and list parity. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes; B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Hiding hubs SHALL be opt-in. In the global Graph, items the canvas does not draw SHALL stay in the list, Find and Connections.
 
 #### Scenario: Recurring Calendar invitations with a missing occurrence
 - **WHEN** several in-scope occurrences represent one recurring series and an eligible recorded meeting links to it
@@ -40,7 +40,12 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 #### Scenario: A dense neighborhood is bounded without inventing facts
 - **WHEN** accepted edges coexist with weak mentions, co-occurrence, draft decisions and a frequent attendee
 - **THEN** global Graph keeps the attendee node unless explicitly hidden, hides their weak edges until hover or selection, labels old/superseded relations, and excludes weak, draft and otherwise ineligible edges from rank and traversal
-- **AND** local Graph returns at most 150 nodes, says how many connected hubs it left out, and labels material limits rather than implying no further connections exist
+- **AND** local Graph returns at most 150 nodes, and labels material limits rather than implying no further connections exist
+
+#### Scenario: A local Graph leaves out a hub
+- **WHEN** a hub is within the chosen depth of a local Graph's item
+- **THEN** the hub is in neither that page's canvas, list, Find nor Connections, and the page says how many hubs are left out and to open Graph to see them
+- **AND** the global Graph over the same scope has each of them in its list, Find and Connections, with Hide hubs on or off
 
 #### Scenario: Hide hubs
 - **WHEN** global Graph opens with default visibility on a frame that has a hub
@@ -55,7 +60,7 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 
 #### Scenario: A month holds more items than its row draws
 - **WHEN** a Strata month holds more than 40 eligible items
-- **THEN** the row draws 40, keeping pinned items, a local focus and the most connected, and states how many more there are
+- **THEN** the row draws 40, keeping pinned items, then a local focus, then the items with the most connections, mentions included, and states how many more there are
 - **AND** Graph as list and Find still reach every one, and selecting one draws it at the end of its own row
 
 #### Scenario: Read shapes and edge details without color
@@ -134,7 +139,7 @@ Graph SHALL route owner relationship changes through the typed layer E journal w
 
 ### Requirement: Actual renderer work meets responsiveness and dictation gates
 
-Graph SHALL qualify its renderer, labels, tree, TimeStrip and accessibility in the real window. Brush SHALL update on the next frame; steady idle SHALL submit no frames. Graph work SHALL defer to the shared DictationGuard and pass M4 Max G0 before a public release. Background reading before the first visit SHALL happen at most once per launch, only while the library window is visible, and SHALL stop for a dictation, a meeting, memory pressure or a low battery.
+Graph SHALL qualify its renderer, labels, tree, TimeStrip and accessibility in the real window. Brush SHALL update on the next frame; steady idle SHALL submit no frames. Graph work SHALL defer to the shared DictationGuard and pass M4 Max G0 before a public release. Background reading before the first visit SHALL happen at most once per launch, only while the library window is visible, and SHALL stop for a hidden window, a dictation, a meeting, memory pressure or a low battery.
 
 #### Scenario: Measure time and frame budgets at scale
 - **WHEN** the hosted benchmark opens a 20k-node graph with persisted layout cold, commits the brush, and exercises pan and zoom with actual labels
