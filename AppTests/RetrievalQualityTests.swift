@@ -29,8 +29,13 @@ struct ConceptEmbedder: PassageEmbedder {
     func index(_ store: LocalStore) async throws { try await indexForTests(store, self) }
 }
 
-func indexForTests(_ store: LocalStore, _ embedder: any PassageEmbedder) async throws {
+/// Brings the word index up to date.
+func indexWordsForTests(_ store: LocalStore) async throws {
     while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+}
+
+func indexForTests(_ store: LocalStore, _ embedder: any PassageEmbedder) async throws {
+    try await indexWordsForTests(store)
     try await store.useSemanticSpace(embedder.space)
     let queue = SemanticIndexQueue(store: store, embedder: embedder)
     while try await queue.advance(mayProceed: { true }) != .idle {}
@@ -120,9 +125,14 @@ enum RetrievalCorpus {
     }()
     static let now = Date(timeIntervalSince1970: 1_794_916_800)  // Tuesday 2026-11-17 12:00 UTC
 
+    static let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+
+    static func json<Value: Decodable>(_ path: String) throws -> Value {
+        try JSONDecoder().decode(Value.self, from: Data(contentsOf: root.appending(path: path)))
+    }
+
     static func rows<Row: Decodable>(_ path: String) throws -> [Row] {
-        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        return try String(contentsOf: root.appending(path: path), encoding: .utf8).split(separator: "\n").map {
+        try String(contentsOf: root.appending(path: path), encoding: .utf8).split(separator: "\n").map {
             try JSONDecoder().decode(Row.self, from: Data($0.utf8))
         }
     }
