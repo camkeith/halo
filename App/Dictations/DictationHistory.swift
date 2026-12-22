@@ -216,7 +216,7 @@ actor DictationHistory {
         case .failed(.copiedInstead): .copied
         case .failed(.notInserted): .held
         case .failed: .failed
-        case .cancelled, .discarded: .cancelled
+        case .cancelled, .discarded, .command: .cancelled
         }
     }
 
