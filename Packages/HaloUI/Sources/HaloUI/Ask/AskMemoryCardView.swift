@@ -107,7 +107,7 @@ public struct AskMemoryCardView: View {
         .disabled(card.isBusy)
         .padding(HaloTokens.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
+        .askCardBackground(appearance)
         .accessibilityElement(children: .contain).accessibilityLabel("Memory")
     }
 }

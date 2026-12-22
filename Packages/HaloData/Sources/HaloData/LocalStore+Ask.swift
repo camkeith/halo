@@ -319,7 +319,8 @@ extension LocalStore {
     public func finishReply(
         id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
         sources: [AskSourceRecord], failure: String? = nil, memoryRefusal: AskMemoryRefusal? = nil,
-        evidence: AskEvidenceRecord? = nil, approvingSearchOnlyCommit: AskSearchOnlyCommit? = nil, at time: Date
+        evidence: AskEvidenceRecord? = nil, approvingSearchOnlyCommit: AskSearchOnlyCommit? = nil,
+        taint: TaintLabel? = nil, at time: Date
     ) async throws {
         guard state.isFinal else { throw StoreError.invalidChat }
         if approvingSearchOnlyCommit != nil {
@@ -357,12 +358,12 @@ extension LocalStore {
                     sql: """
                         UPDATE ask_reply
                         SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
-                            evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
+                            taint = ?, evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
                             evidence_items = COALESCE(?, evidence_items), evidence_dates = COALESCE(?, evidence_dates)
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [
-                        text, state.rawValue, stamp, modelID, durationMs, storedFailure,
+                        text, state.rawValue, stamp, modelID, durationMs, storedFailure, taint?.rawValue,
                         evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items,
                         evidence?.dates?.stored, id,
                     ]
@@ -382,8 +383,7 @@ extension LocalStore {
                     arguments: [stamp, state == .done ? modelID : nil, chat])
             }
             guard let approvingSearchOnlyCommit else { return try await self.write(writeReply) }
-            guard let pool = self.pool else { throw StoreError.notOpen }
-            try await pool.writeWithoutTransaction { db in
+            try await self.writeWithoutStep { db in
                 try db.beginTransaction()
                 do {
                     try writeReply(db)
@@ -398,12 +398,14 @@ extension LocalStore {
     }
 
     /// At start: replies a quit cut off (`waiting` or `writing`) become `stopped` with the code `interrupted`, keeping
-    /// their partial text. Returns how many.
+    /// their partial text. Returns how many. A step a quit left `running` is settled as `endStep` would: applied when
+    /// its change committed, a waiting card again when it came from one, else removed (add-agent-tools D7).
     @discardableResult
     public func markInterruptedReplies(at time: Date) async throws -> Int {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
+                try AskSteps.settle(db, where: "1", [])
                 try db.execute(
                     sql: """
                         UPDATE ask_reply SET state = 'stopped', failure = 'interrupted', finished_at = ?
@@ -437,6 +439,72 @@ extension LocalStore {
                     title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
                     redactionGeneration: meeting["redaction_generation"],
                     segments: segments, taint: mixed ? .mixed : .firstParty)
+            }
+        }
+    }
+
+    /// Rows of `list_items` (add-agent-tools D5), newest first, outside Trash: notes (in one of `folderIDs` when
+    /// given), meetings or dictations created within `range`. Each title carries its label: an imported note's title
+    /// comes from its file, and a meeting's title from an invitation is mixed.
+    public func askItemRows(
+        kind: SearchScope, folderIDs: [String]? = nil, range: DateInterval? = nil, limit: Int
+    ) async throws -> [AskItemRow] {
+        guard kind != .chat, limit > 0, folderIDs?.isEmpty != true else { return [] }
+        let folders = try folderIDs.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        let from = range.map { StoreTime.string(from: $0.start) } ?? ""
+        let until = range.map { StoreTime.string(from: $0.end) } ?? "9999"
+        return try await exclusive {
+            try await self.read { db in
+                switch kind {
+                case .note:
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at, CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END
+                              AS title
+                            FROM note WHERE trashed_at IS NULL AND is_template = 0
+                              AND (? IS NULL OR folder_id IN (SELECT value FROM json_each(?)))
+                              AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, id DESC LIMIT ?
+                            """, arguments: [folders, folders, from, until, limit])
+                    return try rows.map { row in
+                        let id: String = row["id"]
+                        return AskItemRow(
+                            kind: .note, id: id, title: row["title"], date: StoreTime.date(from: row["created_at"]),
+                            label: try TaintRuns.title(db, noteID: id))
+                    }
+                case .meeting:
+                    return try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at, CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting'
+                              ELSE title END AS title,
+                              calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL AS invited
+                            FROM meeting WHERE trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, id DESC LIMIT ?
+                            """, arguments: [from, until, limit]
+                    ).map { row in
+                        AskItemRow(
+                            kind: .meeting, id: row["id"], title: row["title"],
+                            date: StoreTime.date(from: row["created_at"]),
+                            label: row["invited"] ? .mixed : .firstParty)
+                    }
+                case .dictation:
+                    return try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at FROM dictation
+                            WHERE state != 'recording' AND trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, created_at_fraction DESC, id DESC LIMIT ?
+                            """, arguments: [from, until, limit]
+                    ).map { row in
+                        AskItemRow(
+                            kind: .dictation, id: row["id"], title: "Dictation",
+                            date: StoreTime.date(from: row["created_at"]), label: .firstParty)
+                    }
+                case .chat:
+                    return []
+                }
             }
         }
     }
@@ -1305,13 +1373,13 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased, erased_for)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased, erased_for, taint)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
                   model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
                   CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
-                  meeting_inputs_erased, erased_for
+                  meeting_inputs_erased, erased_for, taint
                 FROM ask_reply WHERE id = ?
                 """,
             arguments: [copyID, toVersionID, branchedAt, replyID])
@@ -1329,6 +1397,7 @@ enum AskStore {
         try copyMemories(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyInputs(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyCitations(db, from: replyID, to: copyID)
+        try AskSteps.copy(db, from: replyID, to: copyID)
     }
 
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
@@ -1523,11 +1592,22 @@ enum AskStore {
             sources[replyID, default: []].append(source)
         }
         var details: [String: AskReplyDetails] = [:]
+        let steps = try AskSteps.records(
+            db,
+            replyIDs: String.fetchAll(
+                db,
+                sql: """
+                    SELECT ask_step.reply_id FROM ask_step
+                    JOIN ask_reply ON ask_reply.id = ask_step.reply_id
+                    JOIN ask_version ON ask_version.id = ask_reply.version_id
+                    JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                    WHERE ask_turn.conversation_id = ? GROUP BY ask_step.reply_id
+                    """, arguments: [conversationID]))
         for row in try Row.fetchAll(
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items, evidence_dates, erased_for IS NOT NULL AS is_forgotten, (
+                  evidence_items, evidence_dates, erased_for IS NOT NULL AS is_forgotten, taint, (
                     SELECT count(DISTINCT memory_id) FROM ask_reply_memory JOIN memory ON memory.id = ask_reply_memory.version_id
                     WHERE reply_id = ask_reply.id AND kind = 'preference') AS preferences
                 FROM ask_reply
@@ -1553,7 +1633,9 @@ enum AskStore {
                 replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
                 failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
                 memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [],
-                preferences: row["preferences"], isForgotten: row["is_forgotten"])
+                preferences: row["preferences"], isForgotten: row["is_forgotten"], steps: steps[replyID] ?? [],
+                changes: try (steps[replyID] ?? []).filter { $0.state != .read }.map { try AskSteps.change(db, $0) },
+                taint: (row["taint"] as String?).flatMap(TaintLabel.init(rawValue:)))
         }
         return details
     }

@@ -116,7 +116,8 @@ struct NoteDictation {
         openNote(noteID)
     }
 
-    /// Imported remote actions remain unavailable until the shared Offline rollout.
+    /// Nothing in an imported note leaves Halo: its web, mail and other links and its remote images do nothing
+    /// (add-notes-vault O7).
     var importedLinks: LinkOpener {
         var opener = LinkOpener.inert
         opener.isOffline = { true }

@@ -48,8 +48,9 @@ import Testing
             let next = try await store.saveNote(
                 id: plan, base: base, body: "Goals and dates", runs: [], at: try storeInstant("2026-12-01T10:01:00Z"))
             let saved = try #require(try await store.noteRecord(id: plan))
-            #expect(next == NoteBase(versionID: saved.versionID, title: "Plan"))
-            #expect(next.versionID != base.versionID)
+            #expect(next.base == NoteBase(versionID: saved.versionID, title: "Plan"))
+            #expect(next.runs == [])
+            #expect(next.base.versionID != base.versionID)
             #expect(saved.body == "Goals and dates")
 
             // A save from the older base (another view's) is refused and writes nothing.
@@ -68,7 +69,7 @@ import Testing
                 at: try storeInstant("2026-12-01T10:03:00Z"))
             await #expect(throws: StoreError.conflict) {
                 try await store.saveNote(
-                    id: plan, base: next, body: "Goals!", runs: [], at: try storeInstant("2026-12-01T10:04:00Z"))
+                    id: plan, base: next.base, body: "Goals!", runs: [], at: try storeInstant("2026-12-01T10:04:00Z"))
             }
             let renamed = NoteBase(versionID: saved.versionID, title: "Roadmap")
             _ = try await store.saveNote(

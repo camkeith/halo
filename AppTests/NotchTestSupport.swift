@@ -56,7 +56,13 @@ import Testing
 @MainActor final class FakeNotchBar: NotchBarSink {
     var presentations: [FloatingBarStateMap.Presentation] = []
     var presentation: FloatingBarStateMap.Presentation? { presentations.last }
-    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) { presentations.append(presentation) }
+    /// The `meetingOnNotch` flag of each call, in step with `presentations` (add-notch-meetings D6).
+    var meetingOnNotchFlags: [Bool] = []
+    var meetingOnNotch: Bool? { meetingOnNotchFlags.last }
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool) {
+        presentations.append(presentation)
+        meetingOnNotchFlags.append(meetingOnNotch)
+    }
 }
 
 @MainActor final class FakeNotchStatus: NotchStatusSink {
@@ -272,7 +278,18 @@ import Testing
                 return true
             },
             insertNow: { [unowned self] in self.calls.append("insertNow") },
-            cancelDictation: { [unowned self] in self.calls.append("cancelDictation") })
+            cancelDictation: { [unowned self] in self.calls.append("cancelDictation") },
+            openMeeting: { [unowned self] in self.calls.append("openMeeting") },
+            startMeeting: { [unowned self] in self.calls.append("startMeeting") },
+            stopMeeting: { [unowned self] in
+                self.calls.append("stopMeeting")
+                return true
+            },
+            pauseMeeting: { [unowned self] in self.calls.append("pauseMeeting") },
+            resumeMeeting: { [unowned self] in self.calls.append("resumeMeeting") },
+            recordOfferedCall: { [unowned self] pid, app in
+                self.calls.append("recordOfferedCall \(pid.map(String.init) ?? "-") \(app)")
+            })
         var deps = NotchTools.Dependencies(
             actions: actions, settings: settings, cleanup: cleanup, lastTranscript: { [unowned self] in self.last })
         deps.historyOn = { [unowned self] in self.historyOn }
