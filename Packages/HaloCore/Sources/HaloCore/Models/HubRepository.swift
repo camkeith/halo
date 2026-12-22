@@ -16,14 +16,16 @@ public enum HubRepository {
 
     /// The `publisher/model` a person typed or pasted, or nil when it is not one.
     ///
-    /// Spaces around it are trimmed, and a pasted `https://huggingface.co/publisher/model` link is accepted, with a
-    /// trailing `/tree/<ref>`, `/blob/<ref>/<path>` or slash, and any query or fragment, dropped. A link to another
-    /// host is not a repository.
+    /// Spaces around it are trimmed, and a pasted `https://huggingface.co/publisher/model` link is accepted, with or
+    /// without its `https://`; a trailing `/tree/<ref>`, `/blob/<ref>/<path>` or slash, and any query or fragment, are
+    /// dropped. A link to another host is not a repository.
     public static func parse(_ input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard trimmed.contains("://") else { return isValid(trimmed) ? trimmed : nil }
-        guard let parts = URLComponents(string: trimmed), let host = parts.host?.lowercased(),
+        let isBareLink = trimmed.lowercased().hasPrefix("huggingface.co/")
+        guard isBareLink || trimmed.contains("://") else { return isValid(trimmed) ? trimmed : nil }
+        guard let parts = URLComponents(string: isBareLink ? "https://\(trimmed)" : trimmed),
+            let host = parts.host?.lowercased(),
             parts.scheme?.lowercased() == "https" || parts.scheme?.lowercased() == "http",
             host == "huggingface.co", parts.user == nil, parts.password == nil
         else { return nil }

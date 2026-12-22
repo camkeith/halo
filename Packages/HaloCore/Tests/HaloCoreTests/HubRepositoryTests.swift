@@ -61,6 +61,9 @@ import Testing
             HubRepository.parse("https://huggingface.co/example-labs/Example-9B-4bit/?doi=true#files")
                 == "example-labs/Example-9B-4bit")
         #expect(HubRepository.parse("https://HuggingFace.co/example-labs/Example-9B") == "example-labs/Example-9B")
+        // Copied without its scheme, as some browsers show it.
+        #expect(HubRepository.parse("huggingface.co/example-labs/Example-9B/tree/main") == "example-labs/Example-9B")
+        #expect(HubRepository.parse("huggingface.co/example-labs") == nil)
     }
 
     @Test func parseRefusesAnotherHost() {

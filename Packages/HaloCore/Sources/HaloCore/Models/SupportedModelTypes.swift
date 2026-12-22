@@ -43,6 +43,7 @@ public enum SupportedModelTypes {
         "lfm2",
         "lfm2_moe",
         "lfm3",
+        "lille-130m",
         "llama",
         "mamba2",
         "mellum",
