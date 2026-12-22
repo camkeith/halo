@@ -337,6 +337,42 @@ import Testing
         await reopened.close()
     }
 
+    /// Not even the marker fits. No audio is left to read, but nothing remembers the range: the row goes at the audio's
+    /// limit, and the words stay until the zero is repeated.
+    @Test func aZeroWithoutRoomForItsMarkerIsNotSettledAtTheNextOpen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let limit = Date(timeIntervalSinceNow: 86_400)
+        let id = try await finishedHeard(store, seconds: 3, audioExpiresAt: limit)
+        try await heardWords(store, id, [(0, 900, "cloudberry"), (2_000, 2_900, "salmonberry")])
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TRIGGER full_marker BEFORE INSERT ON heard_zero_pending
+                      BEGIN SELECT RAISE(ABORT, 'full'); END;
+                    CREATE TRIGGER full_drop BEFORE DELETE ON recording BEGIN SELECT RAISE(ABORT, 'full'); END;
+                    """)
+        }
+        await #expect(throws: (any Error).self) { try await store.zeroHeard(id: id, samples: 0..<16_000) }
+        #expect(recordingFiles(fixture).isEmpty)
+        #expect(try await markers(store) == 0)
+        try await store.withWrite { try $0.execute(sql: "DROP TRIGGER full_marker; DROP TRIGGER full_drop") }
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await reopened.meeting(id: id)?.recordings.count == 1)
+        await #expect(throws: (any Error).self) { try await audio(reopened, id) }
+        try await reopened.runRetention(at: limit)
+        #expect(try await reopened.meeting(id: id)?.recordings.isEmpty == true)
+        #expect(try await reopened.meetingSegments(id: id).map(\.text) == ["cloudberry", "salmonberry"])
+        try await reopened.zeroHeard(id: id, samples: 0..<16_000)
+        #expect(try await reopened.meetingSegments(id: id).map(\.text) == ["salmonberry"])
+        await reopened.close()
+    }
+
     /// The disk filled up in the middle of a frame, so the piece's journal failed before the late zero came.
     @Test func aZeroAfterAFailedWriteStillSilencesTheFramesThatLanded() async throws {
         try await withStore { fixture, store in
@@ -431,6 +467,26 @@ import Testing
             #expect(try await textHit(store, token: "loganberry") == nil)
             #expect(!contains(Data("loganberry".utf8), in: try await decryptedPages(store)))
             #expect(try await store.meeting(id: id)?.state == .done)
+        }
+    }
+
+    @Test func aZeroTakesTheMemoryMadeFromItsRange() async throws {
+        try await withStore { _, store in
+            let id = try await finishedHeard(store, seconds: 3)
+            try await heardWords(store, id, [(0, 900, "Harbor opens in May"), (2_000, 2_900, "Docks are full")])
+            func remember(_ text: String, from start: Int) async throws -> String {
+                let block = try #require(
+                    try await store.withDatabase {
+                        try String.fetchOne(
+                            $0, sql: "SELECT id FROM transcript_block WHERE start_ms = ?", arguments: [start])
+                    })
+                return try await store.save(text, from: .taken(MemoryItem(.meeting, id: id, blockID: block)))
+            }
+            let gone = try await remember("Harbor opens in May", from: 0)
+            let kept = try await remember("Docks are full", from: 2_000)
+            #expect(Set(try await store.memories().map(\.memoryID)) == [gone, kept])
+            try await store.zeroHeard(id: id, samples: 0..<8_000)
+            #expect(try await store.memories().map(\.memoryID) == [kept])
         }
     }
 
@@ -541,6 +597,90 @@ import Testing
             #expect(try await store.trashRows().isEmpty)
             #expect(try await store.meeting(id: spoken)?.recordings.count == 1)
             #expect(recordingFiles(fixture).count == 3)
+        }
+    }
+
+    @Test func audioNoPassHasReadIsNeverDiscarded() async throws {
+        try await withStore { fixture, store in
+            let waiting = try await finishedHeard(store)
+            let failed = try await finishedHeard(store)
+            try await store.markFinalFailed(id: failed, stoppedMs: 0)
+            // A pass skips a piece whose finish could not move its file, and the next open brings the piece back.
+            let skipped = try await finishedHeard(store)
+            let piece = try #require(try await store.meeting(id: skipped)?.recordings.first?.id)
+            try FileManager.default.moveItem(
+                at: fixture.root.appending(path: "Audio/\(piece).haloaudio"),
+                to: fixture.root.appending(path: "Staging/\(piece).haloaudio"))
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "UPDATE recording SET frame_count = 0, relative_path = ? WHERE id = ?",
+                    arguments: ["Staging/\(piece).haloaudio", piece])
+            }
+            try await heardWords(store, skipped, [])
+            for (id, state) in [(waiting, MeetingState.processing), (failed, .failed), (skipped, .done)] {
+                #expect(try await store.meeting(id: id)?.state == state)
+                #expect(try await store.discardHeard(id: id) == false)
+                #expect(try await store.meeting(id: id)?.recordings.count == 1)
+            }
+            #expect(recordingFiles(fixture).count == 3)
+
+            // The library failed before the first second: nothing to read, so no pass has to come first.
+            let empty = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+            try await store.finishHeard(id: empty, endedAt: Date())
+            #expect(try await store.discardHeard(id: empty))
+            #expect(try await store.meeting(id: empty) == nil)
+        }
+    }
+
+    /// Trash's Delete Now is `deleteTrashedItem`, not `deleteMeetingNow`.
+    @Test func deleteNowFromTrashTakesTheFileAndTheKeyAtOnce() async throws {
+        try await withStore { fixture, store in
+            let id = try await finishedHeard(store, words: "lingonberry")
+            let key = try #require(
+                try await store.withDatabase { try Data.fetchOne($0, sql: "SELECT wrapped_file_key FROM recording") })
+            try await store.trashMeeting(id: id, at: Date())
+            #expect(contains(key, in: try await decryptedPages(store)))
+            #expect(try await store.deleteTrashedItem(id: id, kind: .heard))
+            #expect(recordingFiles(fixture).isEmpty)
+            let pages = try await decryptedPages(store)
+            #expect(!contains(key, in: pages) && !contains(Data("lingonberry".utf8), in: pages))
+        }
+    }
+
+    /// A page that plays a conversation is stopped while its audio is still what the page reads.
+    @Test func playbackStopsBeforeAnythingChanges() async throws {
+        try await withStore { _, store in
+            let database = try #require(await store.pool)
+            @Sendable func rows() -> [String] {
+                let sql = """
+                    SELECT m.id || ' ' || ifnull(m.trashed_at, 'kept') || ' ' || r.id FROM meeting m
+                    JOIN recording r ON r.subject_id = m.id
+                    """
+                return (try? database.read { try String.fetchAll($0, sql: sql) }) ?? []
+            }
+            let calls = Mutex<[(ids: Set<String>?, rows: [String])]>([])
+            await store.setMeetingPlaybackInvalidationHandler { ids in
+                let now = rows()
+                calls.withLock { $0.append((ids, now)) }
+            }
+            func check(trashed: Bool = false, _ change: (String) async throws -> Void) async throws {
+                let id = try await finishedHeard(store)
+                try await heardWords(store, id, [])
+                if trashed { try await store.trashMeeting(id: id, at: Date()) }
+                let before = rows()
+                calls.withLock { $0 = [] }
+                try await change(id)
+                let made = calls.withLock { $0 }
+                #expect(made.map(\.ids) == [[id]])
+                #expect(made.map(\.rows) == [before] && before.count == 1 && rows() != before)
+                _ = try await store.deleteAllHeardNow()
+            }
+            try await check { try await store.zeroHeard(id: $0, samples: 0..<100) }
+            try await check { _ in _ = try await store.trashAllHeard(at: Date()) }
+            try await check { _ in _ = try await store.deleteAllHeardNow() }
+            try await check { _ = try await store.discardHeard(id: $0) }
+            try await check(trashed: true) { _ = try await store.deleteTrashedItem(id: $0, kind: .heard) }
+            await store.setMeetingPlaybackInvalidationHandler(nil)
         }
     }
 

@@ -80,7 +80,8 @@ extension LocalStore {
     }
 
     /// Erases a conversation in which no words were found, with its audio, at once and not through Trash (D7). False,
-    /// and nothing changes, when it has words, is recording, or is no conversation.
+    /// and nothing changes, when it has words, is recording, is no conversation, or has audio that a pass has yet to
+    /// read: all of it before the pass is written, and after it a piece without a frame count, which the pass skipped.
     @discardableResult
     public func discardHeard(id: String) async throws -> Bool {
         try await exclusive {
@@ -88,6 +89,8 @@ extension LocalStore {
                 matching: """
                     \(Self.heardAtRestSQL) AND id = ?
                       AND NOT EXISTS (SELECT 1 FROM transcript_segment WHERE meeting_id = meeting.id)
+                      AND NOT EXISTS (SELECT 1 FROM recording WHERE subject_kind = 'meeting'
+                        AND subject_id = meeting.id AND (meeting.state <> 'done' OR frame_count = 0))
                     """, arguments: [id]) == 1
         }
     }
@@ -264,8 +267,9 @@ extension LocalStore {
     }
 
     /// A zero that failed: the conversation keeps its row and no audio, and loses the words made from the range. When
-    /// even that commit fails (a full disk) the files are unlinked, and the marker, or recovery's missing file, settles
-    /// the rows at the next open.
+    /// even that commit fails (a full disk) the files are unlinked, and the next open settles the rows and the words
+    /// from the marker. If the marker did not fit either, nothing remembers the range: a finished piece's row stays
+    /// until the audio's limit, and words already made from the range stay until the zero is repeated.
     private func dropHeardAudio(id: String, zeroing samples: Range<Int>) async throws {
         closeJournal(Self.journalKey(meetingID: id, track: .me))
         let recordings = (try? await heardRecordings(id: id)) ?? []
