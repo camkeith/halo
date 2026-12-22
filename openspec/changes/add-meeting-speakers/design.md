@@ -239,3 +239,27 @@ The notes chore (`chore/speaker-labels-notes`, after slice 1 merged; task 1.24) 
 - **Characters that may draw nothing** (audit 1, B1, older than the chore). The label check reads a name without its private-use and unassigned characters, U+FFFC and U+1D159, since some draw nothing inside a name: "Speaker\u{F850}2", "Speaker 2\u{FB0F}", "Me\u{0E00}" and "Others\u{181A}" drew pixel for pixel as labels. The name keeps them as typed. A name made only of such characters is refused as drawing nothing, unless one of them is the Apple logo. The label check collapses and trims the spaces again after dropping them, so a space left beside one is no part of the label (audit 2: "Me \u{F850}" drew "Me").
 - **The sheet's size.** `SheetWindowGrowth` fits a presented sheet's window to its content, so it no longer opens taller than its content, and stops at the bottom of the screen, where the rows scroll (`ViewThatFits`) and the buttons stay in view.
 - **Apple's untimed marks.** A run of marks between whitespace is decided whole, by its spacing first: whitespace before and none after opens, after and none before closes (German `„Hallo“`), otherwise the category decides (French `Quoi ?!` stays with the word before, `« bonjour` opens).
+
+## Slices 2 and 3 as built (Lead decisions 2026-12-21)
+
+Decided while building, each with its reason and what would change it:
+
+- **A correction holds at once; only names wait for Save.** The person menu, Same Person As, Separate and Open are one change set each, with their own Undo after the sheet closes. After the first one the sheet's Cancel reads **Close**, since it no longer takes everything back. Staging them until Save would have made one Save several change sets. *Changes it:* people who expect Cancel to undo a link.
+- **A join keeps the name.** "Same Person As" on Jon's row with Speaker 1 chosen joins Speaker 1 into Jon, not the other way: nobody wants the name gone from Jon's lines. Between two named speakers the chosen one shows.
+- **Me moves.** Marking a second speaker as Me takes the mark off the first in the same set. Refusing it (the first version) left no way out when the marked speaker had been joined into another and no longer had a row.
+- **A speaker without lines is left out by the store**, in `meetingSpeakerRecords`, so the sheet, the menus, the labels, citations and Action items agree. New Speaker takes such a speaker again, so Redo brings the same one back and no number is skipped.
+- **A name typed over a person in Trash replaces the link.** Their row reads "Speaker 2" with an open field, and refusing Save there would have been silent. Undo puts the link back.
+- **A person's name follows the name rule when it is read.** People may be called "Me" or "Others"; in a transcript, and from slice 3 in a summary, those words mean something else. Such a person is not offered, cannot be linked, and shows no name if renamed so later.
+- **An Undo out of order** (another window, the journal) keeps a field that no longer fits beside what changed since: a name beside a link, a second Me, a join that would loop, a speaker that is gone. Before, SQLite's checks refused the whole Undo.
+- **Two menus, named for what they move:** "Spoken By" and "Whole Turn Spoken By", both over a line, and the second on the name, so the keyboard reaches both through the Line actions button. A VoiceOver action holds no submenu, so there both open a small sheet.
+- **Back from a person's page goes to People**, as the `.graphIdentity` route does from everywhere.
+- **Undo says when it could not.** A line rewritten by Redo Final Transcript, or a speaker that is gone, posts "This change can't be undone because the transcript changed since."
+- **The prompt changes only for a meeting with speakers.** Every other meeting gets the system prompt it always had, so the measured scores stand without a new run. With speakers it adds the name in front of a line as an owner, and forbids "In the room" and "Speaker" with a number. *Changes it:* task 3.5's run. The checks do not depend on the model: an owner comes from who spoke, never from the reply.
+- **A request that names a person names a speaker** when exactly one speaker has that name: "Jon, could you send it?" gives Jon Park the task. With two Jons it stays "Jon", as it was said.
+- **"Speaker 2 lost two crates"** is kept only when a cited line is Speaker 2's own, since nobody says that label aloud. A summary may hold such a sentence; naming the speaker offers a new one.
+- **Labels in a prompt are cut at 60 characters** and count for the size of a part: every line repeats its label, and a typed name has no limit.
+- **The summary key** adds who says each line only once a meeting has speakers, so no summary written before turns stale.
+- **Ask's index stays as it is, and its passages still say who spoke.** Once a meeting is indexed, search reads the index and not the transcript text of 3.3, so names would have reached Ask only before the backfill. The labels are read with the passage; a citation quotes the words alone. *Changes it:* a measured cost on long passages.
+- **After Forget**, a summary or an answer in Ask that was already written keeps the name, as D7 decided and the Privacy Policy now says for both.
+
+Not verified: spoken VoiceOver, the new snapshots, and the prompt with speakers on a real model (3.5).

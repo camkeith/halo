@@ -51,6 +51,30 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 - **WHEN** the owner moves a turn of Speaker 1 to New Speaker
 - **THEN** that turn reads Speaker 2, can be named, and one Undo brings it back
 
+#### Scenario: Join a speaker without a name
+- **WHEN** the owner chooses Speaker 1 under Same Person As on Jon's row
+- **THEN** the lines of both read Jon, and Speaker 1 stands under Jon's row with Separate
+
+#### Scenario: Me in the room
+- **WHEN** the owner marks Speaker 2 as Me in an in-person meeting where Speaker 1 was marked
+- **THEN** the lines of Speaker 2 read Me, those of Speaker 1 read Speaker 1 again, and one Undo puts both back
+
+#### Scenario: Add a person from the sheet
+- **WHEN** the owner types a name nobody in People has and chooses to add it
+- **THEN** the person is in People and linked to the speaker, and one Undo takes both back
+
+#### Scenario: A person in Trash
+- **WHEN** a linked person is moved to Trash
+- **THEN** the lines read "Speaker N", Restore brings the name back, and a name typed meanwhile replaces the link
+
+#### Scenario: A person called like a label
+- **WHEN** a person in People is called "Me", "Others", "In the room" or "Speaker" with a number
+- **THEN** no speaker can be linked to them, and no line ever shows that name as a speaker's
+
+#### Scenario: An Undo that is no longer possible
+- **WHEN** the owner undoes a moved line after Redo Final Transcript wrote the lines again
+- **THEN** the transcript stays as it is and Halo says that the change cannot be undone
+
 #### Scenario: A name that reads as a label
 - **WHEN** the owner types "Me", "Others", "In the room" or "Speaker 2" (in any case) as a speaker's name, or a name with nothing that shows, and chooses Save
 - **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved, also when the label is typed with private-use or unassigned characters, U+FFFC or U+1D159, which may draw nothing ("Me" then U+F850 draws "Me"); a name in any script or with any accent, such as "Mẹ" or "塚本" with the compatibility ideograph U+FA10, is saved with the characters typed, without normalization
@@ -93,6 +117,14 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 #### Scenario: An unnamed speaker takes a task
 - **WHEN** Speaker 2 says "I'll send the plan"
 - **THEN** the suggested task has no owner
+
+#### Scenario: A name given after the summary
+- **WHEN** a speaker is named, linked, joined or a line is moved after a summary was written
+- **THEN** the page offers to summarize again, and Undo of that change takes the offer back; a summary of a meeting without speakers is not affected
+
+#### Scenario: A question about what a person said
+- **WHEN** the owner asks "What did Jon say about the budget?"
+- **THEN** the passage the model reads has "Jon:" in front of Jon's words, also when it comes from the search index, and a citation quotes the words alone
 
 ### Requirement: People are told
 When separation is on, the reminder at the start of a recording, the first-use page and the copied message SHALL say that Halo tells speakers apart by their voices.

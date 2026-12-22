@@ -146,40 +146,51 @@ Rules for every slice:
 
 ## 2. Slice 2: corrections
 
-- [ ] 2.1 **Store.** In `MeetingSpeakerJournal`: `linkMeetingSpeaker(id:person:at:)`, `setMeetingSpeakerIsMe(id:_:at:)`, `mergeMeetingSpeaker(_:into:at:)`, `moveMeetingLines(segmentIDs:to:at:)`, where the target is a speaker or a new one (next `ordinal`); one call is one change set. Each sets `named_by = 'owner'` where it names, refuses a speaker of another meeting or track, and refuses a merge into a speaker that is itself merged (use its target, followed to the end of its chain, so no join loop can form; cleanup already removes a loop without lines, audit 2026-12-20). Values in the journal are ids, so a person's name is never copied there. Reading a linked person follows a merge in People (`GraphIdentityJournal` state `mergedInto`) to the person that was kept. Moving a line uses kind `meetingLine`; after a Redo the line has a new id and the Undo is kept as "no longer possible".
+- [x] 2.1 **Store.** In `MeetingSpeakerJournal`: `linkMeetingSpeaker(id:person:at:)`, `setMeetingSpeakerIsMe(id:_:at:)`, `mergeMeetingSpeaker(_:into:at:)`, `moveMeetingLines(segmentIDs:to:at:)`, where the target is a speaker or a new one (next `ordinal`); one call is one change set. Each sets `named_by = 'owner'` where it names, refuses a speaker of another meeting or track, and refuses a merge into a speaker that is itself merged (use its target, followed to the end of its chain, so no join loop can form; cleanup already removes a loop without lines, audit 2026-12-20). Values in the journal are ids, so a person's name is never copied there. Reading a linked person follows a merge in People (`GraphIdentityJournal` state `mergedInto`) to the person that was kept. Moving a line uses kind `meetingLine`; after a Redo the line has a new id and the Undo is kept as "no longer possible".
   Undo of a move to a new speaker leaves that speaker without lines; the sheet and the menu do not show such a speaker.
   Verify: store tests for each action with Undo, stale Undo, a new speaker kept after Redo, a merge followed by Redo, two people merged in People (the kept name shows), and a trashed person (label falls back to "Speaker N", and comes back with Restore).
+  Built in `MeetingSpeakerJournal` and `LocalStore+MeetingSpeakers.swift`; `MeetingSpeakerCorrectionTests` has every case above, plus an Undo out of order, a name typed over a person in Trash and a person named like a label (design, "Lead decisions 2026-12-21").
 
-- [ ] 2.2 **Sheet.** Each row gains a person button that lists people from `ownerGraphDirectory` (search field; "Add Jon to People" when a name was typed and nobody matches, through the existing create call) and a menu "Same Person As" with the other speakers. In an in-person meeting the person menu starts with "Me". A joined speaker shows under its target with "Separate".
+- [x] 2.2 **Sheet.** Each row gains a person button that lists people from `ownerGraphDirectory` (search field; "Add Jon to People" when a name was typed and nobody matches, through the existing create call) and a menu "Same Person As" with the other speakers. In an in-person meeting the person menu starts with "Me". A joined speaker shows under its target with "Separate".
   Verify: model tests; keyboard only; VoiceOver reads the choice.
+  `MeetingSpeakerCorrectionViewTests` types, moves down and presses Return in the person menu, and reads the sheet's accessibility tree. Spoken VoiceOver is 6.3's.
 
 - [ ] 2.3 **Move lines.** Context menu on a transcript line: **Spoken By** with every speaker and **New Speaker**. On the speaker's name it moves the whole turn. Both are also VoiceOver actions ("Spoken By" and "Whole Turn Spoken By"). In a meeting with one speaker found, the menu is there too. Undo name "Change Speaker".
   Verify: hosted test: a line and a turn move, one Command-Z brings them back, Redo Final Transcript keeps them.
+  Built, with the store, turn and menu tests passing locally. The hosted test (`MeetingSpeakerCorrectionPageTests`) runs in CI only; tick this when CI is green on it.
 
 - [ ] 2.4 **Person page.** Opening a linked name goes through the existing `.graphIdentity` route: in the sheet, a button "Open Jon". Nothing is added to the graph.
   Verify: hosted test.
+  Built; `MeetingSpeakerCorrectionPageTests` checks the route's call in CI only; tick this when CI is green on it.
 
 - [ ] 2.5 **Snapshots:** `meeting-speakers-sheet-person`, `meeting-speakers-sheet-joined`. Privacy Policy: links to People are stored with the meeting.
   Verify: `make snapshots ONLY=meeting-speakers`, guard 12.
+  Registered, with `meeting-speakers-people` (the person menu, in a window of its own) and `meeting-speakers-spoken-by`; the Privacy Policy and its copy are written and guard 12 passes. Not rendered or looked at yet.
 
-- [ ] 2.6 **Citations across joins** (audit round 3). `TranscriptCitation.speakerID` resolves each cited line's speaker through its joins (`merged_into`, as `MeetingSpeakerNames.resolve` does) before comparing, so a quote whose lines came from two speakers later joined reads the joined speaker's label, not "Others".
+- [x] 2.6 **Citations across joins** (audit round 3). `TranscriptCitation.speakerID` resolves each cited line's speaker through its joins (`merged_into`, as `MeetingSpeakerNames.resolve` does) before comparing, so a quote whose lines came from two speakers later joined reads the joined speaker's label, not "Others".
   Verify: store test: two speakers, a citation over one line of each, join them, the citation's `speakerID` is the joined speaker.
 
 ## 3. Slice 3: names in summaries, tasks and Ask
 
 Start after `feature/engine-qwen4` is merged, because it changes the model the check runs on.
 
-- [ ] 3.1 **Summary input.** `MeetingSummaryTurn.speaker: String?` is the known name, and `speakerLabel: String` the shown label ("Jon", "Speaker 2", "Me"). `MeetingSummarizer.write` fills both from `MeetingSpeakerNames`. Add speakers and their labels to `transcriptKey` in `LocalStore+MeetingSummary.swift`, so that naming someone offers a new summary, as renaming the call does today. Read them in the same transaction as the segments.
+- [x] 3.1 **Summary input.** `MeetingSummaryTurn.speaker: String?` is the known name, and `speakerLabel: String` the shown label ("Jon", "Speaker 2", "Me"). `MeetingSummarizer.write` fills both from `MeetingSpeakerNames`. Add speakers and their labels to `transcriptKey` in `LocalStore+MeetingSummary.swift`, so that naming someone offers a new summary, as renaming the call does today. Read them in the same transaction as the segments.
   Verify: `MeetingSummaryStoreTests`: a rename makes the old input conflict.
+  In `MeetingSpeakerNamesInUseTests`, for a name, a link, a join, a move and a rename in People, each with its Undo; a meeting without speakers keeps the key it had, so no stored summary turns stale.
 
-- [ ] 3.2 **Prompt and checks.** `MeetingSummaryPrompt.transcript` and `reviewMessages` print `speakerLabel`. The owner rule becomes: never "Others" and never "Speaker" with a number. In `MeetingCommitments`, `Party.others` becomes `.others(id: String?, name: String?)`, so two unnamed speakers are two people. Add one `MeetingSummaryTurn.party` and use it in every place that reads `track` for a person (lines 191, 241, 278, 309, 595, 757 and 781 and `isSpeakerName`; search for `track ==` again). It is `.me` only for the Me track of a call or a speaker marked as Me. In an in-person meeting with speakers, the Me track is not "Me". `subject` and `agent` (lines 695 and 730) also accept the shown labels. `MeetingSummaryCheck` (line 94) takes the owner from it, and `isSpeakerName` compares with the cited turn's own speaker. An owner "Speaker 2" from the model is dropped.
-  Verify: unit tests: two others, each takes a task; Jon asks and Speaker 2 accepts (no owner); Speaker 2 asks and Speaker 3 accepts (no owner, and not read as one person); in a room Jon's promise is Jon's and never Me; without speakers every result is as today; same first name twice. Then the opt-in `MeetingSummaryEvalTests` on the installed model: no score lower than before. That run needs the GPU.
+- [x] 3.2 **Prompt and checks.** `MeetingSummaryPrompt.transcript` and `reviewMessages` print `speakerLabel`. The owner rule becomes: never "Others" and never "Speaker" with a number. In `MeetingCommitments`, `Party.others` becomes `.others(id: String?, name: String?)`, so two unnamed speakers are two people. Add one `MeetingSummaryTurn.party` and use it in every place that reads `track` for a person (lines 191, 241, 278, 309, 595, 757 and 781 and `isSpeakerName`; search for `track ==` again). It is `.me` only for the Me track of a call or a speaker marked as Me. In an in-person meeting with speakers, the Me track is not "Me". `subject` and `agent` (lines 695 and 730) also accept the shown labels. `MeetingSummaryCheck` (line 94) takes the owner from it, and `isSpeakerName` compares with the cited turn's own speaker. An owner "Speaker 2" from the model is dropped.
+  Verify: unit tests: two others, each takes a task; Jon asks and Speaker 2 accepts (no owner); Speaker 2 asks and Speaker 3 accepts (no owner, and not read as one person); in a room Jon's promise is Jon's and never Me; without speakers every result is as today; same first name twice.
+  `MeetingSummarySpeakerTests` has every case above; the 77 earlier summary tests pass unchanged apart from how they name the call. The run on the installed model moved to 3.5.
 
 - [ ] 3.3 **Ask.** (Citations and the task list moved to task 1.17.) `AskMeetingTranscript` carries the speakers, and `AskRetriever.meetingText` breaks and labels turns by display id. Its taint rule stays. `RetrievalMeetingProjection` stays as it is, because its windows hold no label and changing them would rebuild every index.
   Verify: `AskRetriever` tests: "What did Jon say about the budget?" gets a passage with "Jon:"; a joined speaker has one label.
+  Built as `AskMeetingTranscript.labelledText`. An indexed passage gets the labels too, when it is read (`RetrievalPassage.labelledText`); the index is unchanged. `MeetingSpeakerNamesInUseTests` passes locally; the `AskRetriever` test runs in CI only; tick this when CI is green on it.
 
 - [ ] 3.4 **Snapshots:** re-render `meeting-summary*` and `meeting-action-items` with a named speaker.
   Verify: looked at in light and dark.
+  The fixtures name Jon and Speaker 1. Not rendered or looked at yet.
+
+- [ ] 3.5 **Measure the prompt with speakers.** `MeetingSummaryEvalTests` on the installed model, and the same meetings with their people told apart and named: no score lower than before. A meeting without speakers gets the system prompt it always had, word for word, so its scores stand. Needs the GPU and an idle Mac.
 
 ## 4. Slice 4: recognize people in later meetings
 
