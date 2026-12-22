@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloNotes
 import HaloUI
 
 /// One open note (add-notes-editor D7, D8, D15): the editor's text, its pending save and its provenance. It commits
@@ -277,7 +278,7 @@ import HaloUI
         let task = Task { [weak self] in
             defer { self?.inFlight = nil }
             do {
-                let next: NoteBase
+                let next: SavedNote
                 do {
                     next = try await store.saveNote(id: id, base: base, body: body, runs: runs, at: instant)
                 } catch StoreError.conflict {
@@ -286,8 +287,9 @@ import HaloUI
                     guard let moved = try await self?.movedBase() else { throw StoreError.conflict }
                     next = try await store.saveNote(id: id, base: moved, body: body, runs: runs, at: instant)
                 }
-                self?.base = next
+                self?.base = next.base
                 self?.saved(generation, body: body, runs: editorRuns)
+                self?.adopt(next.runs.map(Self.editorRun), sent: editorRuns, body: body)
                 self?.refreshMirrors()
                 self?.didSave?()
                 return true
@@ -312,6 +314,63 @@ import HaloUI
         savedGeneration = max(savedGeneration, generation)
         savedBody = body
         savedRuns = runs
+    }
+
+    /// The runs the store keeps for `body`, which can be higher than the editor sent where the save left a labelled
+    /// line whole (add-change-journal D5). The editor shows the raised labels, so its next save sends them and a raised
+    /// label stays raised. Units edited since the save keep the editor's labels; text edited since is mapped by the
+    /// one smallest edit, and a unit inside it is left as it is.
+    private func adopt(_ stored: [EditorTaintRun], sent: [EditorTaintRun], body: String) {
+        savedRuns = stored
+        guard stored != sent else { return }
+        let length = body.utf16.count
+        let raised = Self.labels(stored, count: length)
+        let before = Self.labels(sent, count: length)
+        let current = view.string
+        var labels = Self.labels(view.taintRuns, count: current.utf16.count)
+        let change = TextChange.difference(from: body, to: current)
+        var changed = false
+        for index in raised.indices where Self.rank(raised[index]) > Self.rank(before[index]) {
+            var mapped: Int? = index
+            if let change {
+                let end = change.range.location + change.range.length
+                let delta = change.replacement.utf16.count - change.range.length
+                mapped = index < change.range.location ? index : index >= end ? index + delta : nil
+            }
+            guard let mapped, labels.indices.contains(mapped), Self.rank(labels[mapped]) < Self.rank(raised[index])
+            else { continue }
+            labels[mapped] = raised[index]
+            changed = true
+        }
+        if changed { view.reload(current, runs: Self.runs(labels)) }
+    }
+
+    private static func labels(_ runs: [EditorTaintRun], count: Int) -> [EditorTaint] {
+        var labels = Array(repeating: EditorTaint.firstParty, count: count)
+        for run in runs where run.start >= 0 && run.end <= count {
+            for index in run.start..<run.end { labels[index] = run.label }
+        }
+        return labels
+    }
+
+    private static func runs(_ labels: [EditorTaint]) -> [EditorTaintRun] {
+        var runs: [EditorTaintRun] = []
+        for (index, label) in labels.enumerated() where label != .firstParty {
+            if let last = runs.last, last.end == index, last.label == label {
+                runs[runs.count - 1].end = index + 1
+            } else {
+                runs.append(EditorTaintRun(start: index, end: index + 1, label: label))
+            }
+        }
+        return runs
+    }
+
+    private static func rank(_ label: EditorTaint) -> Int {
+        switch label {
+        case .firstParty: 0
+        case .mixed: 1
+        case .thirdParty: 2
+        }
     }
 
     private struct WeakTextView {

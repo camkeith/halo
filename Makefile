@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog llm-latency site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check agent-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
@@ -286,6 +286,11 @@ g0-check:
 # The Touchstone contrast checker's own fixture suite; no app, no network (add-design-contrast-check).
 design-contrast-check:
 	$(PYTHON) -I Scripts/design-contrast/test_check.py
+
+# The agent eval files: counts, unique ids, and every named item, folder and heading; no model (add-agent-tools 1.23).
+agent-check:
+	$(PYTHON) -I Evals/agent/check.py selftest
+	$(PYTHON) -I Evals/agent/check.py
 
 # Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
 # build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.

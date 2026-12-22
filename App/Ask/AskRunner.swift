@@ -114,7 +114,7 @@ actor AskRunner: AskQuitWork {
         let refused: RefusedFollowUp?
     }
 
-    private struct WebWork {
+    struct WebWork {
         let producer: Task<Void, Never>
         let finish: @Sendable () -> Void
 
@@ -124,7 +124,7 @@ actor AskRunner: AskQuitWork {
         }
     }
 
-    private struct Run {
+    struct Run {
         let versionID: String
         let requestID = UUID()
         let model: Model?
@@ -156,9 +156,11 @@ actor AskRunner: AskQuitWork {
         var retry: Task<Bool, Never>?
     }
 
-    private let store: LocalStore
+    let store: LocalStore
     private let service: any AskStreamingService
-    private let retriever: AskRetriever
+    let retriever: AskRetriever
+    /// The tools' side of the app (add-agent-tools D3); nil gives no tools.
+    let agent: Agent?
     nonisolated let webSearch: AskWebSearch?
     private let appendTurn: AppendTurn
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
@@ -170,7 +172,7 @@ actor AskRunner: AskQuitWork {
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var modelWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
-    private var runs: [String: Run] = [:] {
+    var runs: [String: Run] = [:] {
         didSet { updateWorkBeforeQuit() }
     }
     private var unwrittenReplies: [String: UnwrittenReply] = [:] {
@@ -203,8 +205,10 @@ actor AskRunner: AskQuitWork {
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         memory: MemorySwitch = MemorySwitch(),
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
-        replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+        replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        agent: Agent? = nil
     ) {
+        self.agent = agent
         self.store = store
         self.service = service
         self.webSearch = webSearch
@@ -348,7 +352,7 @@ actor AskRunner: AskQuitWork {
         if observers[chatID]?.isEmpty == true { observers[chatID] = nil }
     }
 
-    private func publishPreview(in chatID: String) {
+    func publishPreview(in chatID: String) {
         guard let sinks = observers[chatID] else { return }
         let state = update(in: chatID)
         for sink in sinks.values { sink.yield(state) }
@@ -913,6 +917,8 @@ actor AskRunner: AskQuitWork {
         var firstToken: Int?
         var finalText: String?
         var groundedReply: SessionWebReply?
+        /// Set when tools ran: the highest label of what the answer read (add-agent-tools D6).
+        var replyTaint: TaintLabel?
         let noSnapshotPassages = "I couldn’t find indexed passages for that time in the selected notes and meetings."
         let liveWeb = runs[chatID]?.liveWeb
         var liveSources: [LiveWebSource] = []
@@ -979,19 +985,30 @@ actor AskRunner: AskQuitWork {
                     result.snapshot == nil
                     ? Array(thread.selectedPath().prefix { $0.id != version.id }) : []
                 let turns = Self.earlierTurns(earlier)
-                func prompt(_ passages: [AskPrompt.Passage]) -> AskPrompt.Result {
+                // No tools beside a live web search or for an "as of" question (add-agent-tools D3).
+                let tools = liveWeb == nil && result.snapshot == nil ? agentTools(for: model.id) : nil
+                let changed = tools == nil ? [] : try await changedItems(in: earlier)
+                let promptTools = tools.map { tools in
+                    AskPrompt.Tools(
+                        rules: AgentRules.text(
+                            changes: tools.contains { AgentToolName(rawValue: $0.name)?.changes == true }),
+                        listTokens: AgentTools.promptTokens(tools), changed: changed.map(\.item))
+                }
+                func prompt(_ passages: [AskPrompt.Passage], withTools: Bool = true) -> AskPrompt.Result {
                     AskPrompt.build(
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
-                        passages: passages, contextTokens: model.contextTokens)
+                        passages: passages, tools: withTools ? promptTools : nil, contextTokens: model.contextTokens)
                 }
                 func remembering(
-                    _ passages: [AskPrompt.Passage], _ facts: [AskPrompt.Passage], _ memory: AskPrompt.Memory?
+                    _ passages: [AskPrompt.Passage], _ facts: [AskPrompt.Passage], _ memory: AskPrompt.Memory?,
+                    withTools: Bool = true
                 ) -> AskPrompt.Remembering {
-                    guard var memory else { return .init(result: prompt(passages)) }
+                    guard var memory else { return .init(result: prompt(passages, withTools: withTools)) }
                     memory.facts = facts
                     return AskPrompt.build(
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
-                        passages: passages, memory: memory, contextTokens: model.contextTokens)
+                        passages: passages, memory: memory, tools: withTools ? promptTools : nil,
+                        contextTokens: model.contextTokens)
                 }
                 if model.waitUntilReady != nil, case .tooLong = prompt(result.passages) {
                     failure = .tooLong
@@ -1089,6 +1106,18 @@ actor AskRunner: AskQuitWork {
                                 id: requestID ?? run.requestID, role: .agent, messages: webEvidence.messages,
                                 maxTokens: AskPrompt.replyTokens)
                             request.expectedModelID = model.id
+                            // The same prompt without tools, for a model whose template has no tool dialect. It holds
+                            // the passages and facts of the prompt with tools, so their numbers stay the same.
+                            var plain = request
+                            if tools != nil,
+                                case .ready(let messages, _, _) = remembering(
+                                    Array(passages.prefix(passageNumbers.count)),
+                                    Array(facts.prefix(built.facts).map(\.1)),
+                                    recalled?.memory, withTools: false
+                                ).result
+                            {
+                                plain.messages = messages
+                            }
                             if let liveWeb, !webEvidence.admittedIndices.isEmpty {
                                 let output = try await groundedResult(request, liveWeb: liveWeb, in: chatID)
                                 guard output.finish != .cancelled, output.stats.modelID == model.id else {
@@ -1101,7 +1130,25 @@ actor AskRunner: AskQuitWork {
                                     citations: webEvidence.admittedIndices.map { liveSources[$0].citation })
                                 state = .searchOnly
                             } else {
-                                let output = try await stream(request, chatID: chatID, replyID: replyID)
+                                let output: LLMResult
+                                if let tools {
+                                    let reader = AgentReader(
+                                        store: store, retriever: retriever, scope: version.lookIn, replyID: replyID,
+                                        chatID: chatID, now: version.sentAt, calendar: calendar)
+                                    let opened = TaintLabel.highest(
+                                        [result.taint, result.attachments.isEmpty ? .firstParty : .thirdParty])
+                                    let agentRun = AgentRun(
+                                        passages: allowedSources.sorted { $0.number < $1.number }.map(Self.agentSource),
+                                        changed: changed.map(\.source), outside: opened != .firstParty)
+                                    let ran = try await streamWithTools(
+                                        request, plain: plain, tools: tools, run: agentRun, reader: reader,
+                                        chatID: chatID, replyID: replyID)
+                                    output = ran.output
+                                    allowedSources += ran.sources
+                                    if ran.usedTools { replyTaint = .highest([opened, ran.label]) }
+                                } else {
+                                    output = try await stream(request, chatID: chatID, replyID: replyID)
+                                }
                                 if output.finish == .cancelled {
                                     failure = .serviceQuit
                                 } else {
@@ -1174,13 +1221,14 @@ actor AskRunner: AskQuitWork {
         // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
         let store = self.store
         let save: @Sendable (AskSearchOnlyCommit?) async throws -> Void = {
-            [state, modelID, failure, memoryRefusal, refreshedEvidence, beforeSavingReply] approvingCommit in
+            [state, modelID, failure, memoryRefusal, refreshedEvidence, beforeSavingReply, replyTaint] approvingCommit
+            in
             try await beforeSavingReply(.finish)
             try await store.finishReply(
                 id: replyID, state: state, text: text, modelID: modelID,
                 durationMs: savedDuration,
                 sources: sources, failure: failure?.rawValue, memoryRefusal: memoryRefusal,
-                evidence: refreshedEvidence, approvingSearchOnlyCommit: approvingCommit, at: .now)
+                evidence: refreshedEvidence, approvingSearchOnlyCommit: approvingCommit, taint: replyTaint, at: .now)
         }
         do {
             let approvingCommit: AskSearchOnlyCommit?
@@ -1404,7 +1452,7 @@ actor AskRunner: AskQuitWork {
         case result(LLMResult)
     }
 
-    private func stream(_ request: LLMRequest, chatID: String, replyID: String) async throws -> LLMResult {
+    func stream(_ request: LLMRequest, chatID: String, replyID: String) async throws -> LLMResult {
         let (events, sink) = AsyncThrowingStream<StreamMessage, Error>.makeStream()
         // A structured child must be joined even when its RPC doesn't respond to task cancellation.
         // This producer owns no runner state; closing the local stream retires its only output route.
@@ -1492,7 +1540,7 @@ actor AskRunner: AskQuitWork {
         return numbers.compactMap { number in sources.first { $0.number == number } }
     }
 
-    private func log(_ line: String) {
+    func log(_ line: String) {
         HaloLog.llm.notice("\(line, privacy: .public)")
     }
 }

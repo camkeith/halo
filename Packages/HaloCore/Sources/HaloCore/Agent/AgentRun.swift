@@ -122,5 +122,6 @@ public struct AgentRun: Equatable, Sendable {
 extension AgentCallError {
     /// For a call that was cut off, malformed, or beside other text, where it could be a quotation.
     public static let unreadable = AgentCallError(
-        "the call could not be read, so nothing was done. Write only the call again, and write a long text in parts.")
+        "the call could not be read, so nothing was done. Write only the call again, and write a long text in parts. "
+            + "A note cannot hold the marks that begin a tool call or a function, so such text cannot be written.")
 }

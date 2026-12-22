@@ -271,4 +271,27 @@ report keychainNames "$(
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
 
+# 22. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
+#     `stepWrite` is named only where it is declared and set (AskStep.swift) and where the write hook reads it
+#     (LocalStore.swift), so no other write can mark itself as Halo's. A write outside `write`'s transaction cannot be
+#     marked, so the library's pool writes only in `write` (the hook itself), `writeWithoutStep` (its
+#     `writeWithoutTransaction`, which refuses while a step is open), `truncateCheckpoint` (a WAL checkpoint, no rows)
+#     and `publishVaultExport` (checks the export generation while files are renamed); `pool.write`,
+#     `writeWithoutTransaction` and `barrierWriteWithoutTransaction` anywhere else bypass the hook. The shipping
+#     snapshot's own queue is not the library's pool.
+report stepWriteConfinement "$(
+    grep -rnw --include='*.swift' --exclude-dir=.build 'stepWrite' App Services Packages AppTests Tools 2>/dev/null \
+        | grep -v '^Packages/HaloData/Sources/HaloData/AskStep\.swift:' \
+        | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:'
+    grep -rn --include='*.swift' --exclude-dir=.build 'writeWithoutTransaction' Packages/HaloData/Sources 2>/dev/null \
+        | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:.*pool\.writeWithoutTransaction(updates)' \
+        | grep -v '^Packages/HaloData/Sources/HaloData/ShippingDatabaseSnapshot\.swift:.*queue\.writeWithoutTransaction'
+    grep -rn --include='*.swift' --exclude-dir=.build --exclude-dir=Tests --exclude-dir=Vendor 'barrierWriteWithoutTransaction' App Packages \
+        2>/dev/null \
+        | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:[0-9]*:            return try await pool\.barrierWriteWithoutTransaction { db in$'
+    grep -rnE --include='*.swift' --exclude-dir=.build --exclude-dir=Tests --exclude-dir=Vendor '\bpool[!?]?\.write\b' App Packages 2>/dev/null \
+        | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:[0-9]*:        return try await pool\.write { db in$' \
+        | grep -v '^Packages/HaloData/Sources/HaloData/VaultExportGeneration\.swift:[0-9]*:                try await pool\.write { db in$'
+)"
+
 exit $failed

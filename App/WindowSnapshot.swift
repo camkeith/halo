@@ -658,6 +658,7 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-memory", { S.askMemoryWindow() }),
             ("ask-settings-memory-delete-all", { S.askMemoryWindow(going: true) }),
+            ("ask-settings-changes-off", { S.askChangesOffWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-search", { S.modelsSearchWindow(nil) }),
