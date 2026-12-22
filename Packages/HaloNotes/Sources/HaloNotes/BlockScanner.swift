@@ -15,10 +15,13 @@ public enum BlockScanner {
         /// The fence character, a backtick or a tilde.
         public var marker: Character
         public var length: Int
+        /// The opening line's indent in columns: more than three only inside a list item.
+        public var indent: Int
 
-        public init(marker: Character, length: Int) {
+        public init(marker: Character, length: Int, indent: Int = 0) {
             self.marker = marker
             self.length = length
+            self.indent = indent
         }
     }
 
@@ -352,7 +355,10 @@ public enum BlockScanner {
         let nested = state.container == .list
         if indent >= 4 {
             if nested, listMarkerEnd(text, first, line.end) != nil { return .listItem(ordered: isOrdered(text, first)) }
-            if nested, let fence = fence(text, first, line.end) { return .fenceOpen(fence) }
+            if nested, var fence = fence(text, first, line.end) {
+                fence.indent = indent
+                return .fenceOpen(fence)
+            }
             return .indented
         }
         guard first < line.end else { return .text }
@@ -412,7 +418,9 @@ public enum BlockScanner {
 
     static func isFenceClose<T: UTF16Text>(_ text: T, _ line: Line, _ fence: Fence) -> Bool {
         let (indent, first) = text.indentation(line.start, line.end)
-        guard indent < 4 else { return false }
+        // A closing fence sits at most three columns past its block's edge, which the opening line's indent stands
+        // for inside a list item.
+        guard indent < fence.indent + 4 else { return false }
         let unit: UInt16 = fence.marker == "`" ? Unit.backtick : Unit.tilde
         var index = first
         while index < line.end, text[index] == unit { index += 1 }

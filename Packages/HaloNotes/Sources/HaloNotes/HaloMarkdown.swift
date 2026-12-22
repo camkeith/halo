@@ -21,6 +21,8 @@ public enum HaloMarkdown {
         var range: NSRange
         /// 0 at the note's top level; more inside a quote, callout or list item.
         var depth: Int
+        /// The code or the raw HTML, without the indent and markers of what holds it.
+        var content: String
         /// Raw HTML only: its line count, from its raw text. cmark ends an HTML block in a container a line
         /// short when the block holds a blank line, so `range` alone can miss its last line.
         var lineCount: Int?
@@ -221,7 +223,7 @@ private struct Parser {
             for child in quote.children { visitBlock(child, depth: depth + 1) }
         case let code as CodeBlock:
             if let full = self.range(code) { exclusions.append(full) }
-            verbatim.append(HaloMarkdown.VerbatimBlock(isHTML: false, range: range, depth: depth))
+            verbatim.append(HaloMarkdown.VerbatimBlock(isHTML: false, range: range, depth: depth, content: code.code))
             let fenced = units[range.location] == Unit.backtick || units[range.location] == Unit.tilde
             if depth == 0 { blocks.append(Block(kind: .codeBlock(fenced: fenced), range: range, depth: 0)) }
         case is Markdown.Table:
@@ -233,7 +235,8 @@ private struct Parser {
             let raw = html.rawHTML
             let lineCount = raw.utf8.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } + (raw.utf8.last == 0x0A ? 0 : 1)
             verbatim.append(
-                HaloMarkdown.VerbatimBlock(isHTML: true, range: range, depth: depth, lineCount: lineCount))
+                HaloMarkdown.VerbatimBlock(
+                    isHTML: true, range: range, depth: depth, content: raw, lineCount: lineCount))
             if depth == 0 { blocks.append(Block(kind: .html, range: range, depth: 0)) }
         default:
             for child in markup.children { visitBlock(child, depth: depth + 1) }

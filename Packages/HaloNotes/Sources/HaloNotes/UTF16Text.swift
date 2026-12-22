@@ -114,6 +114,14 @@ extension UTF16Text {
         return (columns, index)
     }
 
+    /// The width in columns of the units from `start`, a line's start, to `end`: a tab advances to the next multiple
+    /// of 4 and any other unit counts as one.
+    func columns(_ start: Int, _ end: Int) -> Int {
+        var columns = 0
+        for index in start..<end { columns += self[index] == Unit.tab ? 4 - columns % 4 : 1 }
+        return columns
+    }
+
     func string(_ range: NSRange) -> String {
         var units: [UInt16] = []
         units.reserveCapacity(range.length)

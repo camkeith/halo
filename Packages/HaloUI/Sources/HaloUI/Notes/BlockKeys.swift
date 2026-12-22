@@ -62,9 +62,9 @@ extension HaloTextView {
             return "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block."
         case .unevenIndent?:
             return "Halo keeps lines indented with a tab as you wrote them, so it doesn't change this block."
-        case .quotedItem?:
-            return
-                "Halo keeps the lines under a list item in a quote as you wrote them, so it doesn't change this block."
+        case .innerItem?:
+            return "Halo keeps the lines under an item in a quote or list as you wrote them, "
+                + "so it doesn't change this block."
         case nil: return nil
         }
     }

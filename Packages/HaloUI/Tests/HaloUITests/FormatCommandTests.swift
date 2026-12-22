@@ -296,12 +296,18 @@ import Testing
         // Code inside a quote, callout or list, and HTML that runs past a blank line or sits in a quote, say why too.
         let nestedCode = "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block."
         let html = "Halo keeps HTML as you wrote it, so it doesn't change this block."
+        let tab = "Halo keeps lines indented with a tab as you wrote them, so it doesn't change this block."
+        let inner =
+            "Halo keeps the lines under an item in a quote or list as you wrote them, so it doesn't change this block."
         for (note, offset, why) in [
             ("> ```\n> x\n> ```\n\nAfter", 8, nestedCode),
             ("> [!tip]\n> ```\n> a\n> ```\n\nAfter", 2, nestedCode),
             ("> - ```\n>   x\n>   ```\n\nAfter", 11, nestedCode),
             ("<pre>\na\n\nb\n</pre>\n\nAfter", 9, html),
             ("> <pre>\n> a\n>\n> b\n> </pre>\n\nAfter", 20, html),
+            ("- a\n  \tmore\n\nAfter", 2, tab),
+            ("> - a\n>\n>   more\n\nAfter", 4, inner),
+            ("- - a\n\n    more\n\nAfter", 4, inner),
         ] {
             let other = EditorHarness(text: note)
             other.textView.setSelectedRange(NSRange(location: offset, length: 0))

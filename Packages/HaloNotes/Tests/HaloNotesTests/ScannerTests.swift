@@ -8,6 +8,19 @@ import Testing
         blocks.map { (text as NSString).substring(with: $0.range) }
     }
 
+    /// A fence four columns or more deep in a list closes on a line as deep, so the words after it are not code.
+    @Test func fenceDeepInAListCloses() {
+        for head in ["10. a\n\n", "- a\n  - b\n\n"] {
+            let blocks = BlockScanner.scanAll((head + "    ```\n        ```\n    x\n    ```\n\nAfter") as NSString)
+            #expect(blocks.last?.kind == .paragraph, "\(head)")
+            #expect(blocks.dropLast().last?.kind == .codeBlock(fenced: true), "\(head)")
+            #expect(blocks.last?.entryState.fence == nil, "\(head)")
+        }
+        // At the top level a line four columns deep still closes nothing.
+        let open = BlockScanner.scanAll("```\nx\n    ```\n\nAfter" as NSString)
+        #expect(open.last?.kind == .codeBlock(fenced: true))
+    }
+
     @Test func fenceOpenAndCloseState() throws {
         let text = "Intro\n\n```swift\nlet x = 1\n\nlet y = 2\n```\n\nAfter"
         let blocks = BlockScanner.scanAll(text as NSString)
