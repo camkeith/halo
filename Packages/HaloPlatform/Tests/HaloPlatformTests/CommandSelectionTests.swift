@@ -195,11 +195,11 @@ import Testing
         for text in ["", "  \n\t"] {
             ax.setSelection(
                 SelectionRead(text: text, range: 4..<(4 + text.utf16.count), bounds: nil), token: Self.field)
-            guard case .empty(let target) = await read(Self.mail, ax) else {
+            guard case .empty(let proof) = await read(Self.mail, ax) else {
                 Issue.record("not empty: \(text.debugDescription)")
                 continue
             }
-            #expect(target.app == Self.mail)
+            #expect(proof.target.app == Self.mail && proof.text == text && proof.range?.lowerBound == 4)
         }
         ax.setSelection(SelectionRead(text: "", isTooLong: true, range: 0..<70_000, bounds: nil), token: Self.field)
         #expect(await read(Self.mail, ax) == .refused(.tooLong))
@@ -291,6 +291,70 @@ import Testing
         ax.setFocus(Self.element(subrole: "AXSecureTextField"))
         #expect(await recheck(proof, ax) == nil)
         #expect(ax.textReads == 1)
+    }
+
+    // MARK: Before inserting a draft (slice 3)
+
+    private func emptyProof(_ ax: FakeSelectionAX, app: FrontmostApp = mail) async throws -> CommandSelection.Proof {
+        guard case .empty(let proof) = await read(app, ax) else { throw CancellationError() }
+        return proof
+    }
+
+    private func caret(
+        _ proof: CommandSelection.Proof, _ ax: FakeSelectionAX, app: FrontmostApp? = mail, allowed: Bool = true
+    ) async -> CommandSelection.Proof? {
+        await CommandSelection.caret(
+            proof, app: app, accessibility: ax, typingAllowed: { _ in allowed }, ownWindow: Self.own)
+    }
+
+    private static func cursor(at location: Int) -> SelectionRead {
+        SelectionRead(text: "", range: location..<location, bounds: nil)
+    }
+
+    /// The draft goes where the cursor is now, and Undo must look there, not where the command began.
+    @Test func aDraftFollowsTheCursorInItsField() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.cursor(at: 4), token: Self.field)
+        let proof = try await emptyProof(ax)
+        ax.setSelection(Self.cursor(at: 9), token: Self.field)
+        let fresh = try #require(await caret(proof, ax))
+        #expect(fresh.range == 9..<9 && fresh.target.element?.token == Self.field)
+        #expect(ax.calls == ["focus", "selection", "focus", "selection"])
+    }
+
+    /// A draft never replaces text: something selected meanwhile, a selection too long to read, or one that cannot be
+    /// read any more all stop it.
+    @Test func aDraftNeverGoesOverSelectedText() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.cursor(at: 4), token: Self.field)
+        let proof = try await emptyProof(ax)
+        for read in [Self.message, SelectionRead(text: "", isTooLong: true, range: 0..<70_000, bounds: nil), nil] {
+            ax.setSelection(read, token: Self.field)
+            #expect(await caret(proof, ax) == nil)
+        }
+        // Spaces are not text, and the proof holds them so that Undo puts them back.
+        ax.setSelection(SelectionRead(text: "  ", range: 4..<6, bounds: nil), token: Self.field)
+        #expect(await caret(proof, ax)?.text == "  ")
+    }
+
+    @Test func aDraftStaysInItsAppAndField() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.cursor(at: 4), token: Self.field)
+        let proof = try await emptyProof(ax)
+        #expect(await caret(proof, ax, app: Self.safari) == nil)
+        #expect(await caret(proof, ax, app: nil) == nil)
+        #expect(await caret(proof, ax, allowed: false) == nil)
+        let reads = ax.textReads
+        let other = ElementToken(rawValue: 11)
+        ax.setFocus(Self.element(other))
+        ax.setSelection(Self.cursor(at: 0), token: other)
+        #expect(await caret(proof, ax) == nil)
+        ax.setFocus(Self.element(subrole: "AXSecureTextField"))
+        #expect(await caret(proof, ax) == nil)
+        #expect(ax.textReads == reads)
     }
 
     // MARK: Undo

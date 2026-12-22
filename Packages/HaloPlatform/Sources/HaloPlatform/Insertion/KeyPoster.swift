@@ -3,7 +3,7 @@ import CoreGraphics
 import Dispatch
 
 /// Posts Halo's key events to one process (add-dictation design.md D8, paste steps 4 and 5,
-/// and "Typing"). An actor on its own serial queue (D2): the 4 ms gaps and the 5 ms modifier
+/// and "Typing"; one Delete for a voice command's Undo). An actor on its own serial queue (D2): the 4 ms gaps and the 5 ms modifier
 /// polls block that queue, never the cooperative pool or the main thread. Events come from a
 /// `.privateState` source, carry explicit flags and Halo's marker (`TapFilter.marker`), and go
 /// to the target with `CGEventPostToPid`, never to the HID or session tap (but see `livePost`).
@@ -69,6 +69,17 @@ public actor KeyPoster {
         return true
     }
 
+    /// One press of the Delete key, 4 ms long, to `pid`: it deletes what is selected there. False, and nothing is
+    /// posted, when `proceed` is false at the start of this call.
+    public func pressDelete(to pid: pid_t, proceed: @escaping @Sendable () -> Bool = { true }) -> Bool {
+        guard proceed() else { return false }
+        for (index, event) in Self.deleteEvents().enumerated() {
+            if index > 0 { usleep(Self.gapMicroseconds) }
+            post(event, pid)
+        }
+        return true
+    }
+
     /// The text as Unicode key events in `UnicodeTyper` chunks, 4 ms apart, to `pid`. False,
     /// and nothing is posted, when `proceed` is false at the start of this call.
     public func type(_ text: String, to pid: pid_t, proceed: @escaping @Sendable () -> Bool = { true }) -> Bool {
@@ -91,6 +102,15 @@ public actor KeyPoster {
         return steps.compactMap { key, down, flags in
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { return nil }
             return marked(event, flags: flags)
+        }
+    }
+
+    /// Pure: Delete down and up, with no flags.
+    public static func deleteEvents() -> [CGEvent] {
+        let source = makeSource()
+        return [true, false].compactMap { down in
+            CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: down)
+                .map { marked($0, flags: []) }
         }
     }
 

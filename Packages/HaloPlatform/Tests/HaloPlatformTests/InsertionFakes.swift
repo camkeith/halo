@@ -83,6 +83,10 @@ final class World: AccessibilityClient {
         var onModifierPoll: (@Sendable () -> Void)?
         /// Keyed text a `late` target has not shown yet.
         var latePending: String?
+        /// UTF-16 units selected right before the caret: what a Delete key removes.
+        var selected = 0
+        /// A Delete a `late` target has not shown yet.
+        var lateDelete = false
     }
 
     private struct WriteHold: Sendable {
@@ -121,7 +125,7 @@ final class World: AccessibilityClient {
                 let now = clock.now
                 update { state in
                     if state.flagCallsAtFirstPost == nil { state.flagCallsAtFirstPost = state.flagCalls }
-                    if posted.down, posted.keyCode == 9 { state.chordAt = now }
+                    if posted.down, posted.keyCode == 9 || posted.keyCode == 51 { state.chordAt = now }
                     if posted.down, posted.keyCode == 0, state.typedAt == nil { state.typedAt = now }
                     state.events.append(posted)
                 }
@@ -203,9 +207,22 @@ final class World: AccessibilityClient {
             state.latePending = nil
             Self.insert(text, into: &state.value)
         }
+        if case .late(let delay) = state.keyLanding, state.lateDelete, let key = state.chordAt, now - key >= delay {
+            state.lateDelete = false
+            Self.deleteSelection(&state)
+        }
         let pending = state.events.dropFirst(state.applied)
         guard !pending.isEmpty else { return }
         state.applied = state.events.count
+        if pending.contains(where: { $0.down && $0.keyCode == 51 && $0.flags == 0 }) {
+            switch state.keyLanding {
+            case .lands: Self.deleteSelection(&state)
+            case .ignores: break
+            case .wrong: Self.insert("zz", into: &state.value)
+            case .late: state.lateDelete = true
+            }
+            return
+        }
         var text = ""
         if pending.contains(where: { $0.down && $0.keyCode == 9 && $0.flags == CGEventFlags.maskCommand.rawValue }) {
             state.targetGot = state.clip
@@ -225,6 +242,14 @@ final class World: AccessibilityClient {
         case .wrong: Self.insert("zz", into: &state.value)
         case .late: state.latePending = text
         }
+    }
+
+    private static func deleteSelection(_ state: inout State) {
+        var units = Array(state.value.value.utf16)
+        let caret = state.value.caret ?? units.count
+        units.removeSubrange((caret - state.selected)..<caret)
+        state.value = TextState(value: String(decoding: units, as: UTF16.self), caret: caret - state.selected)
+        state.selected = 0
     }
 
     private static func insert(_ text: String, into value: inout TextState) {

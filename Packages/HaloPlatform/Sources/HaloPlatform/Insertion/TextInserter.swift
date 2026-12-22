@@ -234,16 +234,7 @@ public final class TextInserter {
             onLanded(result.outcome)
             return result
         }
-        let currentScope = scope()
-        let route =
-            target.app.pid == ownWindow.pid
-            ? .ownWindow
-            : InsertionPlanner.route(
-                target: target.plannerTarget,
-                scope: currentScope,
-                trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
-                pasteKey: pasteKey(),
-                inputMode: inputMode())
+        let route = target.app.pid == ownWindow.pid ? .ownWindow : plannedRoute(to: target)
         // Halo is quitting (round 4): an insertion that has not begun writes nothing, so no new restore is left for
         // the exit. A focused text view of Halo's own takes the words in process above; every other route is refused
         // here, `.ownWindow` included, though it never leaves a restore pending (its copy-instead fallback keeps the
@@ -269,6 +260,74 @@ public final class TextInserter {
             if returnsClipboard, result.clipboardNotRestored { clearBorrowed(written: restore.written) }
         }
         return result
+    }
+
+    /// The D8 route into another app now.
+    private func plannedRoute(to target: InsertionTarget) -> Route {
+        let currentScope = scope()
+        return InsertionPlanner.route(
+            target: target.plannerTarget,
+            scope: currentScope,
+            trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
+            pasteKey: pasteKey(),
+            inputMode: inputMode())
+    }
+
+    /// Takes `text` out of another app again, for a voice command's Undo of a draft (add-voice-commands slice 3): the
+    /// caller has just selected it there (`CommandSelection.reselect`), and one press of the Delete key removes the
+    /// selection. The clipboard is not used, because pasting nothing leaves most fields as they are. Nothing is sent
+    /// when the field does not end its selection with `text`, where Halo may not type, or once `proceed` is false; the
+    /// outcome is then `cancelled`, as it is when the field still reads as before a second after the key. `inserted`
+    /// means that the field changed: verified when it reads exactly as it did without `text`. The caller holds `queue`.
+    public func removeSelected(
+        _ text: String, from target: InsertionTarget, proceed: @escaping @Sendable () -> Bool = { true }
+    ) async -> InsertionResult {
+        let route = plannedRoute(to: target)
+        var result = InsertionResult(route: route, appClass: target.appClass, outcome: .cancelled)
+        switch route {
+        case .axWrite, .paste, .typing: break
+        case .refused, .clipboardOnly, .inProcess, .ownWindow: return result
+        }
+        guard target.app.pid != ownWindow.pid, pasteGate == nil, !text.isEmpty, let token = target.element?.token
+        else { return result }
+        if queue.refusesInsertions {
+            result.outcome = .failed(.notInserted(.quitting, appName: target.app.name))
+            return result
+        }
+        _ = await poster.waitForModifierRelease(proceed: proceed)
+        guard proceed(), let before = await accessibility.readBack(token: token),
+            let expected = Self.without(text, in: before), proceed(),
+            await poster.pressDelete(to: target.app.pid, proceed: proceed)
+        else { return result }
+        result.dispatchedAt = clock.now
+        let start = clock.now
+        var last: TextState?
+        repeat {
+            await pause(Self.readBackInterval)
+            last = await accessibility.readBack(token: token)
+        } while last?.value != expected && clock.now - start < Self.readBackWindow
+        if last == before {
+            // A slow app: look once more, as the borrowed paste does.
+            await pause(Self.unverifiedRestoreDelay - (clock.now - start))
+            last = await accessibility.readBack(token: token)
+        }
+        guard last != before else {
+            result.verify = .failed
+            return result
+        }
+        let verified = last?.value == expected
+        result.verify = verified ? .verified : .unverified
+        result.verifiedAt = verified ? clock.now : nil
+        result.outcome = .inserted(verified ? .verified : .unverified)
+        return result
+    }
+
+    /// `state`'s value without `text`, which must end at the caret (the end of the selection); nil when it does not.
+    nonisolated static func without(_ text: String, in state: TextState) -> String? {
+        guard let caret = state.caret, landedAtCaret(state, text: text) else { return nil }
+        var units = Array(state.value.utf16)
+        units.removeSubrange((caret - text.utf16.count)..<caret)
+        return String(decoding: units, as: UTF16.self)
     }
 
     /// Gives `text` to `ownTarget` when it returns a view: inserted, route `inProcess`, with no

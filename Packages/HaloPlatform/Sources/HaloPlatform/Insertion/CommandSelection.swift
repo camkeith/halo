@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// The text a voice command works on in another app (add-voice-commands D10): read once when the command begins, read
-/// again just before Halo replaces it, and once more for Undo. A refusal reads no text: the checks that refuse come
+/// again just before Halo replaces it, and once more for Undo. With nothing selected it is the place for a draft. A refusal reads no text: the checks that refuse come
 /// before the selection read, and those before the focus read make no AX call at all. Nothing here is logged.
 public enum CommandSelection {
     /// Why a command does not work on this field.
@@ -38,8 +38,8 @@ public enum CommandSelection {
 
     public enum Result: Sendable, Equatable {
         case selected(Proof)
-        /// A field Halo could work in, with nothing selected (or only spaces).
-        case empty(InsertionTarget)
+        /// A field Halo can work in, with nothing selected, or only spaces, which `text` holds: a draft goes there.
+        case empty(Proof)
         case refused(Reason)
     }
 
@@ -64,9 +64,11 @@ public enum CommandSelection {
         if let reason = refusal(target) { return .refused(reason) }
         guard let read = await accessibility.selection(token: element.token) else { return .refused(.unreadable) }
         guard !read.isTooLong else { return .refused(.tooLong) }
-        guard !read.text.allSatisfy(\.isWhitespace) else { return .empty(target) }
-        return .selected(Proof(target: target, text: read.text, range: read.range, bounds: read.bounds))
+        let proof = Proof(target: target, text: read.text, range: read.range, bounds: read.bounds)
+        return isBlank(read.text) ? .empty(proof) : .selected(proof)
     }
+
+    private static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
 
     /// Just before Halo replaces the text: the same app is in front, still allowed, and its focused field is the one
     /// that was read (by D7's rule: the same window for web content, whose elements are rebuilt, else the same
@@ -80,6 +82,20 @@ public enum CommandSelection {
             !read.isTooLong, read.text == proof.text, read.range == proof.range
         else { return nil }
         return fresh
+    }
+
+    /// Just before Halo inserts a draft: the same field, by `recheck`'s rule, with still nothing selected in it. The
+    /// cursor may have moved since the command began, and the draft goes where it is now, so the fresh proof says
+    /// where Undo finds it. Nil for another field, or when text is selected there: a draft never replaces text.
+    @MainActor public static func caret(
+        _ proof: Proof, app: FrontmostApp?, accessibility: any AccessibilityClient,
+        typingAllowed: @MainActor (FrontmostApp) -> Bool, ownWindow: OwnWindowText = .live
+    ) async -> Proof? {
+        guard let fresh = await sameField(proof, app: app, accessibility, typingAllowed, ownWindow),
+            let token = fresh.element?.token, let read = await accessibility.selection(token: token),
+            !read.isTooLong, isBlank(read.text)
+        else { return nil }
+        return Proof(target: fresh, text: read.text, range: read.range, bounds: read.bounds)
     }
 
     /// Undo: in the same field, checks that the field still holds the `inserted` text Halo wrote at `location`, and
