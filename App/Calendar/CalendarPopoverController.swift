@@ -2009,12 +2009,14 @@ struct CalendarEventPopoverView: View {
             invitation(for: event)
             let detail = presentedDetail(for: event)
             if let detail {
-                if !detail.invitees.isEmpty {
+                // "From <organizer>" above names the organizer; the list is everyone else.
+                let others = detail.invitees.filter { !$0.isOrganizer }
+                if !others.isEmpty {
                     if popoverState(for: event).invitationLabel == nil {
                         Text("Invitees").foregroundStyle(detailLabelInk)
                     }
                     CalendarEventInvitees(
-                        names: detail.invitees.map(\.displayName), expanded: expandedInvitees == event.key
+                        names: others.map(\.displayName), expanded: expandedInvitees == event.key
                     ) { expandedInvitees = expandedInvitees == event.key ? nil : event.key }
                 }
             } else if event.hasInvitees, model.isReadingEventDetail {
