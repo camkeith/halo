@@ -51,7 +51,7 @@ import QuartzCore
     let centerline = CALayer()
     private var labelLayers: [CATextLayer] = []
     private var hoveredSegment: Int?
-    private let hoverLabel = PlayerHoverLabel()
+    let hoverLabel = PlayerHoverLabel()
     private var trackingArea: NSTrackingArea?
     private var dragging = false
 
@@ -404,19 +404,20 @@ import QuartzCore
             ?? (time >= duration ? segments.count - 1 : nil)
     }
 
-    /// The hover read-out's text: the time and up to six words, or a chapter's title and range.
-    func hoverText(at point: CGPoint) -> (text: String, isChapter: Bool) {
+    /// The hover read-out's text: the time and up to six words, or a chapter's title and range, and whether the
+    /// title is people's words (SF Pro) rather than a model's (New York).
+    func hoverText(at point: CGPoint) -> (text: String, isChapter: Bool, isSpoken: Bool) {
         if let index = segment(at: point) {
             let segment = segments[index]
             return (
                 "\(segment.title) \u{00B7} \(PlayerTime.elapsed(segment.start)) to \(PlayerTime.elapsed(segment.end))",
-                true
+                true, segment.isSpoken
             )
         }
         let time = seconds(atX: point.x)
         let words = source?.spokenWords(near: time) ?? []
         let elapsed = PlayerTime.elapsed(time)
-        return (words.isEmpty ? elapsed : "\(elapsed) \u{00B7} \(words.joined(separator: " "))", false)
+        return (words.isEmpty ? elapsed : "\(elapsed) \u{00B7} \(words.joined(separator: " "))", false, false)
     }
 
     public override func mouseEntered(with event: NSEvent) {
@@ -446,8 +447,14 @@ import QuartzCore
         hoverLayer.frame = CGRect(x: point.x - 0.5, y: 0, width: 1, height: contourHeight)
         hoverLayer.isHidden = false
         CATransaction.commit()
-        let (text, isChapter) = hoverText(at: point)
-        hoverLabel.show(text: text, chapter: isChapter, centeredAt: point.x, in: bounds.width)
+        let (text, isChapter, isSpoken) = hoverText(at: point)
+        hoverLabel.show(text: text, chapter: isChapter, spoken: isSpoken, centeredAt: point.x, in: bounds.width)
+    }
+
+    /// Points at the chapter bar `seconds` in (Debug snapshot fixtures: a meeting's player sits inside SwiftUI).
+    public func showChapterHover(at seconds: Double) {
+        guard duration > 0 else { return }
+        showHover(at: CGPoint(x: CGFloat(seconds / duration) * bounds.width, y: contourHeight + 2))
     }
 
     func hideHover() {
@@ -601,12 +608,16 @@ final class PlayerSeekElement: NSAccessibilityElement {
         }
     }
 
-    func show(text: String, chapter: Bool, centeredAt x: CGFloat, in width: CGFloat) {
+    /// A chapter's title is New York when a model wrote it, SF Pro when it is the first words said.
+    func show(text: String, chapter: Bool, spoken: Bool = false, centeredAt x: CGFloat, in width: CGFloat) {
         field.font =
-            chapter
-            ? NSFont(
-                descriptor: NSFont.systemFont(ofSize: 12).fontDescriptor.withDesign(.serif)
-                    ?? NSFont.systemFont(ofSize: 12).fontDescriptor, size: 12) : PlayerFonts.monoFont
+            !chapter
+            ? PlayerFonts.monoFont
+            : spoken
+                ? NSFont.systemFont(ofSize: 12)
+                : NSFont(
+                    descriptor: NSFont.systemFont(ofSize: 12).fontDescriptor.withDesign(.serif)
+                        ?? NSFont.systemFont(ofSize: 12).fontDescriptor, size: 12)
         field.textColor = HaloTokens.Color.ink.nsColor
         field.stringValue = text
         field.sizeToFit()
@@ -633,6 +644,9 @@ final class PlayerSeekElement: NSAccessibilityElement {
     func hide() {
         isHidden = true
     }
+
+    /// The read-out's typeface, for the tests.
+    var font: NSFont? { field.font }
 
     override var isFlipped: Bool { true }
 }
