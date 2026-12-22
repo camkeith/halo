@@ -75,15 +75,15 @@ public struct CommandJob: Sendable, Equatable {
         }
     }
 
-    /// Whether write commands wait for a model that passed D16 and its held-out set. On since the rerun at 6b0652500 (D16), which
-    /// measured the models: Qwen3.5-4B passed the suite but wrote the held-out texts poorly (wrong sums, the note as its
-    /// summary, placeholders); Qwen3.5-9B and Qwen4 wrote them well enough for the panel's review. Change commands run
-    /// on every model.
+    /// Whether write commands wait for one of `writingModels`. On since the D16 rerun at 6b0652500, which measured the
+    /// models: Qwen3.5-4B met the suite's bar (24 of 25) but wrote the held-out texts poorly (wrong sums, the note as its
+    /// summary, placeholders); Qwen3.5-9B and Qwen4 were one short of it (23 of 25, both misses warned) and wrote them
+    /// well enough for the panel's review. Change commands run on every model.
     public static let writesNeedLargeModel = true
 
-    /// The models that write new text: those that passed D16 and its held-out set at this prompt, Qwen3.5-9B and
-    /// Qwen4 (4-bit). Any other model (Qwen3.5-4B, Qwen4 with 3-bit experts, Qwen3.6-35B-A3B, one added later) joins
-    /// only after such a run.
+    /// The models that write new text: Qwen3.5-9B and Qwen4 (4-bit), chosen by the lead from their held-out texts at this
+    /// prompt, not by the suite's count (build note 66). Any other model (Qwen3.5-4B, Qwen4 with 3-bit experts,
+    /// Qwen3.6-35B-A3B, one added later) joins only after a D16 run and a held-out run at the current prompt.
     public static let writingModels: Set<ModelSpec.ID> = [ModelRegistry.qwen35_9B.id, ModelRegistry.qwen4_35BA3B.id]
 
     /// Whether write commands run on the main model `modelID` (the one ready, or the one on its way): always while
