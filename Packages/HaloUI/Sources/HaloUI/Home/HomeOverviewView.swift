@@ -82,15 +82,25 @@ public struct HomeOverviewView: View {
 
     // MARK: Parts
 
-    /// The first run, with nothing in the library: the keycap line above, and the library's own sentence for the
-    /// kinds this build shows, so Home and the empty collection never word it differently.
+    /// The first run, with nothing in the library: the keycap line above, then the library's own empty copy and its
+    /// one action, so Home and the empty Timeline never word it differently.
     @ViewBuilder private var firstRun: some View {
-        Text(
-            EmptyStateCopy.section(.home, registry: state.registry, keyName: overview.header.keyName).sentence
-        )
-        .haloTextStyle(HaloTokens.Typography.body)
-        .foregroundStyle(HaloTokens.Color.ink2.color)
-        .fixedSize(horizontal: false, vertical: true)
+        let copy = EmptyStateCopy.section(.home, registry: state.registry, keyName: overview.header.keyName)
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text(copy.title)
+                .haloTextStyle(HaloTokens.Typography.titleEmpty)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(copy.sentence)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
+            if copy.action == .dictationSettings {
+                Button(EmptyStateCopy.Action.dictationSettings.title) { actions.openDictationSettings() }
+                    .buttonStyle(HaloButtonStyle(.secondary))
+                    .padding(.top, HaloTokens.Spacing.sm)
+            }
+        }
         .padding(.horizontal, HaloTokens.Layout.contentInset)
     }
 

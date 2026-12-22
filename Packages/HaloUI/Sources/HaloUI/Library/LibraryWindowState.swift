@@ -350,7 +350,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var askWorkingCount = 0
     /// Names in notes and meetings that could mean two people and wait in the Inbox, supplied by its owner.
     public var inboxCount = 0
-    /// What needs attention, from the one list the status menu reads, supplied by the App (add-home-dashboard D10).
+    /// What needs attention, from the one list the status menu reads, supplied by the App (add-home-dashboard D5).
     public var attention: [HomeOverviewState.AttentionRow] = []
     /// Since yesterday was hidden for today (add-home-dashboard D3).
     public var hidesYesterday = false
@@ -952,9 +952,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// when there is no count to give, and nothing over an empty collection, whose heading already says so. An owner's
     /// root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
-        // The Overview is one day's page, not a count of rows: it names the day (add-home-dashboard D3).
-        if path.isEmpty, !isSearching, section == .home, mode == .overview {
-            return LibraryFormat.dayLabel(now, calendar: calendar)
+        // The Overview is one day's page, not a count of rows: it names the day, and like every collection says
+        // nothing over an empty library (add-home-dashboard D3).
+        if path.isEmpty, !isSearching, showsHomeOverview {
+            let empty = snapshot.items(of: registry.kinds(in: .home)).isEmpty
+            return empty ? "" : LibraryFormat.dayLabel(now, calendar: calendar)
         }
         // An owner that counts its own period (Calendar: "14 events this week") reports the whole line.
         if path.isEmpty, !isSearching, ownedSections.contains(section), let text = ownerSubtitles[section] {

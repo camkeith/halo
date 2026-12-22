@@ -155,6 +155,20 @@ import Testing
         #expect(state.dueRemaining == 0)
     }
 
+    /// The stored day is Gregorian whatever calendar the Mac shows: 2026 is year 2569 in the Buddhist calendar and 8
+    /// in the Japanese one, which would call every item due, or none.
+    @Test(arguments: [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura])
+    func dueComparesGregorianDaysOnEveryCalendar(identifier: Calendar.Identifier) {
+        var other = Calendar(identifier: identifier)
+        other.timeZone = calendar.timeZone
+        other.locale = calendar.locale
+        let state = HomeOverviewState.make(
+            snapshot: LibrarySnapshot(), registry: registry, header: header(),
+            actions: [action("late", due: "2026-12-01"), action("next", due: "2026-12-05")], now: afternoon,
+            calendar: other)
+        #expect(state.due.map(\.id) == ["late"])
+    }
+
     @Test func dueIsCappedAtFiveWithTheRestCounted() {
         let rows = (1...8).map { action("a\($0)", due: String(format: "2026-11-%02d", $0 + 10)) }
         let state = make(LibrarySnapshot(), actions: rows)

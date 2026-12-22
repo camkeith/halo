@@ -2713,7 +2713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 report: report, readiness: readiness, skipped: progress.skipped,
                 downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.attentionOrder)
         // Home lists every cause from the same rule, with the listener and the failed checks the toasts leave out
-        // (add-home-dashboard D10). This runs under observation, so the list follows a grant or a check changing;
+        // (add-home-dashboard D5). This runs under observation, so the list follows a grant or a check changing;
         // the status menu's own row is built when that menu opens, where a list would be stale.
         libraryModel.setAttention(
             progress.completed
@@ -2872,7 +2872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
     }
 
-    /// A Needs attention row's button on Home (add-home-dashboard D10): the same effects the notice actions use.
+    /// A Needs attention row's button on Home (add-home-dashboard D5): the same effects the notice actions use.
     private func applyAttentionFix(_ fix: AttentionItem.Fix) {
         switch fix {
         case .openPane(let pane): pane.open()

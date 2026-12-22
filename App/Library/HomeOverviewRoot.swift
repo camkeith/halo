@@ -75,11 +75,16 @@ struct HomeOverviewRoot: View {
             isPaused: item.meetingPhase == .paused)
     }
 
-    /// The calendar's now and next line, only with full access and something to say. Overview never prompts.
+    /// The calendar's now and next line, only with full access and an event to name. Overview never prompts.
+    static func nowNext(_ calendar: CalendarSection?) -> NowNext<OccurrenceKey>? {
+        guard let calendar, calendar.model.service.access == .fullAccess, let line = calendar.nowNext,
+            line.namesAnEvent
+        else { return nil }
+        return line
+    }
+
     private var calendarNowNext: AnyView? {
-        guard let calendar, calendar.model.service.access == .fullAccess, let line = calendar.nowNext else {
-            return nil
-        }
+        guard let calendar, let line = Self.nowNext(calendar) else { return nil }
         // Home scrolls, so the line wraps in full here (D4).
         return AnyView(
             CalendarNowNextLine(line: line, lineLimit: nil) { key in

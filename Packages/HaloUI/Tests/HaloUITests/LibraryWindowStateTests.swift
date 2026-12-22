@@ -723,6 +723,9 @@ import struct SwiftUI.Binding
     @Test func subtitleCountsShownItems() {
         // Home's Overview names the day instead of counting rows (add-home-dashboard D3).
         #expect(self.state(.shipping).subtitle == "Friday, December 4")
+        var empty = self.state(.shipping)
+        empty.snapshot = .empty
+        #expect(empty.subtitle.isEmpty, "Like every collection, nothing over an empty library.")
         var shipping = self.state(.shipping)
         shipping.setMode(.timeline)
         // Home shows notes, meetings and dictations, so it counts items; with dictations alone it names them.

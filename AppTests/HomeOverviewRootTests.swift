@@ -44,16 +44,9 @@ import Testing
             _ = checkbox?.perform(NSSelectorFromString("accessibilityPerformPress"))
         }
         func status() async throws -> ActionItemStatus? { try await store.actionItems().first?.line.status }
-        func settle(_ expected: ActionItemStatus) async throws {
-            for _ in 0..<500 {
-                if try await status() == expected { return }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            Issue.record("the status never became \(expected)")
-        }
-        try await settle(.done)
+        #expect(await eventuallyAsync { (try? await status()) == .done })
         manager.undo()
-        try await settle(.open)
+        #expect(await eventuallyAsync { (try? await status()) == .open })
     }
 
     /// Showing Home loads the calendar as the Calendar section does, and never asks for access.
@@ -69,6 +62,65 @@ import Testing
         #expect(harness.model.backend.counters.withLock { $0.accessRequests } == 0)
     }
 
+    /// Back returns to the place the Overview had, and so does a page SwiftUI built again.
+    @Test(arguments: [false, true]) func theOverviewKeepsItsPlace(rebuilt: Bool) async throws {
+        let temporary = try await TemporaryStore()
+        defer { try? FileManager.default.removeItem(at: temporary.support) }
+        let now = Calendar.current.startOfDay(for: .now).addingTimeInterval(15 * 3_600)
+        let text = String(repeating: "Send Jon the renewal numbers before the board meets. ", count: 12)
+        var ids: [String] = []
+        for index in 0..<6 {
+            ids.append(
+                try await temporary.store.insertDictation(
+                    rawText: "\(index) \(text)", cleanedText: nil, bundleID: nil,
+                    createdAt: now.addingTimeInterval(-60 * Double(index + 1))))
+        }
+        let library = LibraryWindowModel(
+            store: temporary.store, defaults: LibraryTestStore.defaults(), currentDate: { now })
+        await library.storeOpened()
+        let controller = MainWindowController(model: library)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        window.setContentSize(NSSize(width: 860, height: 440))
+        defer { window.close() }
+        /// The Overview's own scroll view, once its page is taller than the window.
+        func page() -> NSClipView? {
+            guard library.state.path.isEmpty, library.state.showsHomeOverview, let content = window.contentView
+            else { return nil }
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSScrollView }.first { scroll in
+                !(scroll.documentView is NSTableView) && scroll.frame.width > 400
+                    && (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 40
+            }?.contentView
+        }
+        try await wait("the page") { page() != nil }
+        let clip = try #require(page())
+        let start = clip.bounds.minY
+        clip.scroll(to: NSPoint(x: 0, y: start + 37))
+        clip.enclosingScrollView?.reflectScrolledClipView(clip)
+        try await wait("the offset to be kept") { library.homeOverviewScroll != 0 }
+        let place = clip.bounds.minY
+        #expect(place > start + 1)
+
+        if rebuilt {
+            library.state.setMode(.timeline)
+            try await wait("the timeline") { collectionTable(in: window) != nil }
+            library.state.setMode(.overview)
+        } else {
+            library.state.open(.item(.dictation, ids[0]))
+            try await wait("the pushed item") { !library.state.path.isEmpty }
+            // Let the push replace the page before it is popped.
+            try await Task.sleep(for: .milliseconds(300))
+            controller.perform(.back)
+        }
+        try await wait("the page at its place") {
+            page().map { abs($0.bounds.minY - place) <= 1 } ?? false
+        }
+        // It stays there: a late layout must not move it.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(abs(try #require(page()).bounds.minY - place) <= 1)
+    }
+
     private func host(_ view: some View) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: -4_000, y: -4_000, width: 720, height: 900), styleMask: [.titled],
@@ -79,13 +131,7 @@ import Testing
         return window
     }
 
-    private func wait(_ what: String, _ done: () -> Bool) async throws {
-        for _ in 0..<500 {
-            if done() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("timed out waiting for \(what)")
-    }
+    private func wait(_ what: Comment, _ done: () -> Bool) async throws { try #require(await eventually(done), what) }
 
     /// Sets AppKit's process-wide accessibility flags for `body` and restores them.
     private func withAccessibility(_ body: () async throws -> Void) async throws {

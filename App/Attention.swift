@@ -3,7 +3,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 
-/// One cause that makes the status item lead with "Halo Needs Attention" (design.md D11, add-home-dashboard D10):
+/// One cause that makes the status item lead with "Halo Needs Attention" (design.md D11, add-home-dashboard D5):
 /// its sentence, its one button, and what that button does. The status menu shows the single row; Home's Overview
 /// lists every cause. Both read this one list, so the two surfaces can never disagree, and the words come from
 /// `NoticeCatalog`, so a cause reads the same in a toast and on Home.
@@ -123,7 +123,7 @@ struct AttentionItem: Equatable, Sendable, Identifiable {
 /// download consent. The app passes `DownloadChoice.attentionOrder`: the checked first-run models not removed.
 ///
 /// The causes and the skip rules are exactly the ones the Bool rule had, so nobody starts seeing a warning they
-/// dismissed in setup (add-home-dashboard D10).
+/// dismissed in setup (add-home-dashboard D5).
 func attentionItems(
     report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness], skipped: Set<OnboardingStep>,
     downloadConsent: Bool, selectedModelIDs: [String] = ModelRegistry.onboarding.map(\.id),

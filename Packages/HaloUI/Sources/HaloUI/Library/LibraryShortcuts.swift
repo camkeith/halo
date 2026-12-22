@@ -166,6 +166,8 @@ public enum LibraryShortcuts {
             case .graph: add(Self.viewMode(mode), "View as Graph", "add-graph-view", .reserved)
             }
         }
+        // Home's second slice, Insights, so no other change takes the next digit.
+        add(KeyChord("6", [.option, .command]), "View as Insights", "add-home-dashboard", .reserved)
         add(searchLibrary, "Search Library", owner, .bound)
         if registry.visibleSections.contains(.calendar) {
             add(goToDate, "Go to Date", calendarOwner, .bound)

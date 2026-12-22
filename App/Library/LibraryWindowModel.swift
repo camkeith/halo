@@ -280,7 +280,7 @@ final class LibraryWindowModel {
         clockTicked?(now)
     }
 
-    /// What needs attention, as the status menu's own list (add-home-dashboard D10). The App pushes it after each
+    /// What needs attention, as the status menu's own list (add-home-dashboard D5). The App pushes it after each
     /// health change; the window state keeps the rows Overview draws.
     @ObservationIgnored private(set) var attention: [AttentionItem] = []
 

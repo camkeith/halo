@@ -52,6 +52,8 @@ import Testing
         #expect(allDay.text == "Nothing else today" && allDay.current == nil)
         let runningOnly = line([NowNextEvent(key: review, title: "Design review", start: at(13), end: at(14, 36))])
         #expect(runningOnly.text == "Now: Design review, 18 min left · Nothing else today")
+        // Home draws the line only when it names an event.
+        #expect(runningOnly.namesAnEvent && !ended.namesAnEvent && !allDay.namesAnEvent)
     }
 
     @Test func timeTextFollowsTheHourCycle() {

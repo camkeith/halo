@@ -45,4 +45,33 @@ import Testing
         section.setHomeShown(false)
         #expect(!section.model.service.isVisible)
     }
+
+    /// The now and next line can open Calendar for the first time: the event it names stays the place it scrolls to,
+    /// not the time of day a first opening scrolls to.
+    @Test func aJumpFromHomeSurvivesCalendarsFirstAppearance() async throws {
+        let harness = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("late", title: "1:1 with Jon", day: 9, hour: 16)
+        ])
+        let section = harness.section
+        section.setWindowVisible(true)
+        section.setHomeShown(true)
+        try #require(await eventually { HomeOverviewRoot.nowNext(section)?.next == CalendarModelHarness.key("late") })
+        section.jump(to: CalendarModelHarness.key("late"))
+        section.setHomeShown(false)
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+        #expect(section.scrollRequest.minute == 15 * 60 + 30)
+        #expect(section.model.scrollAnchor.minute == 15 * 60 + 30)
+    }
+
+    /// "Nothing else today" is not something that is on, so it draws no line and no Now part.
+    @Test func aDayWithNoEventLeftHasNoCalendarLine() async {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        section.setWindowVisible(true)
+        section.setHomeShown(true)
+        defer { section.setHomeShown(false) }
+        #expect(await eventually { section.nowNext != nil })
+        #expect(HomeOverviewRoot.nowNext(section) == nil)
+    }
 }

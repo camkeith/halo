@@ -35,6 +35,10 @@ public struct NowNext<Key: Hashable & Sendable>: Equatable, Sendable {
     public let current: Key?
     public let next: Key?
 
+    /// An event is on now or still to come today. Home draws the line only then: "Nothing else today" alone is not
+    /// something that is on (add-home-dashboard D4).
+    public var namesAnEvent: Bool { current != nil || next != nil }
+
     /// The whole line, also its tooltip and VoiceOver text.
     public var text: String {
         parts.map {

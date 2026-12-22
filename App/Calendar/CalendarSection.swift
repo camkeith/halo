@@ -135,7 +135,8 @@ import SwiftUI
             hasAppeared = true
             now = clock.now
             updateTodayInterval()
-            if model.period.interval.contains(now) { scrollNearNow() }
+            // Home's now and next line can jump to an event before Calendar was ever shown; that place wins.
+            if scrollRequest.id == 0, model.period.interval.contains(now) { scrollNearNow() }
         }
         updateSurfaceVisibility()
     }

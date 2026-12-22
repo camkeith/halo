@@ -29,7 +29,7 @@ public struct HomeOverviewState: Equatable, Sendable {
     }
 
     /// One cause that makes the status item say "Halo Needs Attention", with the sentence and the one button that
-    /// leads to the fix. The App builds these from the same list the status menu reads (D10), so the two surfaces
+    /// leads to the fix. The App builds these from the same list the status menu reads (D5), so the two surfaces
     /// can never disagree.
     public struct AttentionRow: Equatable, Sendable, Identifiable {
         public var id: String
@@ -199,8 +199,8 @@ public struct HomeOverviewState: Equatable, Sendable {
             quiet: silent ? quietLine(items, now: now, calendar: calendar) : nil, listening: listening)
     }
 
-    /// Open and waiting action items whose due day is today or earlier, the oldest due day first, then the newest
-    /// meeting, then the id, so the order never wobbles between reads. An item with only spoken due words and no day
+    /// Open and waiting action items whose due day is today or earlier, the oldest due day first, then by id, so the
+    /// order never wobbles between reads. An item with only spoken due words and no day
     /// is left out: Halo cannot say it is due today.
     static func dueToday(_ rows: [ActionItemsViewState.Row], now: Date, calendar: Calendar) -> [DueItem] {
         let today = civilDay(now, calendar: calendar)
@@ -223,10 +223,10 @@ public struct HomeOverviewState: Equatable, Sendable {
             }
     }
 
-    /// A civil day as the action items store them, `yyyy-MM-dd`, in the window's own calendar and zone, so a test
-    /// with a fixed zone compares the same days the view draws.
+    /// A civil day as the action items store them, `yyyy-MM-dd`: always Gregorian, in the window's own zone. A Mac
+    /// set to the Buddhist or Japanese calendar counts other years, and every item, or none, would read as due.
     static func civilDay(_ date: Date, calendar: Calendar) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let parts = Calendar.gregorian(matching: calendar).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 

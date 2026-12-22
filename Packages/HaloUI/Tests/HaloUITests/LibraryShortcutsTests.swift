@@ -23,6 +23,7 @@ import Testing
             (KeyChord("t", [.control, .command]), "add-time-views"),
             (KeyChord("4", [.option, .command]), "add-meeting-notes"),
             (KeyChord("5", [.option, .command]), "add-graph-view"),
+            (KeyChord("6", [.option, .command]), "add-home-dashboard"),
             (KeyChord("i", [.option, .command]), "add-notes-editor"),
             (KeyChord("n", .command), "add-notes-editor"),
             (KeyChord("t", .command), "add-notes-editor"),

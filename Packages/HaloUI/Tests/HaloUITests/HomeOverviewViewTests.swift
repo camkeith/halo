@@ -24,6 +24,8 @@ import Testing
         var object: NSObject
         var role: String
         var label: String
+        /// What a plain text reads as.
+        var value: String
     }
 
     private func box() -> Box {
@@ -70,7 +72,8 @@ import Testing
         found.append(
             Element(
                 object: element, role: attribute("accessibilityRole") as? String ?? "",
-                label: attribute("accessibilityLabel") as? String ?? ""))
+                label: attribute("accessibilityLabel") as? String ?? "",
+                value: attribute("accessibilityValue") as? String ?? ""))
         guard depth < 40 else { return }
         for case let child as NSObject in attribute("accessibilityChildren") as? [Any] ?? [] {
             walk(child, depth: depth + 1, into: &found)
@@ -121,7 +124,8 @@ import Testing
     }
 
     private func dump(_ elements: [Element]) -> String {
-        elements.filter { !$0.label.isEmpty }.map { "\($0.role): \($0.label)" }.joined(separator: "\n")
+        elements.filter { !$0.label.isEmpty || !$0.value.isEmpty }
+            .map { "\($0.role): \($0.label) \($0.value)" }.joined(separator: "\n")
     }
 
     @Test func thePartsAreHeadingsInTheirOrder() throws {
@@ -135,11 +139,13 @@ import Testing
         }
     }
 
-    @Test func aPartWithNothingToSayHasNoHeading() {
+    @Test func anEmptyLibraryHasNoHeadingsAndKeepsItsOneAction() throws {
         let box = box()
         box.state.snapshot = .empty
         box.state.offersWordCalibration = false
-        let view = HomeOverviewView(state: .constant(box.state), overview: box.state.homeOverview())
+        let actions = LibraryActions(openDictationSettings: { box.performed.append("dictation settings") })
+        let view = HomeOverviewView(
+            state: .constant(box.state), overview: box.state.homeOverview(), actions: actions)
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 800), styleMask: [.titled], backing: .buffered,
@@ -160,6 +166,13 @@ import Testing
         // Only the key and week line: no part draws a heading over nothing.
         let headings = found.filter { $0.role == "AXHeading" }.map(\.label)
         #expect(headings.count == 1 && headings[0].hasPrefix("Hold Right Option"), "\(dump(found))")
+        // An empty library keeps the empty Home's words and its one action.
+        let copy = EmptyStateCopy.section(.home, registry: registry, keyName: "Right Option")
+        for text in [copy.title, copy.sentence] {
+            let shown = found.contains { $0.label == text || $0.value == text }
+            #expect(shown, "\(text) in:\n\(dump(found))")
+        }
+        #expect(pressed(try control("Dictation Settings…", in: found), box) == ["dictation settings"])
     }
 
     private func control(
