@@ -208,13 +208,13 @@ import Testing
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
                 "Show Halo controls", "Hide while presenting", "Undo AI edit", "Open Dictations",
-                "Teach Halo the selected word",
+                "Switch language", "Teach Halo the selected word",
             ])
         // Each raw value names HaloPlatform's `ShortcutAction` case, which the App's recorder looks up.
         #expect(
             S.Shortcut.allCases.map(\.rawValue) == [
                 "toggleDictation", "pauseDictation", "pasteLastTranscript", "copyLastTranscript", "showHaloControls",
-                "hideWhilePresenting", "undoAIEdit", "openDictations", "teachHalo",
+                "hideWhilePresenting", "undoAIEdit", "openDictations", "switchLanguage", "teachHalo",
             ])
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")
@@ -458,7 +458,8 @@ import Testing
         #expect(
             S.learnFootnote
                 == "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you "
-                + "dictate into the same field again after fixing a word. It never watches you type.")
+                + "dictate into the same field again after fixing a word. It also learns whether you keep the final "
+                + "period and capitals in email and chats. It never watches you type.")
         #expect(S.screenNamesTitle == "Use names on screen")
         #expect(
             S.screenNamesFootnote

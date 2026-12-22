@@ -2459,6 +2459,7 @@ public actor LocalStore {
         let agentMemory = try migrationSQL(name: "v44-agent-memory")
         let meetingSpeakers = try migrationSQL(name: "v46-meeting-speakers")
         let askSteps = try migrationSQL(name: "v47-ask-steps")
+        let writingSigns = try migrationSQL(name: "v53-writing-signs")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2737,6 +2738,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v47-ask-steps") { db in
                 try db.execute(sql: askSteps)
+            }
+            migrator.registerMigration("v53-writing-signs") { db in
+                try db.execute(sql: writingSigns)
             }
         }
         return migrator

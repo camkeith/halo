@@ -43,6 +43,7 @@ import Testing
         "v44-agent-memory",
         "v46-meeting-speakers",
         "v47-ask-steps",
+        "v53-writing-signs",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
