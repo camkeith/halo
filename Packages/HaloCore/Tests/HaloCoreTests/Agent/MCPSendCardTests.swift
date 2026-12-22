@@ -39,6 +39,9 @@ import Testing
     @Test func aDeclinedOrFailedCallSaysNothingLeft() {
         #expect(Self.card(.failed).status == "Nothing was sent.")
         #expect(Self.card(.declined).status == "Not sent.")
+        #expect(Self.card(.failed).leaves == nil && Self.card(.declined, kind: .program).leaves == nil)
+        #expect(!Self.card(.declined).accessibilityLabel.contains("Mac"))
+        #expect(Self.card(.unknown).leaves == "This leaves your Mac.")
         #expect(Self.card(.sent).sentence == "Linear ran create_issue.")
     }
 

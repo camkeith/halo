@@ -28,7 +28,7 @@ public struct AskSendCardView: View {
                     .foregroundStyle(HaloTokens.Color.ink2.color).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                     Text(verbatim: card.sentence).haloTextStyle(HaloTokens.Typography.body)
-                    Text(card.leaves).haloTextStyle(HaloTokens.Typography.headline)
+                    if let leaves = card.leaves { Text(leaves).haloTextStyle(HaloTokens.Typography.headline) }
                     Text(verbatim: card.shownAddress).haloTextStyle(HaloTokens.Typography.monoMeta)
                         .foregroundStyle(HaloTokens.Color.ink2.color).textSelection(.enabled)
                 }

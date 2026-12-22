@@ -164,7 +164,13 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
 
     public var shownAddress: String { Self.visible(address) }
 
-    public var leaves: String { kind == .program ? Self.programText : Self.leavesText }
+    /// Nil when nothing left: the card must not say both.
+    public var leaves: String? {
+        switch state {
+        case .failed, .declined: nil
+        case .waiting, .running, .sent, .refused, .unknown: kind == .program ? Self.programText : Self.leavesText
+        }
+    }
 
     /// The line under the sentence. A waiting card says nothing more: its buttons say it.
     public var status: String? {
@@ -182,7 +188,7 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
 
     /// What VoiceOver reads for the card as one group; its buttons follow. A waiting card says so once.
     public var accessibilityLabel: String {
-        var spoken = [sentence, leaves]
+        var spoken = [sentence] + [leaves].compactMap { $0 }
         if isWaiting { spoken.append(Self.waitingForYou) }
         if let status { spoken.append(status) }
         if let problem { spoken.append(problem) }
