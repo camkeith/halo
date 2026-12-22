@@ -300,6 +300,14 @@ import Testing
         // Four columns of tab already reach past a two-digit number, not past one of three.
         expect("return", "8. a‸\n9. b\n\t- x", "8. a\n9. ‸\n10. b\n\t- x")
         expect("return", "98. a‸\n99. b\n\t- x", "98. a\n99. ‸\n100. b\n     - x")
+        // Items beside each other stay so, one indented with a tab and one with spaces, with what is nested in them.
+        expect(
+            "return", "8. a‸\n9. b\n\t- x\n    - y\n      - z\n   - w",
+            "8. a\n9. ‸\n10. b\n\t- x\n    - y\n      - z\n    - w",
+            typed: "n",
+            blocks: [
+                "ol", "  li 8. a", "  li 9. n", "  li 10. b", "    li - x", "    li - y", "      li - z", "    li - w",
+            ])
         // Code nested in it keeps its own tabs.
         expect(
             "return", "8. a‸\n9. b\n\n   ```\n   \tx\n   ```", "8. a\n9. ‸\n10. b\n\n    ```\n    \tx\n    ```")

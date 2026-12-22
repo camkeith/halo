@@ -1063,14 +1063,24 @@ extension BlockEdits.Document {
     }
 
     /// The lines nested in `item` moved in by the columns its longer number adds (`9.` to `10.`): left where they were,
-    /// they would fall out of the item. The columns go in front, before any tabs of theirs, and a line that starts with
-    /// a tab stays where that already reaches the item's words, as it does past a number of two digits.
+    /// they would fall out of the item. The columns go in front, before any tabs of theirs. A nested item that already
+    /// reaches the item's words stays, with the lines nested in it, as an item behind a tab does past a number of two
+    /// digits, and so does any line that starts with a tab and reaches them.
     func widening(_ item: ItemMarker, by columns: Int) -> [Piece] {
         guard columns > 0 else { return [] }
         let content = contentWidth(of: item) + columns
+        // Whether the last item right in this one stays, and the column the lines nested in that item sit at.
+        var stays = false
+        var inner = Int.max
         return nestedLines(after: item, from: item.line.next).compactMap { nested in
+            let own = units.indentation(nested.start, nested.end).columns
+            if own < inner {
+                let child = isThematicBreakLine(nested) || isInsideOpenRun(nested.start) ? nil : itemMarker(nested)
+                stays = child != nil && own >= content
+                inner = child.map(contentWidth) ?? .max
+            }
             let startsWithTab = units[nested.start] == Unit.tab
-            if startsWithTab, units.indentation(nested.start, nested.end).columns >= content { return nil }
+            if stays || (startsWithTab && own >= content) { return nil }
             return movingIndent(nested, by: columns, keepsTabs: !startsWithTab)
         }
     }
