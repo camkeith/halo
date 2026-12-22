@@ -179,7 +179,7 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
 
 ## 3. Chapters from the summary
 
-- [ ] 3.1 New `Packages/HaloCore/Sources/HaloCore/Playback/MeetingChapters.swift`:
+- [x] 3.1 New `Packages/HaloCore/Sources/HaloCore/Playback/MeetingChapters.swift`:
 
   ```swift
   public struct MeetingChapter: Equatable, Sendable, Identifiable {
@@ -198,43 +198,44 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   The rules of design D6, in one walk over the sorted points. Points past the end or with an empty title are ignored. The start chapter's title is "Start".
   Verify: `Packages/HaloCore/Tests/HaloCoreTests/Playback/MeetingChaptersTests.swift` (`make test-core`): unsorted input; same heading twice in a row; a returning topic; points 10 s apart; in a 10 minute meeting a first point at 59 s and at 61 s; in a 75 minute meeting a first point at 80 s starts the first chapter at 0 and one at 100 s gives Start and then that chapter; one point gives none; ends meet the next start and the last end is the duration.
 
-- [ ] 3.2 New `App/Meetings/MeetingChapterMapping.swift`: from `MeetingSummaryRecord` to points (topic lines; the smallest `startMs` among available citations; a line with none is skipped) and to `[PlayerMark]` (decisions, and actions whose status is open, waiting or done; suggested and dismissed are left out).
+- [x] 3.2 New `App/Meetings/MeetingChapterMapping.swift`: from `MeetingSummaryRecord` to points (topic lines; the smallest `startMs` among available citations; a line with none is skipped) and to `[PlayerMark]` (decisions, and actions whose status is open, waiting or done; suggested and dismissed are left out).
   Verify: cases in `MeetingReplayTests` with a record that has an unavailable citation, a removed line and a suggestion.
 
-- [ ] 3.3 `MeetingPlaybackController`: `func setChapters(_ chapters: [MeetingChapter], marks: [PlayerMark])`, stored observed, passed as `segments` and `marks` in `state`, and dropped in `clear()`. `private(set) var currentChapter: MeetingChapter?`, changed only when a frame, a seek or new chapters cross a boundary, and nil when not engaged. `func playChapter(_:)` seeks and plays.
+- [x] 3.3 `MeetingPlaybackController`: `func setChapters(_ chapters: [MeetingChapter], marks: [PlayerMark])`, stored observed, passed as `segments` and `marks` in `state`, and dropped in `clear()`. `private(set) var currentChapter: MeetingChapter?`, changed only when a frame, a seek or new chapters cross a boundary, and nil when not engaged. `func playChapter(_:)` seeks and plays.
   `MeetingPageModel` calls `setChapters` at the end of `apply(_:)`, after `present` (every path that clears the player leads to a new `apply`), and whenever `summaryRecord` changes. Chapters are made with the meeting's `durationMs`. The player's own duration is the audio that is left, which can be shorter when one side has expired, so the controller leaves out chapters and marks that start after it and ends the last chapter at it.
   Verify: `MeetingReplayTests`: crossing a boundary changes `currentChapter` once; Summarize Again and Undo change the chapters; Redact empties them; Try Again after a load failure brings them back; with audio shorter than the meeting no band or tick lies past the end.
 
-- [ ] 3.4 `Packages/HaloUI/Sources/HaloUI/Player/PlayerSymbols.swift`: add `chapters = "list.number"` to the constants and to `all`. (`list.bullet` already means Show work in Ask.)
+- [x] 3.4 `Packages/HaloUI/Sources/HaloUI/Player/PlayerSymbols.swift`: add `chapters = "list.number"` to the constants and to `all`. (`list.bullet` already means Show work in Ask.)
   Verify: the symbol uniqueness test.
 
-- [ ] 3.5 New `Packages/HaloUI/Sources/HaloUI/Player/ChapterListView.swift`, shown in a popover from a Chapters button in `MeetingReplayBar` after Forward 30 (icon only, tooltip "Chapters", hidden with no chapters). Each row: title in New York 14, start time in Martian Mono 11 at the right, the soft neutral hover fill, and a check for the current one. Wide enough for a six word title, scrolls past ten rows, opens with the current chapter in view. Up and Down move, Return plays, Escape closes; a click plays and leaves the list open.
+- [x] 3.5 New `Packages/HaloUI/Sources/HaloUI/Player/ChapterListView.swift`, shown in a popover from a Chapters button in `MeetingReplayBar` after Forward 30 (icon only, tooltip "Chapters", hidden with no chapters). Each row: title in New York 14, start time in Martian Mono 11 at the right, the soft neutral hover fill, and a check for the current one. Wide enough for a six word title, scrolls past ten rows, opens with the current chapter in view. Up and Down move, Return plays, Escape closes; a click plays and leaves the list open.
   Verify: hosted test for keys and for the accessibility value ("Thermal, starts at 4:16, current").
 
-- [ ] 3.6 The current chapter's title above the transcript: in `MeetingView`, a `chapterTitle: String?` parameter drawn as an opaque `ground` strip with `safeAreaInset(edge: .top)`, aligned with the reading column, one line, truncated at the end, with the same opaque ground the Timeline's pinned day header uses. Crossfade over `quick`, instant under Reduce Motion. Only on the Transcript tab. VoiceOver reads it as a heading; it is not announced at each change.
+- [x] 3.6 The current chapter's title above the transcript: in `MeetingView`, a `chapterTitle: String?` parameter drawn as an opaque `ground` strip with `safeAreaInset(edge: .top)`, aligned with the reading column, one line, truncated at the end, with the same opaque ground the Timeline's pinned day header uses. Crossfade over `quick`, instant under Reduce Motion. Only on the Transcript tab. VoiceOver reads it as a heading; it is not announced at each change. As built: `MeetingView(chapters:chapterRoom:)` takes a `MeetingChapterStrip` (whether the meeting has chapters, and the current one) and draws `MeetingChapterTitleStrip` as an `overlay(alignment: .top)` over a 34 pt room that is a top content margin of the content and the scroller (`contentMargins(.top, _)`), not a `safeAreaInset` and not a `chapterTitle` string; the room is kept from the page's opening when `chapterRoom` is true, or from the end of the final pass, and never given back (design.md, "The strip's room never depends on chapters" and "The room is a content margin").
   Verify: `meeting-replay-chapters` snapshot shows no band or line against the toolbar; the main window chrome tests pass; a hosted test presses Play with following off and the line under the reader moves by less than 1 pt when the strip appears (if it moves, lay the strip over the rows with `overlay(alignment: .top)` and count its height in the follow rule's visible rect).
 
-- [ ] 3.7 Snapshots: `meeting-replay-chapters` (playing, six chapters, two decisions, one action item, title strip), `meeting-replay-chapters-hover`, `meeting-replay-chapters-list`. Fixture times must lie inside the fixture's duration.
+- [x] 3.7 Snapshots: `meeting-replay-chapters` (playing, six chapters, two decisions, one action item, title strip), `meeting-replay-chapters-hover`, `meeting-replay-chapters-list`. Fixture times must lie inside the fixture's duration. As built: registered in `App/WindowSnapshot.swift` from `MeetingFixtures.replay(.chapters)`, `.chaptersHover` and `.chaptersList` (a 6 minute call playing at 3:20, chapters from 0:00 to 6:00); the render and review are the lead's run on GitHub.
   Verify: PNGs read in light and dark; no gold on the bar.
 
-- [ ] 3.8 Docs: move the README planned line to the Meeting replay bullet; `CLAUDE.md`; `DESIGN.md` (chapter list, title strip, the ticks' meaning); `Packages/HaloCore/CLAUDE.md`; point B5 in `add-transcript-player` at this change.
+- [x] 3.8 Docs: move the README planned line to the Meeting replay bullet; `CLAUDE.md`; `DESIGN.md` (chapter list, title strip, the ticks' meaning); `Packages/HaloCore/CLAUDE.md`; point B5 in `add-transcript-player` at this change.
   Verify: `make docs-check`.
 
 - [ ] 3.9 Real app (the owner, about 10 minutes): open three real meetings with summaries. For each chapter: is the title right for what is said where it starts? Is a subject missing that you would have looked for?
 
 - [ ] 3.10 Coverage with the shipping model. Add each line's `heading` and its citations' `startMs` to the `Line` and `Report` in `AppTests/MeetingSummaryEvalTests.swift`, and report the chapter count and the longest stretch between two topic points. This costs nothing in a normal run. Compare times on the fixture's own clock (`finishedMeeting` gives each word 400 ms). The next time the lead runs that opt-in suite for the shipping model, read those numbers for the `medium` and `long` sets over at least five runs each.
   Verify: record the numbers in design.md D6. If more than one run in five has a stretch over a quarter of the meeting with no topic in it, propose a chapter pass as its own change.
+  As built: the report has each line's `heading` and `starts`, and `chapters`, `meetingMilliseconds`, `longestStretchWithoutTopic` and `longestStretchShare`. The run is the lead's, on an idle Mac.
 
 ## 4. Chapters without a summary
 
-- [ ] 4.1 `MeetingChapters.fromTranscript(_ turns: [Turn], durationMilliseconds: Int) -> [MeetingChapter]`, where `Turn` is `startMilliseconds`, `endMilliseconds`, `speaker: String`, `text`. Rules of design D9. Silence is measured from the latest end so far over both sides. Fewer than two chapters, or under 5 minutes, gives none.
+- [x] 4.1 `MeetingChapters.fromTranscript(_ turns: [Turn], durationMilliseconds: Int) -> [MeetingChapter]`, where `Turn` is `startMilliseconds`, `endMilliseconds`, `speaker: String`, `text`. Rules of design D9. Silence is measured from the latest end so far over both sides. Fewer than two chapters, or under 5 minutes, gives none.
   Verify: `MeetingChaptersTests`: 7.9 s and 8 s of silence; overlapping sides are not silence; one speaker for 40 minutes with no pause gives none; a title of exactly six words has no ellipsis; "Yeah." is skipped for the title, and used when the chapter has no longer line; Japanese text gives its first 16 characters.
 
-- [ ] 4.2 In `MeetingPageModel`, use it when `fromTopics` gives none. Turns come from the page's segments. Phase `done` only.
+- [x] 4.2 In `MeetingPageModel`, use it when `fromTopics` gives none. Turns come from the page's segments. Phase `done` only.
   Wait for the first value of the summary observation (or no summaries at all) before using it. `summaryRecord` is nil for a moment on every open, so a meeting with a summary would otherwise flash first-word chapters.
   Verify: `MeetingReplayTests`: no summary, then a summary arrives and replaces them; opening a meeting that has a summary never sets a first-words chapter.
 
-- [ ] 4.3 `PlayerSegment` gets `isSpoken: Bool = false`. `WaveformView`'s hover label, `ChapterListView` and the title strip use SF Pro for those titles.
+- [x] 4.3 `PlayerSegment` gets `isSpoken: Bool = false`. `WaveformView`'s hover label, `ChapterListView` and the title strip use SF Pro for those titles.
   Verify: snapshot `meeting-replay-chapters-spoken`.
 
 - [ ] 4.4 Real app (a person): remove the language models or use a Mac with none, open a meeting over 10 minutes, and check the chapters start where the conversation turns.

@@ -38,6 +38,7 @@ import HaloPlatform
     func receive(_ signal: DictationSignal) {
         switch signal {
         case .keyDown(let id, _): keyDown(id)
+        case .settled(let id, .command, _, _, _): settled(id, holdOver: .zero)
         case .settled(let id, _, _, _, _): settled(id)
         }
     }
@@ -50,16 +51,19 @@ import HaloPlatform
     }
 
     /// When the last open session settles, the gate opens 1 s later; a settled event without a keyDown changes
-    /// nothing.
-    func settled(_ session: UUID) {
+    /// nothing. A voice command has no hold-over of its own (add-voice-commands D3).
+    func settled(_ session: UUID, holdOver own: Duration = NotesWorkGate.releaseDelay) {
         let before = guardState.releaseTime
-        guardState.settled(session: session, at: ContinuousClock.now)
+        let now = ContinuousClock.now
+        guardState.settled(session: session, at: now, holdOver: own)
         guard let after = guardState.releaseTime, after != before else { return }
         holdOver?.cancel()
+        let delay = after - now
+        guard delay > .zero else { return endHoldOver() }
         let clock = self.clock
         holdOver = Task { [weak self] in
             do {
-                try await clock.sleep(for: Self.releaseDelay)
+                try await clock.sleep(for: delay)
             } catch {
                 return
             }

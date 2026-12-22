@@ -101,6 +101,9 @@ import Observation
     /// Lines looked at and rows written, for tests: what one frame costs.
     @ObservationIgnored private(set) var visits = 0
     @ObservationIgnored private(set) var writes = 0
+    /// No scroll of the reader's own runs and no layout after a resize is pending, for tests: what still moves the
+    /// page then is a layout, which a test drives itself.
+    var isAtRest: Bool { goal == nil && layout == nil }
 
     /// Between two scrolls, so one that still runs is not started again on every frame.
     static let targetInterval = 0.5
