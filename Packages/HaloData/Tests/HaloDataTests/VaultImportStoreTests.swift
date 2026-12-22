@@ -168,6 +168,13 @@ import Testing
             #expect(try await store.noteTaintRuns(id: "clip") == initialTaint)
             _ = try await store.undoChangeSet(id: restored, at: time)
             #expect(try await store.noteBody(id: "clip") == edited)
+            // The clipping stays third-party after the Undo and a reindex, without its `source:` property.
+            try await store.reindexNote(id: "clip")
+            let settled = try TaintRuns.labels(for: edited, runs: await store.noteTaintRuns(id: "clip"))
+            #expect(settled == labels)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.markNoteAsOwn(id: "clip", start: 0, end: pasted.utf16.count, at: time)
+            }
         }
     }
 

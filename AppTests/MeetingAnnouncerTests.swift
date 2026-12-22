@@ -48,7 +48,7 @@ import Testing
                 3: [LiveTranscriptSegmentFixture.make("second words")],
             ]
         }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let before = rig.announcements.count
         await rig.tick(5)
         #expect(rig.announcements.count == before)

@@ -22,7 +22,8 @@ import Testing
         CommandRunner(
             .init(
                 service: service, model: model, prepareModel: prepare, contextTokens: 16_000, canAsk: { canAsk },
-                offersDraftsAndQuestions: offersDraftsAndQuestions, writesAvailable: writesAvailable, writesOn: writesOn, sleep: { _ in try Task.checkCancellation() }))
+                offersDraftsAndQuestions: offersDraftsAndQuestions, writesAvailable: writesAvailable,
+                writesOn: writesOn, sleep: { _ in try Task.checkCancellation() }))
     }
 
     private func blocks(_ runner: CommandRunner) -> [CommandBlocks.Block] {

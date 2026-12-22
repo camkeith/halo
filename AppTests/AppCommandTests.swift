@@ -196,7 +196,8 @@ import Testing
             let runner = CommandRunner(
                 .init(
                     service: service, model: { .ready(model) }, contextTokens: 16_000, canAsk: { asks },
-                    offersDraftsAndQuestions: offers, writesAvailable: { CommandJob.writesAvailable(modelID: model.id) },
+                    offersDraftsAndQuestions: offers,
+                    writesAvailable: { CommandJob.writesAvailable(modelID: model.id) },
                     writesOn: { CommandJob.writesAvailable(modelID: $0) }, sleep: { _ in try Task.checkCancellation() })
             )
             let originals = CommandOriginal.Count()
@@ -1342,12 +1343,10 @@ extension AppCommandTests {
         #expect(rig.originals.current == 0)
     }
 
-    /// An app that quits takes its original with it, also when its Undo still waits and another app's toast is the
-    /// live one: the waiting Undo writes nothing and posts nothing.
-    @Test func anAppQuittingReachesItsUndoBehindAnotherAppsToast() async throws {
+    /// Mail's Undo, asked for and still waiting behind a dictation while the toast of a Replace in Notes is live.
+    private func undoWaitingBehindAnotherAppsToast() async throws -> Rig {
         let notes = FrontmostApp(pid: 4_001, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
         let rig = try Rig([Self.reply(), Self.reply("Send the plan, please.")])
-        defer { rig.close() }
         await rig.give("make this friendlier")
         rig.holdAfterChord = true
         rig.controller.accept()
@@ -1385,6 +1384,14 @@ extension AppCommandTests {
         await behind.value
         #expect(await eventually { rig.toast?.title == "Replaced in Notes" })
         #expect(rig.originals.current == 2)
+        return rig
+    }
+
+    /// An app that quits takes its original with it, also when its Undo still waits and another app's toast is the
+    /// live one: the waiting Undo writes nothing and posts nothing.
+    @Test func anAppQuittingReachesItsUndoBehindAnotherAppsToast() async throws {
+        let rig = try await undoWaitingBehindAnotherAppsToast()
+        defer { rig.close() }
         rig.controller.appQuit(Self.mail.pid)
         #expect(rig.originals.current == 1, "the original outlived its app")
         #expect(rig.toast?.title == "Replaced in Notes")
@@ -1392,6 +1399,36 @@ extension AppCommandTests {
         #expect(await eventually { !rig.queue.isBusy })
         await rig.controller.settle()
         #expect(rig.inserts == [Self.rewritten, "Send the plan, please."])
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
+        #expect(rig.originals.current == 1)
+    }
+
+    /// Only the app that quit loses its original: Mail's waiting Undo still writes after some other app is gone.
+    @Test func anUnrelatedAppQuittingKeepsAWaitingUndo() async throws {
+        let rig = try await undoWaitingBehindAnotherAppsToast()
+        defer { rig.close() }
+        rig.front = Self.mail
+        rig.ax.edit { $0.value = "Hi Jon,\n\(Self.rewritten)\nThanks" }
+        rig.controller.appQuit(9_999)
+        #expect(rig.originals.current == 2)
+        rig.queue.leave()
+        #expect(await eventually { !rig.queue.isBusy })
+        await rig.controller.settle()
+        #expect(rig.inserts.last == Self.selected)
+    }
+
+    /// The app quits while its Undo reads the field: the original is not written into whatever is there now.
+    @Test func anAppQuittingDuringItsUndosReadStopsTheWrite() async throws {
+        let rig = try await undoWaitingBehindAnotherAppsToast()
+        defer { rig.close() }
+        rig.front = Self.mail
+        let replaced = "Hi Jon,\n\(Self.rewritten)\nThanks"
+        rig.ax.edit { $0.value = replaced }
+        rig.onRead = { rig.controller.appQuit(Self.mail.pid) }
+        rig.queue.leave()
+        #expect(await eventually { !rig.queue.isBusy })
+        await rig.controller.settle()
+        #expect(rig.ax.value == replaced, "the original was written after its app quit")
         #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
         #expect(rig.originals.current == 1)
     }

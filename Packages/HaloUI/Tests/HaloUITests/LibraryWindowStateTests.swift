@@ -414,6 +414,14 @@ import struct SwiftUI.Binding
         #expect(state.focusSearchRequest == before + 1)
     }
 
+    /// The palette's Record Meeting and Stop Recording Meeting carry the row's own intent, so a row listed before the
+    /// meeting changed never undoes it (add-notch-meetings D8).
+    @Test func recordAndStopRowsCarryTheirIntent() {
+        var state = state(.shipping)
+        #expect(state.run(.command(.recordMeeting)) == .meeting(stop: false))
+        #expect(state.run(.command(.stopRecording)) == .meeting(stop: true))
+    }
+
     /// The palette's period commands are the Calendar section's (add-calendar-views D20); Home pages nothing.
     @Test func periodCommandsGoToTheCalendar() {
         var state = state(.shipping)

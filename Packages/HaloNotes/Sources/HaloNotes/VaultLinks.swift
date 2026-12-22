@@ -189,9 +189,12 @@ public enum VaultLinks {
         return NSRange(location: range.location + delta, length: range.length)
     }
 
-    /// The note path a link names, without a Markdown fragment. URLs are not note occurrences.
+    /// The note path a link names, without a Markdown fragment. A link with no note key (a web or mail address in
+    /// Markdown syntax, `[x](/)`) is not a note occurrence: the index writes no link for it, and the store refuses an
+    /// import that has an occurrence without one.
     /// A reference link can be classified, but its whole span is not a destination to replace.
     static func resolvableTarget(_ link: Link) -> String? {
+        guard link.targetKey != nil else { return nil }
         switch link.syntax {
         case .autolink, .url:
             return nil

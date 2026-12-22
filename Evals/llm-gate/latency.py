@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 FIXTURES = Path(__file__).resolve().parent
-METRICS = ["ttftMs", "wallMs", "decodeTokPerSec", "loadMs", "longestStepMs", "peakBytes"]
+METRICS = ["ttftMs", "wallMs", "decodeTokPerSec", "loadMs", "longestMapMs", "longestStepMs", "peakBytes"]
 WIDTH = max(map(len, METRICS))
 
 
@@ -66,7 +66,9 @@ def digests(lines):
 
 def report(lines):
     builds = sorted({line["build"] for line in lines})
-    print(f"model={lines[0]['model']} builds={','.join(builds)}")
+    # Operations per GPU command buffer in effect, which the bench sets from the model's tier before MLX starts.
+    buffers = sorted({f"{line['build']}:{line.get('operationsPerBuffer') or 'default'}" for line in lines})
+    print(f"model={lines[0]['model']} builds={','.join(builds)} opsPerBuffer={','.join(buffers)}")
     for scenario, rows in groups(lines).items():
         tokens = sorted({(row["promptTokens"], row["generatedTokens"]) for row in rows})
         passed = {row["passed"] for row in rows if "passed" in row}
@@ -102,6 +104,11 @@ def compare_metric(metric, rows):
         if build == "A" and other is not None and value:
             changes.append((other / value - 1) * 100)
     if not changes:
+        # Only one build reports it, as longestMapMs against a build that maps nothing while it loads.
+        for build, mine in sides.items():
+            if mine:
+                print(f"  {metric:{WIDTH}} {build} only: median={number(statistics.median(mine))} "
+                      f"range={number(min(mine))}..{number(max(mine))} n={len(mine)}")
         return
     print(f"  {metric:{WIDTH}} A={number(statistics.median(sides['A']))} B={number(statistics.median(sides['B']))} "
           f"change={statistics.median(changes):+.1f}% range={min(changes):+.1f}..{max(changes):+.1f}% "
