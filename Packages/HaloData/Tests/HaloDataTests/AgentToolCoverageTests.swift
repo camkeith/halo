@@ -91,8 +91,9 @@ import Testing
             ], .exception(.undoAndPutBack))
         add(
             [
-                "deleteFolder", "removeWords", "removeSnippets", "renameOthersSpeaker", "renameGraphIdentity",
-                "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity", "trashGraphIdentity",
+                "deleteFolder", "removeWords", "removeSnippets", "renameOthersSpeaker", "nameMeetingSpeakers",
+                "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
+                "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
                 "clearLearned", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
