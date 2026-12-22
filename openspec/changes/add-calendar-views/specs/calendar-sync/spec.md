@@ -228,11 +228,11 @@ The signed app SHALL hold `com.apple.security.personal-information.calendars` in
 - **THEN** the calendars check passes, finding the entitlement in the signed app and the usage string in its `Info.plist`
 
 ### Requirement: Calendar usage string
-The app SHALL have exactly one `NSCalendarsFullAccessUsageDescription`. Without meeting capture it SHALL read "Halo shows your events in its Calendar, next to your dictations. Your calendar stays on this Mac."; with meeting capture merged it SHALL read "Halo shows your events in its Calendar, names meetings from them and stops recording when an event ends. Your calendar stays on this Mac."
+The app SHALL have exactly one `NSCalendarsFullAccessUsageDescription`. It SHALL read "Halo shows events, names meetings and, if you connect Calendar in Sources, reads invitations in selected calendars. It changes events only if you allow that in Halo." (`add-calendar-editing` design L1 and D22), and SHALL NOT promise that the calendar stays on this Mac.
 
-#### Scenario: Develop build
-- **WHEN** the app is built without meeting capture
-- **THEN** its `Info.plist` has one `NSCalendarsFullAccessUsageDescription` reading "Halo shows your events in its Calendar, next to your dictations. Your calendar stays on this Mac."
+#### Scenario: Built app
+- **WHEN** the app is built
+- **THEN** its `Info.plist` has one `NSCalendarsFullAccessUsageDescription` with that sentence
 
 ### Requirement: Read-version legal text
 The Privacy Policy and Terms in `docs/legal/` and their app copies SHALL describe the reads of design.md D22 (while the Calendar is open, changes noticed only while it is open, details in memory and never saved, own reply status, invitee names only while an event is shown) in one calendar paragraph that also lists meeting capture's moments when present, and SHALL say nothing that implies Halo writes events. The sentence saying Calendar is not in this build SHALL no longer name Calendar.

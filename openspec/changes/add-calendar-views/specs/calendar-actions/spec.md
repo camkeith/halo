@@ -36,7 +36,7 @@ The default router SHALL serve Join by opening the call link with the handler `N
 - **THEN** Join's tooltip reads "Opens the call in your browser"
 
 ### Requirement: Actions hidden or never offered
-The default router SHALL report Open Recording and the Record intent as hidden. It SHALL show Open Meeting and Open Note when their sections ship (`add-small-requests` D1). No action SHALL edit, move or delete a calendar event, and Halo SHALL make no network call for any action.
+The default router SHALL report Open Recording and the Record intent as hidden. It SHALL show Open Meeting and Open Note when their sections ship (`add-small-requests` D1). No action SHALL edit, move or delete a calendar event while `CalendarEditing.isAvailable` is false (`add-calendar-editing` adds Edit, Duplicate and Delete once it is true), and Halo SHALL make no network call for any action.
 
 #### Scenario: Default router answers
 - **WHEN** the tests ask the default router about each action for an upcoming event with a call link

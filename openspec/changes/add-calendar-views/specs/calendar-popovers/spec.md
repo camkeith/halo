@@ -334,11 +334,15 @@ An all-day event's popover SHALL use the all-day date and alert words with no Jo
 - **THEN** the caption reads "In progress · 18 min left" and changes to 17 at the next minute
 
 ### Requirement: Event popover actions
-The event popover SHALL offer Open in Calendar in every state but deleted, Reply or Invite in Calendar where invitees apply, Open Meeting when a meeting is linked or recording, the Record switch when the event qualifies, and URL and notes links that open in the browser and say so, each only when `CalendarLinkRouter` serves it. No control SHALL edit, move or delete the event.
+The event popover SHALL offer Open in Calendar in every state but deleted, Reply or Invite in Calendar where invitees apply, Open Meeting when a meeting is linked or recording, the Record switch when the event qualifies, and URL and notes links that open in the browser and say so, each only when `CalendarLinkRouter` serves it. In a build that cannot change calendars, no control SHALL edit, move or delete the event.
 
 #### Scenario: No edit controls
-- **WHEN** the user opens an own event on a writable calendar
+- **WHEN** the user opens an own event on a writable calendar in a build that cannot change calendars
 - **THEN** the popover offers Open in Calendar and no control that edits, moves or deletes the event
+
+#### Scenario: Edit controls
+- **WHEN** `CalendarEditing.isAvailable` is true and the user opens an event Halo can change (`add-calendar-editing`)
+- **THEN** the popover also offers Edit and Delete
 
 ### Requirement: Join and Copy Link
 The event popover SHALL offer Join and Copy Link whenever a call link exists and the event has not ended. Join SHALL be a plain button until 10 minutes before the start and the primary action from then, its tooltip naming the app `NSWorkspace` resolves or "in your browser".

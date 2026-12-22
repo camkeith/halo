@@ -229,9 +229,7 @@ undone" and loses its Undo entry, which is one branch in `CalendarWriter`.
 change keeps an identifier, as `notTested`: it would need a second calendar, and the probe writes only to "Halo Sync
 Test". The question sheets stack their buttons, so the three long titles of a repeating delete never truncate.
 `CalendarWriter` keeps one record per event, so earlier Undo steps find a recreated event without the `renamed` map
-of D9. Still to build in slice 1: the editor (1.10 to 1.12), the Delete button in the event popover and the Day
-ledger, the Delete key in Month, the accessibility action, New Event's binding and the snapshots. None of it can be
-reached while `CalendarEditing.isAvailable` is false.
+of D9. None of the write path can be reached while `CalendarEditing.isAvailable` is false.
 
 **L7. The editor is a sheet, not a popover (changes D5 and the placement part of D6).** A sheet on the library window
 stays up when another app covers the window, keeps the system's Tab order, and takes no outside clicks, so none of
@@ -241,17 +239,48 @@ popover wiring could not be compiled or clicked through without an app build. Wh
 sheet too far from the block and a builder who can run the app moves the same `CalendarEventEditorModel` into a
 popover.
 
-**L8. The Command-K "New Event" row waits.** `CommandOverlay` belongs to another track tonight. New Event is in the
-header, the Event menu, the empty-grid menu, a double-click, Return on the slot cursor and Command-Shift-Option-N.
+**L8. The Command-K "New Event" row** is listed in Calendar only while an event can be added: this build may change
+calendars and Halo has full access (`PaletteContext.canAddEvents`).
 
-**L9. Where Month differs.** A double-click on a Month event opens the editor; a double-click on an empty Month day, a
-day header or the all-day strip does not add an event yet.
+**L9. Double-clicks.** On an empty Month day a new event starts at 9 AM, or at the next half hour today. On a day
+header or an empty all-day row it is an all-day event. The slot cursor places a new event only while its day is on
+screen: it outlives a change of week, and an event would otherwise be added where nobody sees it.
+
+## Decisions 2026-12-22 (builder)
+
+**L10. One toast, one Undo entry.** The toast on screen belongs to the Undo entry it offers. Using either one ends the
+other, and a delete that is written takes only its own toast with it, never the toast of a later change.
+
+**L11. Undo after a written delete.** The toast can outlive the 10 seconds, because the pointer over it keeps it up.
+Its Undo then makes the event again, as Edit > Undo does. An event that repeats or has guests loses its Undo when the
+write starts, not when it ends. If the account refuses the delete, an Undo pressed meanwhile adds nothing, because the
+event was never removed.
+
+**L12. Quitting waits for more than deletes.** `CalendarTermination` also waits for a save under way and for arrow
+presses not yet saved, for at most 2 seconds in all. It runs inside `QuitAfterInsertions.questions`, after Ask and
+before notes. When the window closes or the switch is turned off, an open question is answered with Cancel, and arrow
+presses that would ask one go back.
+
+**L13. The order of the now and next line and of Search** is the fetch's own order while nothing waits, and events that
+start together keep one order while something does. Both are read in every build, so this holds with the switch off.
+
+**L14. All-day events ignore minutes.** Control-Option-Up and Down do nothing on one: 15 minutes would store it on two
+days.
+
+**L15. The probe also runs Halo's own path.** Answer (h) creates five kinds of event as the editor does, changes each
+one and undoes it, and names the fields that read back differently. "none" everywhere means the compare before Undo
+works. Any other answer names a field for which Undo would say "changed in another app", and that has to be fixed
+before `CalendarEditing.isAvailable` is true.
+
+**L16. Slices 2 to 5 are partly here.** Editing an event (slice 2) is part of the first slice by the lead's decision.
+Repeat rows (slice 4), typed times, Duplicate and arrow moves (slice 5) were built with the editor and stay behind the
+same constant. No drag on the grid (slice 3) is built.
 
 ## Probe results
 
 Not yet run. `-HaloCalendarWriteProbe <absolute file>` is built (1.1) and `CalendarEditing.isAvailable` stays false
 until a person has run it on a throwaway calendar named "Halo Sync Test" (P1). The answers belong here, under the
-letters of task 1.1.
+letters of task 1.1, with (h) from L15.
 
 ## The legal text, ready to apply with the constant (L1)
 
