@@ -320,6 +320,12 @@ import Testing
 }
 
 @MainActor @Suite struct CommandPanelViewTests {
+    /// The panel is key when its field appears, and SwiftUI gives the focus only in a key window.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+    }
+
     /// The height the view asks for, as the panel hears it.
     private func height(of state: CommandPanelState) async -> CGFloat {
         var heights: [CGFloat] = []
@@ -348,13 +354,15 @@ import Testing
 
     /// The typed command's field takes the focus as the panel opens, so the person can type without a click, and Return
     /// finds an editable field (`CommandPanel.isEditingCommand` in the App).
-    @Test func theTypedFieldTakesTheFocus() async {
-        let window = NSWindow(
+    /// SwiftUI hands out the focus in a turn of the run loop, which hundreds of other tests on the main actor can hold up
+    /// for seconds, so the test turns it itself.
+    @Test func theTypedFieldTakesTheFocus() {
+        let window = KeyWindow(
             contentRect: CGRect(x: 0, y: 0, width: CommandPanelFrame.width, height: 200), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         /// Whether an editable field has the focus within `limit`.
-        func focused(_ content: CommandPanelState.Content, within limit: Duration) async -> Bool {
+        func focused(_ content: CommandPanelState.Content, within limit: Duration) -> Bool {
             let view = NSHostingView(
                 rootView: CommandPanelView(
                     state: CommandPanelState(instruction: "", kind: .write, content: content, source: .command),
@@ -365,11 +373,11 @@ import Testing
             repeat {
                 view.layoutSubtreeIfNeeded()
                 if (window.firstResponder as? NSTextView)?.isEditable == true { return true }
-                try? await Task.sleep(for: .milliseconds(10))
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             } while ContinuousClock.now < deadline
             return false
         }
-        #expect(await focused(.typing, within: waitLimit(.seconds(5))))
-        #expect(await !focused(.message(.unusable), within: .milliseconds(100)))
+        #expect(focused(.typing, within: waitLimit(.seconds(5))))
+        #expect(!focused(.message(.unusable), within: .milliseconds(100)))
     }
 }
