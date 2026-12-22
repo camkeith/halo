@@ -489,7 +489,8 @@ enum ChangeJournal {
             arguments: StatementArguments(versionIDs))
     }
 
-    /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
+    /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state, except that a
+    /// reset of pinned positions still brings back the places that no erased item took with it.
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
     /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
@@ -517,6 +518,10 @@ enum ChangeJournal {
             {
                 return try GraphBundleJournal.undo(
                     db, set: merge, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+            }
+            // A withdrawn item takes only its own places out of a reset of pinned positions.
+            if state == .tombstone, try GraphPinJournal.holdsPlaces(db, set: changeSetID) {
+                return try GraphPinJournal.undo(db, set: changeSetID, stamp: createdAt)
             }
             // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
             return UndoResult(

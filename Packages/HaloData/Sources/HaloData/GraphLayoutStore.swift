@@ -260,6 +260,14 @@ enum GraphPinJournal {
             })
     }
 
+    /// Deleting a `graph_layout` row retires each change that refers to it and takes only its own place out of them, so
+    /// a retired reset can still hold the places of the other items.
+    static func holdsPlaces(_ db: Database, set: String) throws -> Bool {
+        try Int.fetchOne(
+            db, sql: "SELECT 1 FROM change_field WHERE change_set_id=? AND object_kind=? LIMIT 1",
+            arguments: [set, objectKind]) != nil
+    }
+
     /// Reverts one pin, or every pin of a reset. A place the owner changed later is kept and reported.
     static func undo(_ db: Database, set: String, stamp: String) throws -> UndoResult {
         let rows = try Row.fetchAll(

@@ -238,7 +238,8 @@ import Testing
         let again = try await store.resetGraphPins(at: date)
         #expect(again.pins == 2)
         try await store.deleteNoteNow(id: first)
-        #expect(try await store.undoChangeSet(id: #require(again.changeSetID), at: date).state == .tombstone)
+        #expect(try await store.undoChangeSet(id: #require(again.changeSetID), at: date).state == .undone)
+        #expect(try await store.graphLayout(.web, ids: [plan, later], access: access(store)) == [pin(later, 30)])
         let left = try await store.withDatabase { db in
             try Int.fetchOne(
                 db,
@@ -248,6 +249,45 @@ import Testing
                     """)
         }
         #expect(left == 0)
+        await store.close()
+    }
+
+    /// Erasing a note after the reset withdraws the places its proof led to, and those alone. Undo and Redo still move
+    /// every other pin.
+    @Test func resetIsStillUndoneAfterANoteThatLinkedToOnePinIsErased() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let plan = NoteGraph.noteKey(try await store.createNote(title: "Plan", body: "Rail", at: date))
+        let budget = NoteGraph.noteKey(try await store.createNote(title: "Budget", body: "Bridge", at: date))
+        let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: date).identity
+        let journal = try await store.createNote(title: "Journal", body: "[[Plan]]", at: date)
+        let ids: Set = [plan, budget, jon.id]
+        for (x, id) in [plan, budget, jon.id].enumerated() {
+            _ = try await store.setGraphPin(
+                .web, position: .init(id: id, x: Double(x), y: 2, pinned: true), access: access(store), at: date)
+        }
+        let kept = try await store.graphLayout(.web, ids: [budget, jon.id], access: access(store))
+        #expect(kept.count == 2)
+        let reset = try #require(try await store.resetGraphPins(at: date.addingTimeInterval(1)).changeSetID)
+        try await store.deleteNoteNow(id: journal)
+
+        let undo = try await store.undoChangeSet(id: reset, at: date.addingTimeInterval(2))
+        #expect(undo.state == .undone)
+        #expect(try await store.graphLayout(.web, ids: [plan], access: access(store)).isEmpty)
+        for pin in kept { #expect(try await store.graphLayout(.web, ids: [pin.id], access: access(store)) == [pin]) }
+        let redo = try await store.undoChangeSet(
+            id: #require(undo.recordedChangeSetID), at: date.addingTimeInterval(3))
+        #expect(redo.state == .undone)
+        #expect(try await store.graphLayout(.web, ids: ids, access: access(store)).isEmpty)
+
+        // With its last place withdrawn, the reset has nothing to bring back.
+        let again = try #require(redo.recordedChangeSetID)
+        try await store.deleteNoteNow(id: String(budget.dropFirst("note:".count)))
+        try await store.forgetGraphIdentity(id: jon.id, expectedRevision: jon.revision, at: date)
+        #expect(try await store.undoChangeSet(id: again, at: date.addingTimeInterval(4)).state == .tombstone)
         await store.close()
     }
 
