@@ -290,7 +290,7 @@ report noVaultOutbound "$(
 #     Intents and launch arguments may name none of them, called or passed on as a function, and no App file runs a
 #     recorded shortcut's handler itself. HaloPlatform defines them and tests drive them. Each file is matched whole,
 #     so a call that swift-format wraps is still found.
-STARTS='\b(?:turnOn|toggle|togglePause|resume)\s*\(\s*from:|\bcontroller(?:\(\))?[?!]?\s*\.turnOn\b'
+STARTS='\b(?:turnOn|toggle|togglePause|resume)\s*\(\s*from:|\bcontroller(?:\(\))?[?!]?\s*\.(?:turnOn|resume|toggle|togglePause)\b'
 STARTS+='|\bAlwaysOn(?:Controller|Wiring|Recorder|SpeechDetector)\b|\brole:\s*\.standing\b'
 STARTS+='|\.(?:markRunning|recordConsent)\b|\bsetOn\s*\(\s*true\b'
 STARTS+='|\bhandlers[?!]?\s*\.(?:handle|alwaysOn)\b'

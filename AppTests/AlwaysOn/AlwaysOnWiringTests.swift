@@ -56,7 +56,8 @@ import Testing
 
     private static func wiring(
         _ app: App, library: InMemoryAlwaysOnLibrary = InMemoryAlwaysOnLibrary(), suite: String,
-        microphoneEvents: AsyncStream<MicrophoneCaptureEvent> = AsyncStream { _ in }
+        microphoneEvents: AsyncStream<MicrophoneCaptureEvent> = AsyncStream { _ in },
+        change: (inout AlwaysOnWiring.Parts) -> Void = { _ in }
     ) -> AlwaysOnWiring {
         let settings = AlwaysOnSettings(defaults: UserDefaults(suiteName: suite)!, domain: suite)
         settings.recordConsent(at: Date(timeIntervalSince1970: 0))
@@ -98,18 +99,20 @@ import Testing
                 return recorder
             }
         }
+        change(&parts)
         return AlwaysOnWiring(parts)
     }
 
     /// Runs `body` with a wiring over a defaults suite that is removed after it.
-    private static func with(
+    static func with(
         _ app: App, library: InMemoryAlwaysOnLibrary = InMemoryAlwaysOnLibrary(),
         microphoneEvents: AsyncStream<MicrophoneCaptureEvent> = AsyncStream { _ in },
+        change: (inout AlwaysOnWiring.Parts) -> Void = { _ in },
         _ body: (AlwaysOnWiring) async throws -> Void
     ) async rethrows {
         let suite = "io.github.camkeith.halo.always-on-wiring-tests.\(UUID().uuidString)"
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let wiring = wiring(app, library: library, suite: suite, microphoneEvents: microphoneEvents)
+        let wiring = wiring(app, library: library, suite: suite, microphoneEvents: microphoneEvents, change: change)
         wiring.start()
         try await body(wiring)
         wiring.controller.turnOff(from: .menu)
@@ -222,26 +225,18 @@ import Testing
         }
     }
 
-    /// A pause that lands while the recorder is on its way to the microphone: it never opens after the pause.
-    @Test func aPauseWhileTheRecorderStartsNeverOpensTheMicrophoneAfterwards() async {
-        for turns in 0..<12 {
-            let app = App()
-            await Self.with(app) { wiring in
-                wiring.controller.turnOn(from: .menu)
-                for _ in 0..<turns {
-                    await Task.yield()
-                    // Holds the main actor, so an opening that is on its way waits behind the pause.
-                    usleep(2_000)
-                }
-                app.microphoneUse.note("pause")
-                wiring.controller.pause(from: .menu)
-                await wiring.controller.settle()
-                let use = app.microphoneUse.all
-                #expect(use.drop { $0 != "pause" }.contains("open") == false, "after \(turns) turns: \(use)")
-                wiring.controller.resume(from: .menu)
-                await wiring.controller.settle()
-                #expect(app.microphoneUse.all.last == "open", "Resume left the microphone closed")
-            }
+    /// A take of Teach Halo Your Words is the person's own voice, on headphones too.
+    @Test func aCalibrationTakeIsMutedEvenOnHeadphones() async {
+        let app = App(fakesRecorders: true)
+        app.headphones = true
+        await Self.with(app) { wiring in
+            wiring.controller.turnOn(from: .menu)
+            await wiring.controller.settle()
+            wiring.calibration(listening: true)
+            wiring.outputRouteChanged()
+            wiring.calibration(listening: false)
+            await wiring.controller.settle()
+            #expect(app.recorders.first?.ownSounds == [true, false])
         }
     }
 

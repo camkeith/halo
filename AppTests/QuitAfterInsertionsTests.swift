@@ -158,6 +158,84 @@ struct QuitAfterInsertionsTests {
     }
 
     enum AskPath { case wait, saveFailedCancel, quit }
+
+    // MARK: Always-on is the last step (add-always-on D6.8, Quit)
+
+    /// What the quit questions say, and when.
+    enum Answer: CaseIterable { case cancelAtOnce, cancelLater }
+
+    /// A quit that the owner cancels never reaches Always-on, whose controller would not record again in this run.
+    @Test(arguments: Answer.allCases, [false, true])
+    func aCancelledQuitLeavesAlwaysOnRecording(answer: Answer, busy: Bool) async {
+        let rig = await AlwaysOnRig.recording()
+        let queue = InsertionQueue()
+        if busy { #expect(queue.tryEnter(.dictation)) }
+        var asked: QuitAnswer?
+        var replies: [Bool] = []
+        let now = QuitAfterInsertions.reply(
+            queue: queue,
+            next: {
+                asked = $0
+                return answer == .cancelAtOnce ? .terminateCancel : .terminateLater
+            },
+            last: { rig.controller.terminate(reply: $0) }, reply: { replies.append($0) })
+        if busy { queue.leave() }
+        #expect(await eventually { asked != nil })
+        if answer == .cancelLater { asked?(false) }
+        #expect(await eventually { now == .terminateCancel || replies == [false] })
+        await rig.settle()
+        #expect(rig.recorders.count == 1 && rig.recorders[0].stops == 0)
+        #expect(!rig.settings.ranCleanly)
+        // It still starts recorders: Pause and Resume work as before.
+        rig.controller.pause(from: .menu)
+        rig.controller.resume(from: .menu)
+        await rig.settle()
+        #expect(rig.controller.state == .recording && rig.recorders.count == 2)
+    }
+
+    /// The quit goes on: Always-on stops after the questions were answered, and AppKit hears yes once it has.
+    @Test(arguments: [true, false], [false, true])
+    func aQuitThatGoesOnStopsAlwaysOnLast(later: Bool, busy: Bool) async {
+        let rig = await AlwaysOnRig.recording()
+        let queue = InsertionQueue()
+        if busy { #expect(queue.tryEnter(.dictation)) }
+        var asked: QuitAnswer?
+        var replies: [Bool] = []
+        let now = QuitAfterInsertions.reply(
+            queue: queue,
+            next: {
+                #expect(rig.recorders[0].stops == 0, "Always-on stopped before the questions")
+                asked = $0
+                return later ? .terminateLater : .terminateNow
+            },
+            last: { rig.controller.terminate(reply: $0) },
+            reply: {
+                #expect(rig.recorders[0].stops == 1, "Halo quits before Always-on stopped")
+                replies.append($0)
+            })
+        #expect(now == .terminateLater)
+        if busy {
+            #expect(asked == nil && rig.recorders[0].stops == 0)
+            queue.leave()
+        }
+        #expect(await eventually { asked != nil })
+        if later {
+            await rig.settle()
+            #expect(rig.recorders[0].stops == 0 && replies.isEmpty)
+            asked?(true)
+        }
+        #expect(await eventually { replies == [true] })
+        #expect(rig.settings.ranCleanly)
+    }
+
+    /// With Always-on absent, or with nothing recorded, the quit answers as it did without it.
+    @Test func aQuitWithNothingToStopAnswersAtOnce() {
+        let rig = AlwaysOnRig()
+        let reply = QuitAfterInsertions.reply(
+            queue: InsertionQueue(), next: { _ in .terminateNow }, last: { rig.controller.terminate(reply: $0) },
+            reply: { _ in Issue.record("replied") })
+        #expect(reply == .terminateNow)
+    }
 }
 
 /// Halo's quit as `AppDelegate` wires it, over a busy queue: the quit questions are `next`, and the answer it gets is

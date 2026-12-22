@@ -599,6 +599,20 @@ import Testing
         #expect(rig.recorders.count == 1, "A recorder started while Halo quits")
     }
 
+    /// Quitting while the owner's own pause holds is a clean exit, so the next launch is paused by the owner again and
+    /// says nothing of a crash.
+    @Test(arguments: [true, false]) func quittingDuringTheOwnersPauseIsACleanExit(asked: Bool) async {
+        let paused = await AlwaysOnRig.recording()
+        paused.controller.pause(from: .menu)
+        await paused.settle()
+        Self.quit(paused, asked: asked)
+        #expect(paused.settings.ranCleanly)
+        let next = AlwaysOnRig(after: paused)
+        next.controller.restore()
+        #expect(next.controller.state == .paused([.owner]))
+        #expect(next.toasts.isEmpty)
+    }
+
     /// The app goes away without waiting for the store.
     @Test func goingAwayDropsTheDemandAndIsACleanExit() async {
         let rig = await AlwaysOnRig.recording()
