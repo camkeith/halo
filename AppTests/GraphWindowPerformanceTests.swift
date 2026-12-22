@@ -219,7 +219,7 @@
         }
 
         private func mounted(
-            _ window: NSWindow, where matches: (Sample) -> Bool
+            _ window: NSWindow, where matches: @escaping (Sample) -> Bool
         ) async throws -> GraphCanvasView {
             func find(_ view: NSView) -> GraphCanvasView? {
                 if let canvas = view as? GraphCanvasView, let sample = canvas.viewport?.measurement,
