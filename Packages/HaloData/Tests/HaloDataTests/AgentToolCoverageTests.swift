@@ -23,6 +23,8 @@ import Testing
         case graphLayoutAndReview, memory, editorSave
         /// Undo and Put Back: the owner's way back from a change, Ask's included. Not in D9's list; decided here.
         case undoAndPutBack
+        /// Only a person starts Always-on, and no model may start, change or erase what it heard (add-always-on D5).
+        case alwaysOn
     }
 
     static let decisions: [String: Decision] = {
@@ -69,7 +71,8 @@ import Testing
         add(
             [
                 "beginVaultImport", "finishVaultImport", "importSnippets", "importWords", "prepareVaultDictationExport",
-                "publishVaultExport", "forgetVaultSource", "confirmVaultRecovery", "reissueVaultRecovery",
+                "prepareVaultExport", "promoteVaultExport", "discardVaultExport", "publishVaultExport",
+                "forgetVaultSource", "confirmVaultRecovery", "reissueVaultRecovery",
                 "pendingVaultRecoveryKey", "addAttachment",
             ], .exception(.importsAndExports))
         add(
@@ -90,6 +93,11 @@ import Testing
         add(["saveNote", "insertNote"], .exception(.editorSave))
         add(
             [
+                "createHeard", "finishHeard", "addHeardDictation", "zeroHeard", "discardHeard", "applyHeardRetention",
+                "trashAllHeard", "deleteAllHeardNow",
+            ], .exception(.alwaysOn))
+        add(
+            [
                 "undoChangeSet", "undoTurn", "undoStep", "undoReplacement", "undoTeachWords", "restoreNote",
                 "restoreMeeting", "restoreConversation", "restoreDictations", "restoreNoteVersion",
                 "restorePersonalization", "restorePreviousTranscript", "restoreReplacements", "restoreGraphIdentity",
@@ -104,7 +112,7 @@ import Testing
                 "clearLearned", "clearWritingSigns", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText",
                 "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
-                "linkMeetingCalendar", "branchConversationWithUndo",
+                "linkMeetingCalendar", "branchConversationWithUndo", "prepareFinalTranscript",
             ], .notYet)
         add(
             [
@@ -123,7 +131,7 @@ import Testing
                 // Meeting capture and processing.
                 "beginMeetingJournal", "finishMeetingJournal", "insertMeeting", "insertLiveSegments", "replaceSegments",
                 "addSpan", "commitFinalTranscript", "markFinalDone", "markFinalFailed", "setMeetingState",
-                "setOthersCaptured", "recoverMeeting", "saveMeetingSummary",
+                "setOthersCaptured", "recoverMeeting", "saveMeetingSummary", "createMeeting", "resumeMeeting",
                 // The library itself.
                 "open", "unlock", "vaultRecoveryStatus", "reindexNote", "attachmentData",
             ], .notOwnersCommand)
@@ -147,11 +155,19 @@ import Testing
         #expect(later.isDisjoint(with: AgentToolName.allCases.map(\.rawValue)), "a later tool shipped: move it up")
     }
 
+    /// Whatever `LocalStore+Heard` can write is Always-on's own, whichever name a later change gives it.
+    @Test func noToolWritesWhatAlwaysOnHeard() throws {
+        let heard = try Self.publicWriters().filter { $0.contains("Heard") }
+        #expect(heard.count >= 8)
+        for name in heard { #expect(Self.decisions[name] == .exception(.alwaysOn), "\(name)") }
+    }
+
     /// The scan proves itself on a writer reached only through a private helper, and on a reader.
     @Test func theScanFollowsHelpers() throws {
         let writers = try Self.publicWriters()
         #expect(writers.contains("commitNote"))  // through commitNoteNow
         #expect(writers.contains("createNote") && writers.contains("trashNote"))
+        #expect(writers.contains("createHeard"))  // through durableWrite
         #expect(!writers.contains("noteBody") && !writers.contains("steps"))
     }
 
@@ -163,8 +179,8 @@ import Testing
         var callees: Set<String>
     }
 
-    /// Public functions of `LocalStore` whose body writes: it calls `write`, `writeNote` or `withWrite`, or a function
-    /// of `LocalStore` that does.
+    /// Public functions of `LocalStore` whose body writes: it calls `write`, `durableWrite`, `writeNote` or `withWrite`,
+    /// or a function of `LocalStore` that does.
     static func publicWriters() throws -> Set<String> {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/HaloData")
@@ -199,7 +215,7 @@ import Testing
         }
         var writing = Set(
             functions.filter {
-                $0.value.contains { !$0.callees.isDisjoint(with: ["write", "writeNote", "withWrite"]) }
+                $0.value.contains { !$0.callees.isDisjoint(with: ["write", "durableWrite", "writeNote", "withWrite"]) }
             }
             .keys)
         var grew = true

@@ -95,6 +95,12 @@ extension LocalStore {
         }
     }
 
+    /// The ids of conversations in `states`, oldest first, those in Trash left out: the ones that still wait for their
+    /// transcript, which only Always-on's own queue writes (D17).
+    public func heardIDs(in states: [MeetingState]) async throws -> [String] {
+        try await ids(of: .heard, in: states)
+    }
+
     /// Marks samples of the conversation as a dictation's: they are silent there, because the words are in Dictations.
     /// A range may come twice or overlap one already stored, and the store keeps their union. Ignored for a
     /// conversation that is gone.

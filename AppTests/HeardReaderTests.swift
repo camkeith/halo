@@ -82,6 +82,46 @@ import Testing
         }
     }
 
+    /// Ask's tools (add-agent-tools D5): `list_items` gives the conversation no number, `search_library` finds only the
+    /// meeting, and `open_item` refuses the conversation even when a run holds a number for it.
+    @Test func asksToolsReachOnlyTheMeeting() async throws {
+        let (temporary, heard, meeting) = try await library()
+        defer { temporary.remove() }
+        let store = temporary.store
+        while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let scope = AskScope(shipped: [.meetings, .dictations, .notes, .chats])
+        let question = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Which meetings were there?", sentAt: now, lookIn: scope)
+        try await store.createConversation(firstVersion: question, attachments: [], at: now)
+        let reader = AgentReader(
+            store: store, retriever: AskRetriever(store: store), scope: scope,
+            replyID: try await store.beginReply(versionID: question.id, at: now), chatID: nil, now: now,
+            calendar: calendar)
+        func arguments(_ tool: AgentToolName, _ json: String) throws -> AgentArguments {
+            try AgentArguments(
+                LLMToolCall(name: tool.rawValue, arguments: json), offered: AgentTools.offered(changes: false))
+        }
+
+        var run = AgentRun(passages: [])
+        let list = try arguments(.listItems, #"{"kind":"meetings"}"#)
+        _ = try await reader.read(.listItems, list, run: &run).result.get()
+        #expect(run.source(1)?.id == meeting && run.source(2) == nil)
+        let search = try arguments(.searchLibrary, #"{"words":"\#(Self.word)"}"#)
+        let found = try await reader.read(.searchLibrary, search, run: &run)
+        #expect(!found.sources.isEmpty && found.sources.allSatisfy { $0.itemID == meeting })
+
+        let open = try arguments(.openItem, #"{"item":1}"#)
+        var meetingRun = AgentRun(passages: [.init(kind: "meeting", id: meeting)])
+        #expect(try await reader.read(.openItem, open, run: &meetingRun).result.get().contains(Self.word))
+        var heardRun = AgentRun(passages: [.init(kind: "meeting", id: heard)])
+        let refused = try await reader.read(.openItem, open, run: &heardRun)
+        #expect(
+            refused.result == .failure(AgentCallError("item 1 is gone or outside Look In for this question"))
+                && refused.sources.isEmpty)
+    }
+
     /// No summary by itself, at launch, or for a caller that asks by id, so the language model never reads one.
     @Test func noSummaryIsWrittenForAConversation() async throws {
         let (temporary, heard, _) = try await library()

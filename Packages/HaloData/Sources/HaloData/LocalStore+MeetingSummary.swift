@@ -195,7 +195,8 @@ extension LocalStore {
         try observeLibrary { db in try Self.storedActionItems(db) }
     }
 
-    /// The finished meetings without a summary that still wait for one, oldest first (launch recovery).
+    /// The finished meetings without a summary that still wait for one, oldest first (launch recovery). A conversation
+    /// never gets one (add-always-on D8).
     public func meetingsWithoutSummary(since date: Date) async throws -> [String] {
         let stamp = StoreTime.string(from: date)
         return try await exclusive {
@@ -203,7 +204,8 @@ extension LocalStore {
                 try String.fetchAll(
                     db,
                     sql: """
-                        SELECT id FROM meeting m WHERE state='done' AND trashed_at IS NULL AND created_at>=?
+                        SELECT id FROM meeting m
+                        WHERE state='done' AND trashed_at IS NULL AND origin='meeting' AND created_at>=?
                           AND NOT EXISTS (SELECT 1 FROM meeting_summary s WHERE s.meeting_id=m.id)
                         ORDER BY created_at,id
                         """, arguments: [stamp])

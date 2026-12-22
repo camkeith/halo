@@ -193,12 +193,16 @@ import Testing
                     })
             }
         }
-        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v46-meeting-speakers")
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v47-ask-steps")
         try await old.open()
         let meeting = try await finishedMeeting(old, at: start, title: "Before")
         let before = try await row(old, meeting)
         let oldTriggers = try await triggers(old)
         await old.close()
+        let next = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v48-always-on")
+        try await next.open()
+        let newTriggers = try await triggers(next)
+        await next.close()
 
         let store = fixture.store()
         try await store.open()
@@ -207,7 +211,6 @@ import Testing
         #expect(record.origin == .meeting && record.heardExpiresAt == nil && record.recordings.count == 2)
 
         // Six triggers changed, each only by its condition. One rebuilt from an older text would undo a later migration.
-        let newTriggers = try await triggers(store)
         #expect(Set(newTriggers.keys) == Set(oldTriggers.keys))
         let changed = newTriggers.filter { $0.value != oldTriggers[$0.key] }
         #expect(

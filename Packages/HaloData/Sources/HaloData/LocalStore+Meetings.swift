@@ -723,9 +723,13 @@ extension LocalStore {
     // MARK: Reads
 
     /// The ids of meetings in `states`, oldest first, trashed ones excluded: launch recovery finds the meetings that
-    /// still wait for their final pass (`interrupted`, `processing`). Conversations wait for the same pass, after every
-    /// meeting (add-always-on D7).
+    /// still wait for their final pass (`interrupted`, `processing`). A conversation is in `heardIDs(in:)` only, so
+    /// nothing that runs meetings' passes ever takes one (add-always-on D17).
     public func meetingIDs(in states: [MeetingState]) async throws -> [String] {
+        try await ids(of: .meeting, in: states)
+    }
+
+    func ids(of origin: MeetingOrigin, in states: [MeetingState]) async throws -> [String] {
         guard !states.isEmpty else { return [] }
         let marks = Array(repeating: "?", count: states.count).joined(separator: ", ")
         return try await exclusive {
@@ -733,10 +737,10 @@ extension LocalStore {
                 try String.fetchAll(
                     db,
                     sql: """
-                        SELECT id FROM meeting WHERE state IN (\(marks)) AND trashed_at IS NULL
-                        ORDER BY origin = 'heard', created_at, id
+                        SELECT id FROM meeting WHERE state IN (\(marks)) AND trashed_at IS NULL AND origin = ?
+                        ORDER BY created_at, id
                         """,
-                    arguments: StatementArguments(states.map(\.rawValue)))
+                    arguments: StatementArguments(states.map(\.rawValue) + [origin.rawValue]))
             }
         }
     }

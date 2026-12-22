@@ -419,7 +419,8 @@ extension LocalStore {
 
     // MARK: Reads
 
-    /// Read the captions and their redaction generation together so a saved excerpt can be checked later.
+    /// Read the captions and their redaction generation together so a saved excerpt can be checked later. Nil for a
+    /// conversation Always-on heard, which Ask never reads (add-always-on D8).
     public func askMeetingTranscript(id: String) async throws -> AskMeetingTranscript? {
         try await exclusive {
             try await self.read { db in
@@ -430,7 +431,7 @@ extension LocalStore {
                             SELECT title, in_person, speaker_others, redaction_generation,
                               in_person = 1 OR calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL
                                 AS outside
-                            FROM meeting WHERE id = ? AND trashed_at IS NULL
+                            FROM meeting WHERE id = ? AND trashed_at IS NULL AND origin = 'meeting'
                             """, arguments: [id])
                 else { return nil }
                 let segments = try Self.storedMeetingSegments(db, id: id)
@@ -480,7 +481,8 @@ extension LocalStore {
                             SELECT id, created_at, CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting'
                               ELSE title END AS title,
                               calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL AS invited
-                            FROM meeting WHERE trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                            FROM meeting WHERE trashed_at IS NULL AND origin = 'meeting'
+                              AND created_at >= ? AND created_at < ?
                             ORDER BY created_at DESC, id DESC LIMIT ?
                             """, arguments: [from, until, limit]
                     ).map { row in
@@ -502,7 +504,8 @@ extension LocalStore {
                             kind: .dictation, id: row["id"], title: "Dictation",
                             date: StoreTime.date(from: row["created_at"]), label: .firstParty)
                     }
-                case .chat:
+                // What Always-on heard stays out of Ask until Ask can cite a conversation (add-always-on D8).
+                case .chat, .heard:
                     return []
                 }
             }

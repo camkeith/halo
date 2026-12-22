@@ -441,7 +441,7 @@ import Testing
             #expect(record.state == .processing && record.recordings.map(\.frameCount) == [2, 3])
             #expect(try await store.discardHeard(id: id) == false)
             #expect(try await audio(store, id).last == pcm16(rampSamples(3 * 16_000)))
-            #expect(try await store.meetingIDs(in: [.processing]) == [id])
+            #expect(try await store.heardIDs(in: [.processing]) == [id])
 
             // The pass read all of it and found nothing. A zero with no piece to bring back changes no state.
             try await heardWords(store, id, [])
@@ -543,7 +543,7 @@ import Testing
                 try await store.markFinalFailed(id: id, stoppedMs: 0, redactionGeneration: generation)
             }
             #expect(try await store.meetingSegments(id: id).isEmpty)
-            #expect(try await store.meetingIDs(in: [.processing, .interrupted]) == [id])
+            #expect(try await store.heardIDs(in: [.processing, .interrupted]) == [id])
 
             // Its lines may touch the silent range: nothing in them can come from it.
             try await heardWords(store, id, [(0, 1_100, "one"), (1_900, 2_900, "three")])
@@ -632,13 +632,14 @@ import Testing
         await reopened.close()
     }
 
-    @Test func waitingConversationsComeAfterEveryMeeting() async throws {
+    @Test func conversationsWaitApartFromMeetings() async throws {
         try await withStore { _, store in
             let start = try meetingDate("2026-12-01T09:00:00Z")
             let heard = try await finishedHeard(store, at: start)
             let laterHeard = try await finishedHeard(store, at: start.addingTimeInterval(10))
             let meeting = try await finishedMeeting(store, at: start.addingTimeInterval(20), state: .processing)
-            #expect(try await store.meetingIDs(in: [.processing]) == [meeting, heard, laterHeard])
+            #expect(try await store.meetingIDs(in: [.processing]) == [meeting])
+            #expect(try await store.heardIDs(in: [.processing]) == [heard, laterHeard])
         }
     }
 

@@ -132,6 +132,14 @@ import Testing
             Reader(name: "graph inbox") {
                 try await store.graphInbox(scope: f.scope).contains { $0.nodeKey == node }
             },
+            Reader(name: "ask list_items") {
+                try await store.askItemRows(kind: .meeting, limit: 10).contains { $0.id == id }
+            },
+            Reader(name: "ask open_item") { try await store.askMeetingTranscript(id: id) != nil },
+            Reader(name: "meetings without a summary") {
+                try await store.meetingsWithoutSummary(since: f.start.addingTimeInterval(-60)) == [id]
+            },
+            Reader(name: "meetingIDs") { try await store.meetingIDs(in: [.done]) == [id] },
         ]
         for reader in readers { #expect(try await reader.finds(), "\(reader.name) must find a meeting first") }
         try await setOrigin(store, id, .heard)
@@ -290,7 +298,8 @@ import Testing
         let store = f.store
         var ids: [String] = []
         for _ in 0..<4 { ids.append(try await finishedHeard(store, at: f.start, words: "Jon leads \(Self.word)")) }
-        #expect(try await store.meetingIDs(in: [.done]) == ids.sorted())
+        #expect(try await store.heardIDs(in: [.done]) == ids.sorted())
+        #expect(try await store.askItemRows(kind: .heard, limit: 10).isEmpty)
         #expect(try await store.meetingTitle(id: ids[0]) == nil)
 
         let memory = try await store.save("Jon leads \(Self.word)", from: .typed(typed("Jon leads \(Self.word)")))
