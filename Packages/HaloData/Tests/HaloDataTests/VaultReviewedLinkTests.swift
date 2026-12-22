@@ -54,4 +54,43 @@ import Testing
         #expect(!nativeLinks.isImported)
         #expect(nativeLinks.occurrences.isEmpty)
     }
+
+    /// D4's rule across the import door: the first note to use a property name sets its library-wide type, and a
+    /// later import that writes another type for the same name keeps its own row without retyping the library.
+    @Test func anImportedPropertyTypeClashLeavesTheLibraryTypeAlone() async throws {
+        try await withIndexedStore { store, _ in
+            let time = try storeInstant("2026-03-01T10:00:00Z")
+            let native = try await store.createNote(
+                title: "Owner note", body: "---\ndue: 2026-03-01\nowner: Cameron\n---\nbody\n", at: time)
+            #expect(
+                try await store.propertyTypes().map { ($0.nameKey, $0.type) }.sorted { $0.0 < $1.0 }.map(\.1) == [
+                    .date, .text,
+                ])
+
+            try await store.beginVaultImport(sourceID: "clash", at: time)
+            let imported = VaultImportNote(
+                sourceID: "clash", entryID: "entry", noteID: "imported", title: "Imported",
+                body: "---\ndue: next week\nnote: 7\n---\nbody\n", folders: [], clipping: false, occurrences: [])
+            try await store.importVaultNote(imported, at: time)
+            try await store.finishVaultImport(sourceID: "clash")
+
+            let types = Dictionary(
+                uniqueKeysWithValues: try await store.propertyTypes().map { ($0.nameKey, $0.type) })
+            #expect(types["due"] == .date)
+            #expect(types["note"] == .number)
+            #expect(types["owner"] == .text)
+            // Both notes still carry the clashing name, and the export reports the library type once.
+            let memberships = try await store.vaultNotePropertyExportPage()
+            #expect(
+                memberships.filter { $0.propertyTypeID == "due" }.map(\.noteID).sorted()
+                    == ["imported", native].sorted())
+            #expect(try await store.vaultPropertyTypeExportPage().filter { $0.id == "due" }.map(\.type) == ["date"])
+
+            // Removing the note that set the type leaves the imported use and its original type.
+            try await store.deleteNoteNow(id: native)
+            #expect(try await store.propertyTypes().first { $0.nameKey == "due" }?.type == .date)
+            try await store.deleteNoteNow(id: "imported")
+            #expect(try await store.propertyTypes().contains { $0.nameKey == "due" } == false)
+        }
+    }
 }

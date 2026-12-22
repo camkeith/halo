@@ -138,4 +138,31 @@ import Testing
         #expect(plan.skipped.contains(".obsidian/app.json"))
         #expect(plan.skipped.contains("../Secret.md"))
     }
+
+    /// Task 2.2's two path-qualified Plan targets in one body, through the planner rather than the rewriter: each
+    /// occurrence keeps its own note, its own syntax and a range that slices exactly what was written.
+    @Test func twoPathQualifiedTargetsInOneBodyKeepTheirOwnNotes() {
+        let prepared = VaultImportPlanner.prepare(
+            files: [
+                "Home/Plan.md": "Home\n",
+                "Work/Plan.md": "Work\n",
+                "Other/Today.md": "See [[Home/Plan]] then [[Work/Plan#Budget|budget]] and [w](../Work/Plan.md).\n",
+            ],
+            directories: ["Home", "Work", "Other"],
+            taken: ["plan"])
+        let today = prepared.notes.first { $0.path == "Other/Today.md" }
+        #expect(
+            today?.body
+                == "See [[Plan (Home)]] then [[Plan (Work)#Budget|budget]] and [w](Plan%20%28Work%29.md).\n")
+        #expect(today?.occurrences.map(\.written) == ["Home/Plan", "Work/Plan", "../Work/Plan.md"])
+        #expect(
+            today?.occurrences.map(\.status)
+                == [.resolved("Plan (Home)"), .resolved("Plan (Work)"), .resolved("Plan (Work)")])
+        let body = (today?.body ?? "") as NSString
+        #expect(
+            today?.occurrences.map { body.substring(with: $0.range) } == [
+                "Plan (Home)", "Plan (Work)", "Plan%20%28Work%29.md",
+            ])
+        #expect(prepared.conflicts == ["Home/Plan.md", "Work/Plan.md"])
+    }
 }

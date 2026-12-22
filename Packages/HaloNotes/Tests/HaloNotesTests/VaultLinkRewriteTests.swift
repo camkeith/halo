@@ -89,4 +89,34 @@ import Testing
         #expect(change.text == before)
         #expect(change.isEmpty)
     }
+
+    /// A list-valued property is its own front-matter context: each item carries its own value range, so a quoted
+    /// item escapes for its quote while the plain item beside it is untouched.
+    @Test func aQuotedListItemEscapesInItsOwnContext() {
+        let before = """
+            ---
+            owners:
+              - "[[Work/Plan]]"
+              - plain
+            body: text
+            ---
+            See [[Work/Plan]].
+
+            """
+        let change = VaultLinks.rewritingResolved(in: before, from: "Other/Today.md", among: notes) { _ in
+            "Plan \"A\""
+        }
+        #expect(
+            change.text
+                == """
+                ---
+                owners:
+                  - "[[Plan \\"A\\"]]"
+                  - plain
+                body: text
+                ---
+                See [[Plan "A"]].
+
+                """)
+    }
 }
