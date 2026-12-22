@@ -68,7 +68,7 @@ import Testing
             ], .exception(.importsAndExports))
         add(
             [
-                "checkpointGraphLayout", "setGraphPin", "saveGraphNamedView", "deleteGraphNamedView",
+                "checkpointGraphLayout", "setGraphPin", "resetGraphPins", "saveGraphNamedView", "deleteGraphNamedView",
                 "openGraphNamedView", "graphNamedViews", "answerGraphInboxItem", "confirmGraphNameSuggestion",
                 "dismissGraphNameSuggestion", "addGraphNameSuggestion", "removeGraphAlias", "grantCalendarGraphAccess",
                 "revokeCalendarGraphAccess", "grantContactsGraphAccess", "revokeContactsGraphAccess",
