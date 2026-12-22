@@ -30,7 +30,7 @@ Halo SHALL ship the existing Graph section as the global route after rows 16a an
 
 ### Requirement: Graph displays scoped relationships without asserting more than their evidence
 
-Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance. Hover SHALL expose edge type and validity with keyboard and list parity. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes. B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Only the owner node SHALL be hidden by default; hiding other hubs is opt-in.
+Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance, with keyboard and list parity. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes; B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Hiding hubs SHALL be opt-in. Items the canvas does not draw SHALL stay in the list, Find and Connections.
 
 #### Scenario: Recurring Calendar invitations with a missing occurrence
 - **WHEN** several in-scope occurrences represent one recurring series and an eligible recorded meeting links to it
@@ -40,12 +40,23 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 #### Scenario: A dense neighborhood is bounded without inventing facts
 - **WHEN** accepted edges coexist with weak mentions, co-occurrence, draft decisions and a frequent attendee
 - **THEN** global Graph keeps the attendee node unless explicitly hidden, hides their weak edges until hover or selection, labels old/superseded relations, and excludes weak, draft and otherwise ineligible edges from rank and traversal
-- **AND** local Graph returns at most 150 nodes and labels material limits rather than implying no further connections exist
+- **AND** local Graph returns at most 150 nodes, says how many connected hubs it left out, and labels material limits rather than implying no further connections exist
 
-#### Scenario: Hide the owner and hubs
-- **WHEN** global Graph opens with default visibility
-- **THEN** the owner node alone is hidden by the hub filter, with a You hidden chip and Show, and a frequent attendee stays visible with weak edges culled until hover or selection
-- **AND** Hide hubs is off until chosen; Show restores the eligible owner without widening the Lens
+#### Scenario: Hide hubs
+- **WHEN** global Graph opens with default visibility on a frame that has a hub
+- **THEN** the hubs stay drawn, and their weak edges are culled until hover, focus or selection
+- **AND** Hide hubs is offered and off until chosen; choosing it hides the hubs and their edges from the canvas only, and a saved view keeps the choice
+- **AND** a frame without a hub offers no Hide hubs control
+
+#### Scenario: Hide the owner once Halo knows who that is
+- **WHEN** no node is flagged as the owner's own identity
+- **THEN** no node is hidden as the owner, no You hidden chip is drawn, and nothing guesses the owner from the Mac's account name
+- **AND** once a self identity exists, that node alone is hidden by default, with a You hidden chip and Show that restores it without widening the Lens
+
+#### Scenario: A month holds more items than its row draws
+- **WHEN** a Strata month holds more than 40 eligible items
+- **THEN** the row draws 40, keeping pinned items, a local focus and the most connected, and states how many more there are
+- **AND** Graph as list and Find still reach every one, and selecting one draws it at the end of its own row
 
 #### Scenario: Read shapes and edge details without color
 - **WHEN** an eligible action item and place appear and the owner hovers their relation or opens its keyboard equivalent
@@ -65,6 +76,11 @@ Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes a
 - **THEN** Web restores the pinned x and y from the encrypted library and Strata independently derives y from the committed time
 - **AND** pin and unpin each enter Undo and background checkpoints never enter Undo
 
+#### Scenario: Reset the pinned positions
+- **WHEN** the owner confirms Reset Pinned Positions in Settings › Privacy
+- **THEN** every pin of both layouts is removed in one undoable change, and Undo restores each position
+- **AND** evidence, items and saved views are unchanged, the confirmation says the old positions are kept for Undo, and a closed library reports instead of resetting part of them
+
 ### Requirement: TimeStrip applies shared Lens with distinct preview and commit
 
 Graph SHALL reuse TimeStrip with `activity_day` counts, accessible controls, During for half-open evidence/validity overlap and As of for effective retained state at the end handle. Shared Lens covers range, mode, people, tags and query; kinds and sources stay local. Brush preview SHALL NOT write, fetch or settle positions. Heard SHALL default hidden and require an eligible provider.
@@ -77,6 +93,11 @@ Graph SHALL reuse TimeStrip with `activity_day` counts, accessible controls, Dur
 #### Scenario: Select a preset or use Play
 - **WHEN** the owner opens the preset picker or starts Play
 - **THEN** presets offer 7, 30 and 90 days, Year, All and Around this item where eligible; Play previews As of with Strata y pegged to the Play window end and does not publish a shared Lens without explicit commit
+
+#### Scenario: Commit a range inside the loaded one
+- **WHEN** the owner commits a During range contained in the loaded finite range, with the same source scope and an unchanged library
+- **THEN** the committed graph equals a fresh read of that range, degrees, hubs, activity and rows included, without reading the library's evidence again
+- **AND** All time, As of, a wider range, another scope and a changed library are read again
 
 #### Scenario: A note changed after the As of instant
 - **WHEN** a note link changed or its relation ended after the end handle and the owner opens its provenance
@@ -113,7 +134,7 @@ Graph SHALL route owner relationship changes through the typed layer E journal w
 
 ### Requirement: Actual renderer work meets responsiveness and dictation gates
 
-Graph SHALL qualify its renderer, labels, tree, TimeStrip and accessibility in the real window. Brush SHALL update on the next frame; steady idle SHALL submit no frames. Graph work SHALL defer to the shared DictationGuard and pass M4 Max G0 before merge.
+Graph SHALL qualify its renderer, labels, tree, TimeStrip and accessibility in the real window. Brush SHALL update on the next frame; steady idle SHALL submit no frames. Graph work SHALL defer to the shared DictationGuard and pass M4 Max G0 before a public release. Background reading before the first visit SHALL happen at most once per launch, only while the library window is visible, and SHALL stop for a dictation, a meeting, memory pressure or a low battery.
 
 #### Scenario: Measure time and frame budgets at scale
 - **WHEN** the hosted benchmark opens a 20k-node graph with persisted layout cold, commits the brush, and exercises pan and zoom with actual labels
