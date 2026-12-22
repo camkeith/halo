@@ -111,8 +111,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     }
 
     /// What a stalled tap can have lost before its rebuild is reported: the watchdog's 3 s, its check once a second and
-    /// the rebuild. A tap that stays silent for longer after a start is idle, not broken.
+    /// the rebuild.
     private static let stallSamples = Int(TapWatchdog.stallSeconds + 2) * TrackTimeline.sampleRate
+    /// A started tap delivers its first audio within this. One that stays silent for longer is idle: nothing plays.
+    private static let startSamples = 2 * TrackTimeline.sampleRate
 
     /// Smoothed dBFS per track for the bar (the dictation meter's smoothing).
     public private(set) var levels: [MeetingTrack: Double] = [
@@ -437,20 +439,26 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     }
 
     /// Reports what the Others track missed before `chunk`: since the tap started, or since its last audio when that is
-    /// not saved yet. Older silence is a tap that was idle, because nothing played.
+    /// not saved yet. Older silence is a tap that was idle, because nothing played. Also reports the part of `chunk`
+    /// whose seconds were already saved as silence, because it comes too late.
     private func noteHeard(_ chunk: TimedChunk, from input: Input) {
         let start = timeline.index(at: chunk.hostTime)
-        var missingFrom = timeline.position(of: .others)
-        if let startedAt = input.startedAt, start - startedAt <= Self.stallSamples {
-            missingFrom = max(othersHeard, min(missingFrom, startedAt))
+        let end = start + chunk.samples.count
+        let position = timeline.position(of: .others)
+        var missingFrom = position
+        if let startedAt = input.startedAt, start - startedAt <= Self.startSamples {
+            missingFrom = max(othersHeard, min(position, startedAt))
         }
         input.startedAt = nil
         reportMissing(from: missingFrom, to: start)
-        othersHeard = max(othersHeard, start + chunk.samples.count)
+        reportMissing(from: max(start, othersHeard), to: min(end, position))
+        othersHeard = max(othersHeard, end)
     }
 
+    /// Shorter breaks are the tap following the audio clock, not lost audio.
     private func reportMissing(from start: Int, to end: Int) {
-        if end - start > TrackTimeline.tolerance { onEvent?(.othersMissing(start..<end)) }
+        let shortest = Int(SystemAudioTap.gapSeconds * Double(TrackTimeline.sampleRate))
+        if end - start > shortest { onEvent?(.othersMissing(start..<end)) }
     }
 
     // MARK: Seconds

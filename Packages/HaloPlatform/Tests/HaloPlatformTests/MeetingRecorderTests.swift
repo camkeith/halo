@@ -511,7 +511,9 @@ private final class SenderSource: SystemAudioSource {
         #expect(rig.gaps.contains(MeetingGap(track: .others, start: 80_000, end: 128_000, reason: .othersUnavailable)))
     }
 
-    enum Hole: CaseIterable { case none, lostMoment, idleTap, rebuilt, stalled, rebuiltThenIdle, lostAndBack }
+    enum Hole: CaseIterable {
+        case none, clockDrift, lostMoment, idleTap, tooLate, rebuilt, stalled, rebuiltThenIdle, lostAndBack
+    }
 
     /// Where the call may have spoken unheard (add-notch-meetings D13), over 20 s of a call. The seconds already saved
     /// as silence count when the tap was broken, and not when it was idle because nothing played.
@@ -546,6 +548,7 @@ private final class SenderSource: SystemAudioSource {
         var missing: [Range<Double>] = []
         switch hole {
         case .none: await play(8, 9, on: system)
+        case .clockDrift: await play(8.015, 9, on: system)
         case .lostMoment:
             await play(8.025, 9, on: system)
             missing = [8..<8.025]
@@ -553,6 +556,11 @@ private final class SenderSource: SystemAudioSource {
             save(15)
             await play(15.25, 16, on: system)
             missing = [15..<15.25]
+        case .tooLate:
+            // The app saved up to 9 s before the audio of 8 to 9.5 s arrived.
+            save(9)
+            await play(8, 9.5, on: system)
+            missing = [8..<9]
         case .rebuilt:
             await post(.rebuilt(.output), on: system, at: 8.5)
             save(9)
@@ -568,9 +576,9 @@ private final class SenderSource: SystemAudioSource {
             // The tap was idle for a minute before the change, so only what a stall can hide counts.
             save(68)
             await post(.rebuilt(.output), on: system, at: 68)
-            save(80)
-            await play(80.5, 81, on: system)
-            missing = [63..<68, 80..<80.5]
+            save(70)
+            await play(70.5, 71, on: system)
+            missing = [63..<68, 70..<70.5]
         case .lostAndBack:
             save(11)
             await post(.unavailable, on: system, at: 12)
