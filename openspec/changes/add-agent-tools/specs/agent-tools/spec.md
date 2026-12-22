@@ -129,7 +129,7 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: The owner retyped Ask's line in its place in one editor save
-- **WHEN** in one editor save the owner deleted Ask's line and typed the same words in its place, between the same two lines the save kept
+- **WHEN** in one editor save the owner deleted Ask's line and typed the same words in its place, or with only blank lines or lines the save edited between the two places
 - **THEN** the save succeeds, the typed line holds Ask's label, and Undo takes that line out and says "Undone"
 
 #### Scenario: Other labelled text in the note
@@ -141,7 +141,7 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is taken out, the clipping stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: The owner's line has the words of Ask's line
-- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had, one the owner typed later, or one the owner typed in the same editor save on the other side of a line that save kept, and the owner deleted Ask's line in the editor
+- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had, one the owner typed later, or one the owner typed in the same editor save on the other side of a line with text that the save kept, and the owner deleted Ask's line in the editor
 - **THEN** the save succeeds, Undo is done, and the owner's line stays
 
 #### Scenario: Ask's line deleted with the other line break

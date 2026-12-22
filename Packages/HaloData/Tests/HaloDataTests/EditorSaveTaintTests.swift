@@ -104,11 +104,11 @@ import Testing
     }
 
     /// The known limit: a move the editor sends without its labels loses the floor. The word-only pass runs inside
-    /// one gap between two lines the save kept, so a labelled line that moved past a repeated line with text (a
-    /// rule, a code fence) is not paired across that line, and nothing is raised. The live editor keeps labels
-    /// through a cut and paste, so only an editor that lost them reaches this. Pairing across a kept line instead
-    /// would give a line the owner typed somewhere else in the same save the label of a line the save deleted (code
-    /// audit round 6, B-1), which is worse: Undo would then take the owner's words out.
+    /// one gap between two lines with text the save kept, so a labelled line that moved past a repeated line with
+    /// text (a rule, a code fence) is not paired across that line, and nothing is raised. The live editor keeps
+    /// labels through a cut and paste, so only an editor that lost them reaches this. Pairing across a kept line
+    /// instead would give a line the owner typed on its other side in the same save the label of a line the save
+    /// deleted (code audit round 6, B-1), which is worse: Undo would then take the owner's words out.
     @Test(arguments: [
         ("X\n---\nPasted\n---\nY", 6, "---\n---\nPasted"),
         ("```\nPasted\n```\nZ", 4, "```\n```\nPasted"),
