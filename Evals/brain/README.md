@@ -38,6 +38,22 @@ It exercises the G3 thresholds on Corpus S. Release G3 requires a separate
 owner-local Corpus R run. Exit status 0 means the complete synthetic comparison
 passed G1 and G2, 1 means a synthetic gate failed, and 2 means invalid input.
 
+## Identity
+
+`identity.py` scores gate G5 of add-knowledge-graph: whether the resolver keeps one record a person. Its input is
+`identity-manifest-v1.json`: 240 made-up people, 40 meetings of 45 minutes and 557 places where someone is named, each
+with the person it means and whether the right answer is a link or a question. The bars are in the manifest. Its digest
+is in the code and in the test, so another bar or another case is a new version and not a new result.
+
+    python3 -B Evals/brain/identity.py --run run.json
+
+A run is one JSON object: `version` 1, `corpus` "S", the manifest's digest, the resolver's `policy` and the `sdk` it ran
+on, `repairs` 0, every active entity, every review card with `shown` or `queued`, and one outcome a case (`linked` with
+its entity, `pending` with its card, or `missed`). Confirm the aliases the manifest lists before reading anything, and
+change nothing afterwards: a repaired run is refused. Queued cards count like shown ones. Clear names and ambiguous
+ones each need 90% recovery, so a resolver that links nothing or asks nothing fails. Exit status 0 is a pass, 1 a failed
+gate and 2 invalid input. The shipping resolver has not been scored yet.
+
 ## CI inputs
 
 CI runs the literal `make brain-check` step against the checked-in Corpus S.
