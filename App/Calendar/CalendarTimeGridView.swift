@@ -630,10 +630,10 @@ private struct CalendarClusterListBlock: View {
                 }
             }
             if let label = more.label {
-                let frame = more.rowFrame(more.rows.count)
+                let frame = more.labelFrame(nowMark: nowMark)
                 CalendarClusterMoreButton(
                     more: more, label: label, size: frame.size, day: day, context: context,
-                    nowMark: more.rows.isEmpty ? nowMark : nil
+                    nowMark: nowMark.map { ($0.lowerBound - frame.minY)...($0.upperBound - frame.minY) }
                 )
                 .offset(x: frame.minX, y: frame.minY)
             }

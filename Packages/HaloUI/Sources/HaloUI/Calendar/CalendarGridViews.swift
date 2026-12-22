@@ -284,8 +284,8 @@ public struct CalendarListRowView: View {
 }
 
 /// A list block's "+N more" (D28, issue #201): the label in callout ink-2 wrapping "+2" over "more" when it must,
-/// the hover fill step and a 2 pt `graphite` outline while focused. As a row it sits on the block's ground; as the
-/// whole block (no row fits above it) the now line's rule and time keep clear of the label.
+/// the hover fill step and a 2 pt `graphite` outline while focused. As a row it sits on the block's ground. The label
+/// keeps clear of the now line's rule (`TimeGridMore.labelFrame`).
 public struct CalendarMoreBlockView: View {
     let label: String
     let size: CGSize
