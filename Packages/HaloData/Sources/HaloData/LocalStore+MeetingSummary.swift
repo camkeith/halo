@@ -241,7 +241,7 @@ extension LocalStore {
         var speakers: [String: [MeetingSpeakerRecord]] = [:]
         return try lines.map { entry in
             let meeting: String = entry.row["meeting_id"]
-            if speakers[meeting] == nil { speakers[meeting] = try storedMeetingSpeakers(db, id: meeting) }
+            if speakers[meeting] == nil { speakers[meeting] = try meetingSpeakerRecords(db, id: meeting) }
             return ActionItemRecord(
                 meetingID: meeting, meetingTitle: entry.row["title"],
                 meetingDate: (entry.row["meeting_date"] as String?).flatMap(StoreTime.date(from:)) ?? .distantPast,

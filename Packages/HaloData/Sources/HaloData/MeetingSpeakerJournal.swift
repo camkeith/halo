@@ -43,7 +43,8 @@ enum MeetingSpeakerJournal {
     /// "In the room" or "Speaker 2" in any width or case, clear it, whoever writes; a lookalike in another script is
     /// a name (D9). A speaker that no longer exists, because a Redo removed it after the sheet opened, is skipped and
     /// the other names are saved. Refuses a speaker of another meeting, a linked one, and one marked as the owner
-    /// (`invalidJournal`).
+    /// (`invalidJournal`). A link to a person who shows no name, such as one in Trash, leaves the field free: a
+    /// name typed there replaces that link in the same set.
     static func name(
         _ db: Database, meeting: String, names: [String: String?], createdAt: String
     ) throws -> String? {
@@ -52,8 +53,16 @@ enum MeetingSpeakerJournal {
             guard try Bool.fetchOne(db, sql: "SELECT 1 FROM meeting_speaker WHERE id=?", arguments: [id]) == true
             else { continue }
             let value = typed.flatMap(MeetingSpeakerNames.storedName)
-            let current = try storedName(db, speaker: id, meeting: meeting)
+            let row = try speakerRow(db, speaker: id, meeting: meeting)
+            let person: String? = row["person_id"]
+            guard (row["is_owner"] as Bool) == false,
+                try person.map({ try LocalStore.shownPerson(db, entity: $0) == nil }) ?? true
+            else { throw StoreError.invalidJournal }
+            let current: String? = row["name"]
             guard current != value else { continue }
+            if let person {
+                written.append(Edit(kind: speakerKind, object: id, field: .person, before: person, after: nil))
+            }
             written.append(Edit(kind: speakerKind, object: id, field: .name, before: current, after: value))
         }
         guard !written.isEmpty else { return nil }
@@ -83,21 +92,20 @@ enum MeetingSpeakerJournal {
         return try insert(db, meeting: meeting, key: "meeting.linkSpeaker", createdAt: createdAt, edits: edits)
     }
 
-    /// Marks the speaker as the owner, or takes the mark off. Only one speaker of a meeting can be the owner, so a
-    /// second one is refused. A typed name or a link goes in the same set.
+    /// Marks the speaker as the owner, or takes the mark off. A meeting has one owner, so a mark on another speaker
+    /// moves here in the same set, as does one on a speaker that is joined into another and no longer shows. A typed
+    /// name or a link goes in the same set.
     static func setIsMe(
         _ db: Database, meeting: String, speaker: String, _ isMe: Bool, createdAt: String
     ) throws -> String? {
         let row = try speakerRow(db, speaker: speaker, meeting: meeting)
         guard (row["is_owner"] as Bool) != isMe else { return nil }
-        if isMe {
-            let others = try Bool.fetchOne(
-                db, sql: "SELECT 1 FROM meeting_speaker WHERE meeting_id=? AND is_owner=1 AND id<>?",
-                arguments: [meeting, speaker])
-            guard others != true else { throw StoreError.invalidJournal }
-        }
         var edits: [Edit] = []
         if isMe {
+            let marked = try String.fetchAll(
+                db, sql: "SELECT id FROM meeting_speaker WHERE meeting_id=? AND is_owner=1 ORDER BY id",
+                arguments: [meeting])
+            edits += marked.map { Edit(kind: speakerKind, object: $0, field: .isMe, before: flag, after: nil) }
             if let typed = row["name"] as String? {
                 edits.append(Edit(kind: speakerKind, object: speaker, field: .name, before: typed, after: nil))
             }
@@ -169,7 +177,7 @@ enum MeetingSpeakerJournal {
             speaker = try end(db, of: target, meeting: meeting)
             guard lines.contains(where: { $0.speaker != speaker || !$0.moved }) else { return nil }
         } else {
-            speaker = try addSpeaker(db, meeting: meeting, track: track)
+            speaker = try newSpeaker(db, meeting: meeting, track: track)
         }
         var edits: [Edit] = []
         for line in lines {
@@ -188,8 +196,19 @@ enum MeetingSpeakerJournal {
         return (set, speaker)
     }
 
-    /// A new speaker of the track, numbered after the highest `ordinal` it has (D7).
-    private static func addSpeaker(_ db: Database, meeting: String, track: String) throws -> String {
+    /// A new speaker of the track, numbered after the highest `ordinal` it has (D7). A speaker an Undo of a move left
+    /// without lines, name or joins is taken again, so Redo, or a second New Speaker, does not skip a number.
+    private static func newSpeaker(_ db: Database, meeting: String, track: String) throws -> String {
+        let empty = try String.fetchOne(
+            db,
+            sql: """
+                SELECT m.id FROM meeting_speaker m WHERE m.meeting_id=? AND m.track=? AND m.name IS NULL
+                  AND m.person_id IS NULL AND m.is_owner=0 AND m.merged_into IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM transcript_segment s WHERE s.speaker_id=m.id)
+                  AND NOT EXISTS (SELECT 1 FROM meeting_speaker j WHERE j.merged_into=m.id)
+                ORDER BY m.ordinal,m.id LIMIT 1
+                """, arguments: [meeting, track])
+        if let empty { return empty }
         let id = LocalStore.newID()
         try db.execute(
             sql: """
@@ -221,7 +240,8 @@ enum MeetingSpeakerJournal {
         return kind == speakerKind || kind == lineKind
     }
 
-    /// Reverts one available set. A field that moved on since the set is kept.
+    /// Reverts one available set. A field that moved on since the set is kept, and so is one that can no longer go
+    /// back beside what changed since (`fits`): sets can be undone out of order from another window.
     static func undo(_ db: Database, changeSetID: String, createdAt: String) throws -> UndoResult {
         let rows = try Row.fetchAll(
             db,
@@ -247,6 +267,10 @@ enum MeetingSpeakerJournal {
                 kept.append(object)
             }
         }
+        for edit in applied where try !fits(db, edit, among: applied, meeting: meeting) {
+            applied.removeAll { $0.object == edit.object && $0.field.names == edit.field.names }
+            if !kept.contains(edit.object) { kept.append(edit.object) }
+        }
         try write(db, applied)
         // One field row always links a speaker or a line, so a later delete tombstones this set too.
         var recorded = applied
@@ -261,6 +285,34 @@ enum MeetingSpeakerJournal {
             db, meeting: meeting, key: "meeting.speakersUndone", createdAt: createdAt, edits: recorded)
         try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [changeSetID])
         return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: set)
+    }
+
+    /// Whether the row can hold what an undo puts back: a speaker has one of a name, a person and the Me mark, a
+    /// meeting has one Me, and a line or a join needs a speaker that is still there and does not lead back to itself.
+    private static func fits(_ db: Database, _ edit: Edit, among edits: [Edit], meeting: String) throws -> Bool {
+        guard let after = edit.after else { return true }
+        switch edit.field {
+        case .name, .person, .isMe:
+            let held = try [Field.name, .person, .isMe].filter { field in
+                if let other = edits.first(where: { $0.object == edit.object && $0.field == field }) {
+                    return other.after != nil
+                }
+                return try current(db, kind: speakerKind, object: edit.object, field: field) != nil
+            }
+            guard held.count == 1 else { return false }
+            guard edit.field == .isMe else { return true }
+            let marked = try String.fetchAll(
+                db, sql: "SELECT id FROM meeting_speaker WHERE meeting_id=? AND is_owner=1", arguments: [meeting])
+            return marked.allSatisfy { id in
+                edits.contains { $0.object == id && $0.field == .isMe && $0.after == nil }
+            }
+        case .mergedInto:
+            return try owner(db, speaker: after) == meeting && end(db, of: after, meeting: meeting) != edit.object
+        case .speaker:
+            return try owner(db, speaker: after) == meeting
+        case .moved:
+            return true
+        }
     }
 
     // MARK: Rows
@@ -281,6 +333,11 @@ enum MeetingSpeakerJournal {
         return meeting
     }
 
+    /// The meeting of a speaker, or nil once it is gone.
+    private static func owner(_ db: Database, speaker: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT meeting_id FROM meeting_speaker WHERE id=?", arguments: [speaker])
+    }
+
     private static func speakerRow(_ db: Database, speaker: String, meeting: String) throws -> Row {
         guard
             let row = try Row.fetchOne(
@@ -292,14 +349,6 @@ enum MeetingSpeakerJournal {
                     """, arguments: [speaker, meeting])
         else { throw StoreError.invalidJournal }
         return row
-    }
-
-    private static func storedName(_ db: Database, speaker: String, meeting: String) throws -> String? {
-        let row = try speakerRow(db, speaker: speaker, meeting: meeting)
-        guard (row["person_id"] as String?) == nil, (row["is_owner"] as Bool) == false else {
-            throw StoreError.invalidJournal
-        }
-        return row["name"]
     }
 
     private static func current(_ db: Database, kind: String, object: String, field: Field) throws -> String? {

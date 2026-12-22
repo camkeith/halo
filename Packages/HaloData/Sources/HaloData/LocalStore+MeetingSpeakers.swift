@@ -16,14 +16,27 @@ extension LocalStore {
 
     /// The meeting's speakers with each linked person resolved: a person merged into another in People shows the kept
     /// record's name, and one in Trash, forgotten or taken back shows none, so its lines fall back to "Speaker N"
-    /// (D7). `personID` is that kept record's public id, which opens its page.
+    /// (D7); so does one renamed in People to a label the transcript keeps, such as "Me". `personID` is that kept record's public id, which opens its page. A speaker no line shows any more, such
+    /// as the one an Undo of New Speaker leaves, is left out, so no sheet, menu or label counts it.
     static func meetingSpeakerRecords(_ db: Database, id: String) throws -> [MeetingSpeakerRecord] {
-        try storedMeetingSpeakers(db, id: id).map { record in
+        let records = try storedMeetingSpeakers(db, id: id)
+        guard !records.isEmpty else { return [] }
+        let targets = Dictionary(records.map { ($0.id, $0.mergedInto) }, uniquingKeysWith: { first, _ in first })
+        var heard: Set<String> = []
+        let spoken = try String.fetchAll(
+            db,
+            sql: "SELECT DISTINCT speaker_id FROM transcript_segment WHERE meeting_id=? AND speaker_id IS NOT NULL",
+            arguments: [id])
+        for speaker in spoken {
+            var current: String? = speaker
+            while let next = current, heard.insert(next).inserted { current = targets[next] ?? nil }
+        }
+        return try records.filter { heard.contains($0.id) }.map { record in
             guard let entity = record.personID else { return record }
-            let kept = try keptPerson(db, entity: entity)
+            let shown = try shownPerson(db, entity: entity)
             return MeetingSpeakerRecord(
                 id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
-                personID: kept?.id, personName: kept?.displayName, isOwner: record.isOwner,
+                personID: shown?.id, personName: shown?.name, isOwner: record.isOwner,
                 namedBy: record.namedBy, mergedInto: record.mergedInto)
         }
     }
@@ -40,6 +53,14 @@ extension LocalStore {
             current = next
         }
         return current
+    }
+
+    /// The kept record of a linked person and its name as a speaker's, or nil when it has none to show.
+    static func shownPerson(_ db: Database, entity: String) throws -> (id: String, name: String)? {
+        guard let kept = try keptPerson(db, entity: entity),
+            let name = MeetingSpeakerNames.storedName(kept.displayName)
+        else { return nil }
+        return (kept.id, name)
     }
 
     /// The record a linked person answers to now. A merge in People hides the record it folded in and names the one
@@ -68,8 +89,8 @@ extension LocalStore {
     // MARK: Corrections
 
     /// Links one speaker to a person from People, or clears the link when `person` is nil (D7). `person` is the
-    /// public id `ownerGraphDirectory` gives; a record that is hidden, in Trash or of another kind is refused
-    /// (`invalidJournal`), and one merged into another links to the record that was kept. A typed name goes in the
+    /// public id `ownerGraphDirectory` gives; a record that is hidden, in Trash, of another kind or named like
+    /// one of the transcript's own labels is refused (`invalidJournal`). A typed name goes in the
     /// same change set, so one Undo puts it back. Returns the set, or nil when nothing changed.
     @discardableResult
     public func linkMeetingSpeaker(
@@ -82,7 +103,7 @@ extension LocalStore {
                 if let person {
                     guard
                         let shown = try GraphIdentityJournal.visibleOwner(db, nodeKey: person, asOf: nil),
-                        shown.kind == .person,
+                        shown.kind == .person, MeetingSpeakerNames.storedName(shown.displayName) != nil,
                         let id = try String.fetchOne(
                             db, sql: "SELECT id FROM entity WHERE node_key=?", arguments: [shown.id])
                     else { throw StoreError.invalidJournal }
@@ -95,8 +116,8 @@ extension LocalStore {
     }
 
     /// Marks one speaker of an in-person meeting as the owner, so its lines read "Me", or takes the mark off (D5,
-    /// D15). A second owner in the same meeting is refused (`invalidJournal`), as is a speaker of another meeting.
-    /// A name or a link the speaker had goes in the same set.
+    /// D15). A meeting has one owner, so a mark another speaker had moves here in the same set, and so does a name or
+    /// a link this speaker had. A speaker of another meeting is refused (`invalidJournal`).
     @discardableResult
     public func setMeetingSpeakerIsMe(
         meetingID: String, speakerID: String, _ isMe: Bool, at time: Date

@@ -13,6 +13,8 @@ public enum MeetingSpeakerNames {
         public var name: String?
         /// The linked person's name (slice 2).
         public var personName: String?
+        /// The linked person's id in People, which opens their page (slice 2).
+        public var personID: String?
         /// The owner, in a meeting in person (slice 2).
         public var isOwner: Bool
         /// The speaker this one was joined into (slice 2).
@@ -20,13 +22,14 @@ public enum MeetingSpeakerNames {
 
         public init(
             id: String, track: MeetingTrack, ordinal: Int, name: String? = nil, personName: String? = nil,
-            isOwner: Bool = false, mergedInto: String? = nil
+            personID: String? = nil, isOwner: Bool = false, mergedInto: String? = nil
         ) {
             self.id = id
             self.track = track
             self.ordinal = ordinal
             self.name = name
             self.personName = personName
+            self.personID = personID
             self.isOwner = isOwner
             self.mergedInto = mergedInto
         }
@@ -420,6 +423,12 @@ public enum MeetingSpeakerNames {
     public static func listed(_ speakers: [Speaker], track: MeetingTrack) -> [Speaker] {
         let byID = index(speakers)
         return speakers.filter { $0.track == track && shown($0, in: byID)?.id == $0.id }
+    }
+
+    /// The speakers joined into `id`, in the order given: the sheet shows each under its target with Separate (D9).
+    public static func joined(into id: String, in speakers: [Speaker]) -> [Speaker] {
+        let byID = index(speakers)
+        return speakers.filter { $0.id != id && shown($0, in: byID)?.id == id }
     }
 
     private static func index(_ speakers: [Speaker]) -> [String: Speaker] {

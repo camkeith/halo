@@ -128,6 +128,48 @@ import Testing
         }
     }
 
+    /// A person in Trash leaves "Speaker N", and the sheet's field is free again: a name typed there replaces the link.
+    @Test func aNameReplacesTheLinkToAPersonInTrash() async throws {
+        try await store { store in
+            let meeting = try await separated(store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: start)
+            try await store.linkMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[0], person: person.identity.id, at: start)
+            await #expect(throws: StoreError.invalidJournal, "a linked person is named in People") {
+                try await store.nameMeetingSpeakers(
+                    meetingID: meeting.id, names: [meeting.speakers[0]: "Cameron"], at: start)
+            }
+            let trashed = try await store.trashGraphIdentity(
+                id: person.identity.id, expectedRevision: person.identity.revision, at: start)
+            let set = try #require(
+                try await store.nameMeetingSpeakers(
+                    meetingID: meeting.id, names: [meeting.speakers[0]: "Cameron"], at: start))
+            _ = try await store.restoreGraphIdentity(
+                id: trashed.identity.id, expectedRevision: trashed.identity.revision, at: start)
+            #expect(try await names(store, meeting.id) == ["Cameron", nil])
+            #expect(try await store.undoChangeSet(set).keptFields.isEmpty)
+            #expect(try await names(store, meeting.id) == ["Jon", nil])
+        }
+    }
+
+    /// A person can be called "Me" in People. In a transcript that is the owner's label, so it never shows as one.
+    @Test func aPersonNamedLikeALabelNeverReadsAsOne() async throws {
+        try await store { store in
+            let meeting = try await separated(store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let others = try await store.createGraphIdentity(kind: .person, displayName: "Others", at: start).identity
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.linkMeetingSpeaker(
+                    meetingID: meeting.id, speakerID: meeting.speakers[0], person: others.id, at: start)
+            }
+            let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: start).identity
+            try await store.linkMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[0], person: jon.id, at: start)
+            _ = try await store.renameGraphIdentity(
+                id: jon.id, expectedRevision: jon.revision, to: "Me", at: start)
+            #expect(try await names(store, meeting.id) == [nil, nil])
+        }
+    }
+
     // MARK: Me
 
     @Test func markingASpeakerAsMeTakesTheNameOffAndOnlyOneCanBeMe() async throws {
@@ -139,10 +181,13 @@ import Testing
                 try await store.setMeetingSpeakerIsMe(
                     meetingID: meeting.id, speakerID: meeting.speakers[0], true, at: start))
             #expect(try await names(store, meeting.id) == ["Me", nil])
-            await #expect(throws: StoreError.invalidJournal) {
+            // The mark moves to the speaker chosen last, and one Undo moves it back.
+            let moved = try #require(
                 try await store.setMeetingSpeakerIsMe(
-                    meetingID: meeting.id, speakerID: meeting.speakers[1], true, at: start)
-            }
+                    meetingID: meeting.id, speakerID: meeting.speakers[1], true, at: start))
+            #expect(try await names(store, meeting.id) == [nil, "Me"])
+            #expect(try await store.undoChangeSet(moved).state == .undone)
+            #expect(try await names(store, meeting.id) == ["Me", nil])
             // A linked person cannot stay beside the mark either.
             await #expect(throws: StoreError.invalidJournal) {
                 try await store.linkMeetingSpeaker(
@@ -249,15 +294,22 @@ import Testing
             let moved = try #require(
                 try await store.moveMeetingLines(
                     meetingID: meeting.id, segmentIDs: [lines[1].id], to: .newSpeaker, at: start))
-            var rows = try await store.meetingSpeakers(id: meeting.id)
+            let rows = try await store.meetingSpeakers(id: meeting.id)
             #expect(rows.map(\.ordinal) == [1, 2])
             #expect(rows[1].id == moved.speakerID)
             #expect(try await store.meetingSegments(id: meeting.id).map(\.speakerID) == [rows[0].id, rows[1].id])
 
             #expect(try await store.undoChangeSet(moved.changeSet).state == .undone)
-            rows = try await store.meetingSpeakers(id: meeting.id)
-            #expect(rows.count == 2, "the new speaker stays, without lines")
+            let undone = try await store.meetingSpeakers(id: meeting.id)
+            #expect(undone.map(\.id) == [rows[0].id], "no line shows the new speaker, so nothing lists it")
             #expect(try await store.meetingSegments(id: meeting.id).map(\.speakerID) == [rows[0].id, rows[0].id])
+
+            // New Speaker again takes the same number.
+            let again = try #require(
+                try await store.moveMeetingLines(
+                    meetingID: meeting.id, segmentIDs: [lines[0].id], to: .newSpeaker, at: start))
+            #expect(again.speakerID == moved.speakerID)
+            #expect(try await store.meetingSpeakers(id: meeting.id).map(\.ordinal) == [1, 2])
         }
     }
 
@@ -313,6 +365,83 @@ import Testing
             let undone = try await store.undoChangeSet(set)
             #expect(undone.state == .undone && undone.keptFields == [meeting.speakers[1]])
             #expect(try await store.meetingSpeakers(id: meeting.id)[1].mergedInto == nil)
+        }
+    }
+
+    /// Another window, or the journal, can undo sets out of order. A field that no longer fits beside what changed
+    /// since is kept, so an Undo never fails on the table's checks and never closes a join into a loop.
+    @Test func anUndoOutOfOrderKeepsWhatNoLongerFits() async throws {
+        try await store { store in
+            let meeting = try await separated(
+                store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)], track: .me, inPerson: true)
+            let (first, second) = (meeting.speakers[0], meeting.speakers[1])
+            let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: start).identity
+            // A cleared name cannot come back beside the link made since.
+            try await store.nameMeetingSpeakers(meetingID: meeting.id, names: [first: "Cameron"], at: start)
+            let cleared = try #require(
+                try await store.nameMeetingSpeakers(meetingID: meeting.id, names: [first: nil], at: start))
+            try await store.linkMeetingSpeaker(meetingID: meeting.id, speakerID: first, person: jon.id, at: start)
+            #expect(try await store.undoChangeSet(cleared).keptFields == [first])
+            #expect(try await names(store, meeting.id) == ["Jon", nil])
+
+            // A second Me cannot come back beside the one chosen since.
+            try await store.setMeetingSpeakerIsMe(meetingID: meeting.id, speakerID: second, true, at: start)
+            let unmarked = try #require(
+                try await store.setMeetingSpeakerIsMe(meetingID: meeting.id, speakerID: second, false, at: start))
+            try await store.setMeetingSpeakerIsMe(meetingID: meeting.id, speakerID: first, true, at: start)
+            #expect(try await store.undoChangeSet(unmarked).keptFields == [second])
+            #expect(try await names(store, meeting.id) == ["Me", nil])
+
+            // A separated join cannot come back once its target was joined the other way.
+            try await store.mergeMeetingSpeaker(meetingID: meeting.id, speakerID: first, into: second, at: start)
+            let separated = try #require(
+                try await store.mergeMeetingSpeaker(meetingID: meeting.id, speakerID: first, into: nil, at: start))
+            try await store.mergeMeetingSpeaker(meetingID: meeting.id, speakerID: second, into: first, at: start)
+            #expect(try await store.undoChangeSet(separated).keptFields == [first])
+            #expect(try await store.meetingSpeakers(id: meeting.id).map(\.mergedInto) == [nil, first])
+        }
+    }
+
+    /// Redact removes a speaker whose last line was moved away, so the Undo of that move has nothing to go back to.
+    @Test func anUndoOfAMoveFromASpeakerThatIsGoneIsKept() async throws {
+        try await store { store in
+            let meeting = try await separated(
+                store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 0)])
+            let lines = try await store.meetingSegments(id: meeting.id)
+            let moved = try #require(
+                try await store.moveMeetingLines(
+                    meetingID: meeting.id, segmentIDs: [lines[1].id], to: .speaker(meeting.speakers[0]), at: start))
+            try await store.redactMeetingSegment(meetingID: meeting.id, segmentID: lines[2].id)
+            let line = try #require(try await store.meetingSegments(id: meeting.id).first { $0.id == lines[1].id })
+            let undone = try await store.undoChangeSet(moved.changeSet)
+            #expect(undone.keptFields == [line.id] || undone.state == .tombstone)
+            #expect(
+                try await store.meetingSegments(id: meeting.id).first { $0.id == line.id }?.speakerID
+                    == meeting.speakers[0])
+        }
+    }
+
+    /// The Action items page and the meeting read the same names: a merge in People, a person in Trash and a speaker
+    /// no line shows any more.
+    @Test func actionItemsReadTheSameSpeakersAsTheMeeting() async throws {
+        try await store { store in
+            let meeting = try await separated(store, lines: [(0, 1_000, "I will", 0), (1_000, 2_000, "b", 1)])
+            let input = try #require(try await store.meetingSummaryInput(id: meeting.id))
+            try await store.saveMeetingSummary(
+                MeetingSummaryDraft(
+                    template: "general", modelID: "test-model", milliseconds: 1, droppedLines: 0,
+                    lines: [.init(kind: .action, text: "Send it", segmentIDs: [input.segments[0].id])]),
+                for: input, at: start)
+            let line = try #require(try await store.meetingSummary(meetingID: meeting.id)?.lines.first)
+            try await store.editMeetingSummaryLine(id: line.id, .status(.open), at: start)
+            let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: start).identity
+            let cameron = try await store.createGraphIdentity(kind: .person, displayName: "Cameron", at: start).identity
+            try await store.linkMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[0], person: jon.id, at: start)
+            _ = try await store.mergeGraphIdentity(jon, into: cameron, at: start)
+            let item = try #require(try await store.actionItems().first)
+            #expect(item.speakers.map(\.personName) == ["Cameron", nil])
+            #expect(try await store.meetingSpeakers(id: meeting.id) == item.speakers)
         }
     }
 
