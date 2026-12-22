@@ -693,6 +693,7 @@ import Testing
     /// Tables that `fill` leaves empty.
     private static let notFilled: [String: String] = [
         "entity_email": "nothing writes it yet",
+        "graph_activity_dirty": "a queue of node keys, gone once they are counted",
         "meeting_purge_pending": "a file name made of ids, gone when the purge ends",
         "dictation_publication": "two ids, gone when the dictation is published",
         "retrieval_work": "a queue of ids and revisions",
