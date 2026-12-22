@@ -343,7 +343,7 @@ Where the code or a closer look changed the plan, and why.
 **Words and logs**
 
 120. New log line: `command route=edit|ask|invalid ms=`. `command read outcome=empty` now means a draft, and `command apply outcome=changed` covers a draft whose field was not in front.
-121. Snapshots: `command-panel-typed-empty`, `command-panel-draft`, `command-panel-question-kept`, `notification-toast-command-inserted`, `notification-toast-command-draft-undo-failed` and `notification-toast-command-no-field`, which replaces `-empty`.
+121. Snapshots: `command-panel-typed-empty`, `command-panel-draft`, `command-panel-question-kept`, `notification-toast-command-inserted`, `notification-toast-command-draft-undo-failed` and `notification-toast-command-no-field`, which replaces `-empty` once drafts are on (note 126).
 
 **After the merge with slice 1's reviewed head (8e8ca84ca)**
 
