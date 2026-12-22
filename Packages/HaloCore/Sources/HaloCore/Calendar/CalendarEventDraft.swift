@@ -56,9 +56,38 @@ public struct CalendarEventDraft: Hashable, Sendable {
         self.init(
             title: occurrence.title, calendarID: occurrence.calendarID, start: occurrence.start,
             end: occurrence.end, isAllDay: occurrence.isAllDay, timeZone: occurrence.timeZone,
-            location: occurrence.location, url: occurrence.url, notes: detail?.notes,
+            location: Self.text(occurrence.location), url: occurrence.url, notes: Self.text(detail?.notes),
             alerts: detail?.alerts ?? [], availability: occurrence.availability,
             recurrence: occurrence.recurrence)
+    }
+
+    /// An empty field and a missing one are the same event, so both read as nil and never look like a change.
+    public static func text(_ value: String?) -> String? {
+        value?.isEmpty == false ? value : nil
+    }
+
+    /// `change`'s edited fields laid over this draft; every other value stays.
+    public func applying(_ change: CalendarEventChange) -> CalendarEventDraft {
+        var result = self
+        let to = change.to
+        for field in change.changedFields {
+            switch field {
+            case .title: result.title = to.title
+            case .calendar: result.calendarID = to.calendarID
+            case .time:
+                result.start = to.start
+                result.end = to.end
+                result.isAllDay = to.isAllDay
+                result.timeZone = to.timeZone
+            case .location: result.location = to.location
+            case .url: result.url = to.url
+            case .notes: result.notes = to.notes
+            case .alerts: result.alerts = to.alerts
+            case .availability: result.availability = to.availability
+            case .recurrence: result.recurrence = to.recurrence
+            }
+        }
+        return result
     }
 
     /// A timed draft keeps the absolute length; an all-day one keeps its number of days.

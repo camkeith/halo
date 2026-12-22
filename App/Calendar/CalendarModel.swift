@@ -534,7 +534,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     private func currentItems(in interval: DateInterval) -> [OccurrenceKey: CalendarOccurrence] {
         let cache = period.view == .year ? service.yearCache : service.cache
-        return Dictionary(cache.occurrences(in: interval).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = Dictionary(
+            cache.occurrences(in: interval).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return service.applyingPending(to: items, in: interval)
     }
 
     /// Reloads after every change to the service's occurrences, on the main actor.
@@ -542,6 +544,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         withObservationTracking {
             _ = service.cache
             _ = service.yearCache
+            _ = service.pending
             _ = service.access
             _ = service.calendars
         } onChange: { [weak self] in

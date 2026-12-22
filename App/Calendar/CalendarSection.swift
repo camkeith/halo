@@ -171,6 +171,8 @@ import SwiftUI
         var next = settings
         change(&next)
         guard next != settings else { return }
+        let stoppedEditing = settings.editing && !next.editing
+        defer { if stoppedEditing { finishChanges() } }
         let previousCalendar = calendar
         let nextCalendar = next.calendar(base: baseCalendar)
         let weekdayChanged = previousCalendar.firstWeekday != nextCalendar.firstWeekday
@@ -336,6 +338,40 @@ import SwiftUI
     }
 
     func dismissHiddenList() { popovers.dismissHiddenList() }
+
+    // MARK: Changes (add-calendar-editing)
+
+    /// What the writer takes from the app; the app sets these after it makes the section.
+    @ObservationIgnored var undoManager: () -> UndoManager? = { nil }
+    @ObservationIgnored var postCalendarToast: (CalendarToast) -> Void = { _ in }
+    @ObservationIgnored var retireCalendarToast: () -> Void = {}
+    @ObservationIgnored var deleteDelay: () -> Duration = { .seconds(10) }
+
+    @ObservationIgnored private(set) lazy var writer = CalendarWriter(
+        service: model.service,
+        environment: CalendarWriterEnvironment(
+            isAllowed: { [weak self] in self?.settings.editing ?? false },
+            allow: { [weak self] in self?.update { $0.editing = true } },
+            undoManager: { [weak self] in self?.undoManager() },
+            deleteDelay: { [weak self] in self?.deleteDelay() ?? .seconds(10) },
+            displayZone: { [weak self] in self?.calendar.timeZone ?? .current },
+            forgetRecordIntent: { [weak self] key in _ = await self?.router.perform(.forgetRecordIntent(key)) },
+            postToast: { [weak self] in self?.postCalendarToast($0) },
+            retireToast: { [weak self] in self?.retireCalendarToast() }))
+
+    func deleteEvent(_ key: OccurrenceKey) {
+        guard let occurrence = model.occurrences[key] else { return }
+        Task { await writer.delete(occurrence) }
+    }
+
+    /// The window closes or editing is turned off: write what is waiting, then take the entries out of Undo, so
+    /// Undo cannot write afterwards.
+    func finishChanges() {
+        Task {
+            await writer.flush()
+            writer.clearUndo()
+        }
+    }
 
     var eventMenuActions: [CalendarEventActions.Item] {
         guard !searching else { return [] }
@@ -853,12 +889,24 @@ struct CalendarSectionView: View {
             .background(HaloTokens.Color.ground.color)
         }
         .background { ColumnGround() }
+        .sheet(item: prompt) { prompt in
+            CalendarEditPromptView(question: CalendarEditQuestion(prompt)) { section.writer.answer($0) }
+        }
         .onAppear { section.viewAppeared(mount) }
         .onDisappear { section.viewDisappeared(mount) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
         .onChange(of: section.searchSubtitle(query: query), initial: true) { _, subtitle in
             section.onSearchSubtitle?(subtitle)
         }
+    }
+
+    /// Dismissing the sheet any other way answers Cancel.
+    private var prompt: Binding<CalendarEditPrompt?> {
+        Binding(
+            get: { section.writer.prompt },
+            set: { value in
+                if value == nil, section.writer.prompt != nil { section.writer.answer(.cancel) }
+            })
     }
 
     func activateSearchResult(_ id: CalendarObjectKey?) -> Bool {

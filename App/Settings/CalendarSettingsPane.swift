@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloUI
 import SwiftUI
 
@@ -30,6 +31,23 @@ struct CalendarSettingsPane: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .fixedSize(horizontal: false, vertical: true)
+            }
+            if CalendarEditing.isAvailable {
+                Section {
+                    CalendarSettingsCheckbox(title: "Add and change events", isOn: binding(\.editing))
+                        .fixedSize()
+                        .disabled(section.model.service.access != .fullAccess)
+                } header: {
+                    Text("Change Calendar Events")
+                } footer: {
+                    Text(
+                        "Halo saves your changes to the calendar you choose. That calendar's account, such as "
+                            + "iCloud or Google, then syncs them. People invited to an event may get an update."
+                    )
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Section("Working hours") {
                 timeRow("Day starts at", \.dayStart)

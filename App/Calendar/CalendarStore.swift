@@ -27,6 +27,15 @@ nonisolated struct HiddenCalendar: Hashable, Codable, Sendable {
     }
 }
 
+/// What a write left behind: the occurrence as it now is (nil after a removal) and the number of the last fetch
+/// started before it, so any higher fetch read the calendar after the write (add-calendar-editing D8).
+nonisolated struct CalendarWriteResult: Sendable, Equatable {
+    var occurrence: CalendarOccurrence?
+    var generation: Int
+    /// What a removal took, notes and alerts included, so Undo can make it again.
+    var removed: CalendarEventDraft?
+}
+
 /// How much of each event a fetch reads (review E2): `full` for Day, Week and Month; `light` (no participant summary
 /// or notes) for Year shading and the search list. Neither reads names.
 nonisolated enum CalendarReadDepth: Sendable {
@@ -317,6 +326,111 @@ actor CalendarStore {
     /// This presentation closed: drop its object without affecting a reopened popover for the same key.
     func forget(_ presentation: UUID) {
         held[presentation] = nil
+    }
+
+    // MARK: Writes (add-calendar-editing D7)
+
+    // Each write is one actor turn with no await, so nothing can change the store between the compare and the save.
+
+    /// EventKit's default calendar when Halo can write to it, else the first writable one, else nil (D16).
+    func defaultCalendarID() -> String? {
+        guard hasReadAccess() else { return nil }
+        refreshCalendars()
+        if let id = (backend as? any CalendarWriteBackend)?.defaultCalendarID(), isWritable(id) { return id }
+        return sortedCalendars().first { isWritable($0.id) }?.id
+    }
+
+    func create(_ draft: CalendarEventDraft) throws(CalendarWriteError) -> CalendarWriteResult {
+        let writer = try writeBackend()
+        refreshCalendars()
+        guard isWritable(draft.calendarID) else { throw .readOnly }
+        guard draft.validate() == nil else { throw .invalidDates }
+        let record = try writer.create(draft)
+        return result(of: record)
+    }
+
+    /// Writes `change` to exactly this occurrence, unless a field it would write has changed since it was read. A
+    /// moved start takes the event's absolute alerts with it.
+    func write(_ change: CalendarEventChange, to occurrence: CalendarOccurrence, span: CalendarSpan)
+        throws(CalendarWriteError) -> CalendarWriteResult
+    {
+        let writer = try writeBackend()
+        let (record, current) = try writableRecord(occurrence)
+        guard change.conflicts(with: current).isEmpty else { throw .changedElsewhere(current) }
+        if change.changedFields.contains(.calendar), !isWritable(change.to.calendarID) { throw .readOnly }
+        var desired = current.applying(change)
+        guard desired.validate() == nil else { throw .invalidDates }
+        if !change.changedFields.contains(.alerts) {
+            desired.alerts = CalendarWriteTimes.shifting(
+                current.alerts, by: desired.start.timeIntervalSince(current.start))
+        }
+        let effective = CalendarEventChange(from: current, to: desired)
+        if !effective.isEmpty { try writer.apply(effective, to: record, span: span) }
+        return result(of: record)
+    }
+
+    /// Removes the occurrence, unless its title, calendar, time or repeat changed since `expected` was read. With
+    /// `refusingGuests` (the Undo of an added event) an event that has gained guests stays, because removing it
+    /// could tell them.
+    func remove(
+        _ occurrence: CalendarOccurrence, expected: CalendarEventDraft, span: CalendarSpan,
+        refusingGuests: Bool = false
+    ) throws(CalendarWriteError) -> CalendarWriteResult {
+        let writer = try writeBackend()
+        let (record, current) = try writableRecord(occurrence)
+        let compared: Set<CalendarEventChange.Field> = [.title, .calendar, .time, .recurrence]
+        guard CalendarEventChange(from: expected, to: current).changedFields.isDisjoint(with: compared),
+            !(refusingGuests && record.fields.hasAttendees)
+        else { throw .changedElsewhere(current) }
+        try writer.remove(record, span: span)
+        return CalendarWriteResult(occurrence: nil, generation: generation, removed: current)
+    }
+
+    private func writeBackend() throws(CalendarWriteError) -> any CalendarWriteBackend {
+        guard hasReadAccess() else { throw .accessLost }
+        guard let writer = backend as? any CalendarWriteBackend else { throw .unsupported }
+        return writer
+    }
+
+    private func isWritable(_ calendarID: String) -> Bool {
+        guard let calendar = calendarsByID[calendarID] else { return false }
+        return calendar.isWritable && calendar.kind == .standard
+    }
+
+    /// The one object for this occurrence, still there and changeable, with the event as it is now.
+    private func writableRecord(_ occurrence: CalendarOccurrence)
+        throws(CalendarWriteError) -> (record: any CalendarEventRecord, current: CalendarEventDraft)
+    {
+        refreshCalendars()
+        let fetchZone = TimeZone.current
+        let match: (any CalendarEventRecord)?
+        do {
+            match = try locate(occurrence, fetchZone: fetchZone)
+        } catch is AmbiguousOccurrence {
+            throw .ambiguous
+        } catch {
+            throw .refused(code: 0)
+        }
+        // `refresh()` first: saving an event deleted elsewhere would bring it back.
+        guard let record = match, record.refresh() else { throw .gone }
+        let fields = record.fields
+        let invited = fields.hasAttendees && record.participantSummary().organizerIsSomeoneElse
+        guard let calendar = calendarsByID[fields.calendarID],
+            CalendarEventMapper.readOnlyReason(calendar: calendar, organizerIsSomeoneElse: invited) == nil
+        else { throw .readOnly }
+        var seriesStarts: [SeriesIdentity: Date?] = [:]
+        let now = map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts)
+        let detail = CalendarEventMapper.detail(
+            key: now.key, participants: nil, notes: fields.hasNotes ? record.notes() : nil,
+            alarms: fields.hasAlarms ? record.alarms() : [])
+        return (record, CalendarEventDraft(occurrence: now, detail: detail))
+    }
+
+    private func result(of record: any CalendarEventRecord) -> CalendarWriteResult {
+        var seriesStarts: [SeriesIdentity: Date?] = [:]
+        return CalendarWriteResult(
+            occurrence: map(record, depth: .full, fetchZone: .current, seriesStarts: &seriesStarts),
+            generation: generation)
     }
 
     // MARK: Private

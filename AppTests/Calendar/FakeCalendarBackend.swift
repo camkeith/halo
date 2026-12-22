@@ -21,6 +21,8 @@ final class FakeCalendarDatabase: Sendable {
         var grant: CalendarAccessState = .fullAccess
         var calendars: [EventKitCalendarFields] = []
         var events: [Event] = []
+        /// EventKit's default calendar for new events.
+        var defaultCalendarID: String?
     }
 
     let state = Mutex(State())
@@ -90,6 +92,11 @@ final class FakeCalendarBackend: CalendarGraphBackend, Sendable {
         var afterNextParticipantSnapshot: (@Sendable () -> Void)?
         var omitItemFromNextFetch: String?
         var refreshReads = 0
+        /// One entry per write that reached the backend.
+        var writes: [String] = []
+        var rollbacks = 0
+        /// The next write throws this and changes nothing.
+        var failNextWrite: CalendarWriteError?
     }
 
     let database: FakeCalendarDatabase
@@ -251,6 +258,110 @@ final class FakeCalendarBackend: CalendarGraphBackend, Sendable {
     }
 }
 
+/// The writes, with EventKit's spans: `.future` changes this occurrence and every later one, splitting the series
+/// into a new item when earlier ones stay.
+extension FakeCalendarBackend: CalendarWriteBackend {
+    var writes: [String] { counters.withLock { $0.writes } }
+
+    private func begin(_ name: String) throws(CalendarWriteError) {
+        noteRead { _ in }
+        let failure = counters.withLock { counters in
+            let failure = counters.failNextWrite
+            counters.failNextWrite = nil
+            if failure == nil { counters.writes.append(name) } else { counters.rollbacks += 1 }
+            return failure
+        }
+        if let failure { throw failure }
+    }
+
+    func defaultCalendarID() -> String? {
+        database.state.withLock { $0.defaultCalendarID }
+    }
+
+    func create(_ draft: CalendarEventDraft) throws(CalendarWriteError) -> any CalendarEventRecord {
+        try begin("create")
+        let itemID = "new-\(writes.count)"
+        var fields = FakeCalendar.fields(
+            itemID, calendar: draft.calendarID, title: draft.title, start: draft.start, end: draft.end,
+            allDay: draft.isAllDay, timeZone: draft.timeZone, location: draft.location, url: draft.url,
+            hasNotes: draft.notes != nil, hasAlarms: !draft.alerts.isEmpty)
+        fields.recurrence = draft.recurrence
+        fields.hasRecurrenceRules = draft.recurrence != nil
+        if draft.recurrence != nil { fields.occurrenceDate = draft.start }
+        database.add(FakeCalendar.event(fields, notes: draft.notes, alarms: draft.alerts))
+        return FakeEventRecord(backend: self, fields: fields)
+    }
+
+    func apply(_ change: CalendarEventChange, to record: any CalendarEventRecord, span: CalendarSpan)
+        throws(CalendarWriteError)
+    {
+        try begin("apply \(span.rawValue) \(change.changedFields.map(\.rawValue).sorted().joined(separator: ","))")
+        let target = record.fields
+        let to = change.to
+        let shift = to.start.timeIntervalSince(change.from.start)
+        let length = to.end.timeIntervalSince(to.start)
+        database.state.withLock { state in
+            let same = state.events.indices.filter { state.events[$0].fields.itemID == target.itemID }
+            let chosen = same.filter { index in
+                let date = state.events[index].fields.occurrenceDate
+                return span == .this
+                    ? date == target.occurrenceDate
+                    : (date ?? .distantPast) >= (target.occurrenceDate ?? .distantPast)
+            }
+            let split = span == .future && chosen.count < same.count
+            for index in chosen {
+                var event = state.events[index]
+                for field in change.changedFields {
+                    switch field {
+                    case .title: event.fields.title = to.title
+                    case .calendar: event.fields.calendarID = to.calendarID
+                    case .time:
+                        event.fields.start = event.fields.start.addingTimeInterval(shift)
+                        event.fields.end = event.fields.start.addingTimeInterval(length)
+                        event.fields.isAllDay = to.isAllDay
+                        event.fields.timeZone = to.timeZone
+                    case .location: event.fields.location = to.location
+                    case .url: event.fields.url = to.url
+                    case .notes:
+                        event.notes = to.notes
+                        event.fields.hasNotes = to.notes != nil
+                    case .alerts:
+                        event.alarms = to.alerts
+                        event.fields.hasAlarms = !to.alerts.isEmpty
+                    case .availability: event.fields.availability = to.availability
+                    case .recurrence:
+                        event.fields.recurrence = to.recurrence
+                        event.fields.hasRecurrenceRules = to.recurrence != nil
+                        event.fields.occurrenceDate = to.recurrence == nil ? nil : event.fields.start
+                    }
+                }
+                if split { event.fields.itemID = target.itemID + "-split" }
+                if span == .this, event.fields.hasRecurrenceRules, !change.changedFields.contains(.recurrence) {
+                    event.fields.isDetached = true
+                }
+                state.events[index] = event
+            }
+        }
+        if let fake = record as? FakeEventRecord {
+            let id = span == .future ? nil : Optional(fake.fields.itemID)
+            fake.reload(itemID: id ?? fake.fields.itemID, occurrenceDate: fake.fields.occurrenceDate)
+        }
+    }
+
+    func remove(_ record: any CalendarEventRecord, span: CalendarSpan) throws(CalendarWriteError) {
+        try begin("remove \(span.rawValue)")
+        let target = record.fields
+        database.state.withLock { state in
+            state.events.removeAll { event in
+                guard event.fields.itemID == target.itemID else { return false }
+                return span == .this
+                    ? event.fields.occurrenceDate == target.occurrenceDate
+                    : (event.fields.occurrenceDate ?? .distantPast) >= (target.occurrenceDate ?? .distantPast)
+            }
+        }
+    }
+}
+
 /// Deliberately lacks the general event fields, notes and participant-detail accessors.
 private final class FakeGraphRecord: CalendarGraphRecord {
     private let backend: FakeCalendarBackend
@@ -290,6 +401,11 @@ final class FakeEventRecord: CalendarEventRecord {
     init(backend: FakeCalendarBackend, fields: EventKitEventFields) {
         self.backend = backend
         self.fields = fields
+    }
+
+    /// An `EKEvent` shows its own saved values.
+    func reload(itemID: String, occurrenceDate: Date?) {
+        if let event = backend.stored(itemID, occurrenceDate: occurrenceDate) { fields = event.fields }
     }
 
     func participantSummary() -> EventKitParticipantSummary {

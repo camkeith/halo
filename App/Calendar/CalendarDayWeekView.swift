@@ -219,6 +219,13 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 return popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: beforeOpen)
             }
         }
+        view.deleteSelection = { [weak model, weak popovers = self.context.popovers] in
+            guard let model, let popovers, case .event(let key)? = model.selection,
+                popovers.blockActions(for: key, in: model).contains(where: { $0.command == .deleteEvent })
+            else { return false }
+            popovers.performBlockAction(.deleteEvent, for: key, in: model)
+            return true
+        }
         coordinator.periodColumns = periodColumns
         coordinator.calendar = calendar
         let hourHeight = settings.hourHeight
@@ -276,6 +283,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 view.onFade = nil
                 view.loadedOffsets = nil
                 view.openSelection = nil
+                view.deleteSelection = nil
                 view.gridKeys = nil
                 view.goToToday = nil
                 view.viewKey = nil

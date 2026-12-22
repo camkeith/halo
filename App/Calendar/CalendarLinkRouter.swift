@@ -24,6 +24,8 @@ nonisolated enum CalendarAction: Hashable, Sendable {
     case setRecordIntent(OccurrenceKey, Bool)
     /// The occurrence was deleted (D14); identifiers only.
     case forgetRecordIntent(OccurrenceKey)
+    /// Delete the event through `CalendarWriter` (add-calendar-editing 1.13).
+    case deleteEvent(OccurrenceKey)
 }
 
 /// Whether a surface draws an action. A hidden action is absent everywhere at once, never disabled (D19).
@@ -60,7 +62,7 @@ enum CalendarEventActions {
     }
 
     enum Command: Int {
-        case join, copyLink, openInCalendar, openDictation, copyDictation
+        case join, copyLink, openInCalendar, openDictation, copyDictation, deleteEvent
 
         var title: String {
             switch self {
@@ -69,6 +71,7 @@ enum CalendarEventActions {
             case .openInCalendar: "Open in Calendar"
             case .openDictation: "Open in Dictations"
             case .copyDictation: "Copy"
+            case .deleteEvent: "Delete Event"
             }
         }
     }
@@ -93,6 +96,8 @@ enum CalendarEventActions {
                 (.join, callLink.map(CalendarAction.join)),
                 (.copyLink, (callLink ?? eventURL).map(CalendarAction.copyLink)),
                 (.openInCalendar, .openInCalendar),
+                // Read-only calendars, birthdays, holidays, suggestions and invitations offer no Delete (D11).
+                (.deleteEvent, event.readOnlyReason == nil ? .deleteEvent(event.key) : nil),
             ], router: router)
     }
 
@@ -155,6 +160,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
     private let workspace: any CalendarWorkspace
     private let pasteboard: NSPasteboard
     private let library: LibraryWindowModel
+    /// Set only in a build that may change calendars; without it Delete Event is not offered anywhere.
+    var deleteEvent: ((OccurrenceKey) -> Void)?
 
     init(workspace: any CalendarWorkspace, pasteboard: NSPasteboard = .general, library: LibraryWindowModel) {
         self.workspace = workspace
@@ -189,6 +196,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             library.state.registry.shipped.contains(.notes) ? .shown(help: "Opens in Notes") : .hidden
         case .openRecording, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             .hidden
+        case .deleteEvent:
+            deleteEvent == nil ? .hidden : .shown(help: "Deletes the event, with Undo")
         }
     }
 
@@ -224,6 +233,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             library.showNote(id)
         case .openRecording, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             return false
+        case .deleteEvent(let key):
+            deleteEvent?(key)
         }
         return true
     }

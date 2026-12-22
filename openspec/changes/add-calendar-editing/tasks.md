@@ -12,6 +12,10 @@ Rules for every slice:
 - Sample people are Cameron or Jon. No em dashes.
 - No database table, no migration, no package.
 
+State on 2026-12-22: ticked items ran in package suites or in a scratch SwiftPM harness that compiled the named
+`App/Calendar` files with their `AppTests` (no app build). 1.1, 1.8, 1.8a, 1.9, 1.13, 1.15, 1.16, 1.17 and 1.19 are
+partly built and stay open; see design L6. The error mapping table of 1.5 is in `CalendarStoreWriteTests`.
+
 ## Slice 1. Add and delete events
 
 Useful alone: a person can put an event in their calendar from Halo, and remove one, with Undo.
@@ -31,26 +35,26 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
 
 ### Values (HaloCore)
 
-- [ ] 1.2 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarEventDraft.swift`:
+- [x] 1.2 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarEventDraft.swift`:
   - `CalendarEventDraft: Hashable, Sendable`: `title`, `calendarID`, `start`, `end`, `isAllDay`, `timeZone: TimeZone?`, `location: String?`, `url: URL?`, `notes: String?`, `alerts: [CalendarAlert]`, `availability: CalendarAvailability`, `recurrence: CalendarRecurrence?`; `init(occurrence:detail:)`; `validate() -> CalendarDraftProblem?` (`.endsBeforeStart`).
   - `CalendarEventChange: Hashable, Sendable`: `from`, `to`, `changedFields: Set<Field>`, `isEmpty`, `inverse`, and `conflicts(with current: CalendarEventDraft) -> Set<Field>`. Start, end, all-day and zone count as one field, `.time`.
   - `CalendarSpan: String, Sendable { case this, future }`.
 
   Verify: `CalendarEventDraftTests` (HaloCore): inverse of the inverse is the change, an unchanged field never conflicts, an empty change is empty. `make test-core`.
-- [ ] 1.3 `CalendarWriteTimes.swift` in the same folder (D15): `newEvent(at:calendar:)` (rounds to the next half hour, 60 minutes), `storedDates(for draft:displayZone:fetchZone:)`, `allDay(from:to:)`. Verify: `CalendarWriteTimesTests` with display zone New York and system zone Los Angeles: a zoned event keeps its instant, a floating event keeps its wall clock, an all-day event keeps its day, across both 2027 clock changes.
-- [ ] 1.4 `CalendarLogLine.write(action:milliseconds:)` and `.writeFailed(action:reason:)`, where action and reason are enums. Verify: `CalendarLogLineTests` shows codes and numbers only.
+- [x] 1.3 `CalendarWriteTimes.swift` in the same folder (D15): `newEvent(at:calendar:)` (rounds to the next half hour, 60 minutes), `storedDates(for draft:displayZone:fetchZone:)`, `allDay(from:to:)`. Verify: `CalendarWriteTimesTests` with display zone New York and system zone Los Angeles: a zoned event keeps its instant, a floating event keeps its wall clock, an all-day event keeps its day, across both 2027 clock changes.
+- [x] 1.4 `CalendarLogLine.write(action:milliseconds:)` and `.writeFailed(action:reason:)`, where action and reason are enums. Verify: `CalendarLogLineTests` shows codes and numbers only.
 
 ### The write path
 
-- [ ] 1.5 In `App/Calendar/CalendarBackend.swift` add `protocol CalendarWriteBackend: CalendarBackend` with `defaultCalendarID()`, `create(_:)`, `apply(_:to:span:)`, `remove(_:span:)` and `enum CalendarWriteError: Error, Equatable` (`accessLost`, `gone`, `ambiguous`, `readOnly`, `changedElsewhere(CalendarEventDraft)`, `invalidDates`, `refused(code: Int)`, `unsupported`). Implement it in `EventKitBackend`:
+- [x] 1.5 In `App/Calendar/CalendarBackend.swift` add `protocol CalendarWriteBackend: CalendarBackend` with `defaultCalendarID()`, `create(_:)`, `apply(_:to:span:)`, `remove(_:span:)` and `enum CalendarWriteError: Error, Equatable` (`accessLost`, `gone`, `ambiguous`, `readOnly`, `changedElsewhere(CalendarEventDraft)`, `invalidDates`, `refused(code: Int)`, `unsupported`). Implement it in `EventKitBackend`:
   - map each `EKError.Code` in one function; unknown codes become `.refused`;
   - write only the fields in `changedFields`; alerts are added and removed by comparing with `alarms()`, so an `unsupported` alert is never touched;
   - on any error call `event.rollback()`;
   - `remove` returning false with no error is success.
 
   Verify: compiles; `CalendarMappingTests` gains the error mapping table. The calls themselves are covered by 1.1.
-- [ ] 1.6 In `App/Calendar/CalendarStore.swift` add `create(_ draft:) throws -> CalendarWriteResult`, `write(_ change:to occurrence:span:)` and `remove(_ occurrence:expected:span:)`, following D7's seven steps in one actor turn, with the absolute alert shift of step 6. `CalendarWriteResult` holds `occurrence: CalendarOccurrence?` and `generation: Int`. Use the private `locate(_:fetchZone:)`; add no other lookup. Give `FakeCalendarBackend` the write protocol: it changes `FakeCalendarDatabase`, splits a series for `.future`, counts writes and can fail with a chosen error. Verify: `CalendarStoreWriteTests`: right occurrence of a series, gone is never recreated, changed elsewhere writes nothing, read-only writes nothing, invitation writes nothing, an unknown calendar writes nothing, a target calendar that is read only writes nothing, a moved start moves an absolute alert and its inverse puts it back, an error leaves the fake database unchanged and calls rollback, `reset` is never called, every call runs on the `halo.calendar` queue.
-- [ ] 1.7 `App/Calendar/CalendarWriter.swift`, `@MainActor @Observable final class CalendarWriter`:
+- [x] 1.6 In `App/Calendar/CalendarStore.swift` add `create(_ draft:) throws -> CalendarWriteResult`, `write(_ change:to occurrence:span:)` and `remove(_ occurrence:expected:span:)`, following D7's seven steps in one actor turn, with the absolute alert shift of step 6. `CalendarWriteResult` holds `occurrence: CalendarOccurrence?` and `generation: Int`. Use the private `locate(_:fetchZone:)`; add no other lookup. Give `FakeCalendarBackend` the write protocol: it changes `FakeCalendarDatabase`, splits a series for `.future`, counts writes and can fail with a chosen error. Verify: `CalendarStoreWriteTests`: right occurrence of a series, gone is never recreated, changed elsewhere writes nothing, read-only writes nothing, invitation writes nothing, an unknown calendar writes nothing, a target calendar that is read only writes nothing, a moved start moves an absolute alert and its inverse puts it back, an error leaves the fake database unchanged and calls rollback, `reset` is never called, every call runs on the `halo.calendar` queue.
+- [x] 1.7 `App/Calendar/CalendarWriter.swift`, `@MainActor @Observable final class CalendarWriter`:
   - init takes the `CalendarService`, `settings: () -> CalendarSettings`, `allow: () -> Void`, `undoManager: () -> UndoManager?`, `deleteDelay: () -> Duration` (D9), `forgetRecordIntent`, `postToast`, `retireToast`, and a clock for tests;
   - `prompt: CalendarEditPrompt?` (`consent`, `changeRepeating`, `deleteRepeating`, `guests`) answered through one continuation; a second request while a sheet is open returns cancelled;
   - `create(_:) async`, `delete(_:) async`, `flush() async`;
@@ -112,7 +116,7 @@ Useful alone: every field of an existing event can be changed.
 Useful alone: creating, moving and resizing by hand, the way Apple Calendar works.
 
 - [ ] 3.1 Spike (D17): `DragGesture` on blocks and empty hours in a Debug build. Check a horizontal swipe, a vertical scroll, a single click, a double-click and the context menu. Record the choice in `design.md`. Verify: the note is there; no spike code remains.
-- [ ] 3.2 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarDragMath.swift`, pure: `create(from:to:)`, `move(_:byMinutes:days:)`, `resize(_:edge:to:)`, `toAllDay`, `toTimed(at:)`, all snapping to 15 minutes and following D15. Verify: `CalendarDragMathTests`: both clock changes, an event over midnight, a drag up creates the same range as a drag down, resizing past the other edge stops at 15 minutes, a multi-day all-day event keeps its length.
+- [x] 3.2 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarDragMath.swift`, pure: `create(from:to:)`, `move(_:byMinutes:days:)`, `resize(_:edge:to:)`, `toAllDay`, `toTimed(at:)`, all snapping to 15 minutes and following D15. Verify: `CalendarDragMathTests`: both clock changes, an event over midnight, a drag up creates the same range as a drag down, resizing past the other edge stops at 15 minutes, a multi-day all-day event keeps its length.
 - [ ] 3.3 Drag empty hours to create: the draft grows with the pointer and the editor opens on release. A drag under 3 pt is a click. Verify: `CalendarDragTests`.
 - [ ] 3.4 Move: drag the block across hours and days, and to and from the all-day strip; in the strip, drag by days; a drop on the day header makes it all-day when the strip has no height; in Month, drag a pill to another day and keep its time. The moving block is overlay state, not `pending` (D17). The original stays at half tint, the moving block shows the new time range. At the top and bottom edges the grid scrolls by itself. Days off screen are reached with the keyboard or the editor, not by dragging to the side. Escape cancels. Verify: `CalendarDragTests`: one drag is one write, no diff runs while the pointer moves, a drop on the same slot writes nothing, protected events do not move, Escape writes nothing.
 - [ ] 3.5 Resize: 6 pt zones at the top and bottom of a block at least 24 pt tall, with the resize pointer; shorter blocks get the bottom edge only. The date cannot leave the day by resizing except past midnight at the bottom edge. Verify: `CalendarDragTests`.
@@ -123,7 +127,7 @@ Useful alone: creating, moving and resizing by hand, the way Apple Calendar work
 
 Useful alone: events that repeat can be made and changed in Halo.
 
-- [ ] 4.1 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarRepeatChoice.swift`: the seven choices and three ends of the spec, to and from `RecurrenceRuleValue`; anything else is `.custom`. Verify: `CalendarRepeatChoiceTests`: each choice there and back, the last weekday of the month stays custom.
+- [x] 4.1 `Packages/HaloCore/Sources/HaloCore/Calendar/CalendarRepeatChoice.swift`: the seven choices and three ends of the spec, to and from `RecurrenceRuleValue`; anything else is `.custom`. Verify: `CalendarRepeatChoiceTests`: each choice there and back, the last weekday of the month stays custom.
 - [ ] 4.2 `EventKitBackend`: make one `EKRecurrenceRule` from a `RecurrenceRuleValue`; replace rules only when `.recurrence` is in `changedFields`. Add the case to the probe in 1.1. Verify: `CalendarMappingTests`.
 - [ ] 4.3 Repeat and End Repeat rows in the editor (End Repeat only when it repeats). On an existing event a repeat change skips the question and applies to the series (D10). On a single event there is no question and Undo removes the repeat. Verify: `CalendarEventEditorTests`, `CalendarWriterTests`.
 - [ ] 4.4 Snapshots: `calendar-editor-repeat`, `-repeat-end`, `-repeat-custom`. Docs: README, CLAUDE.md. Verify: look at every image.
@@ -132,7 +136,7 @@ Useful alone: events that repeat can be made and changed in Halo.
 
 Useful alone: most events can be added without touching a date field.
 
-- [ ] 5.1 `Packages/HaloCore/Sources/HaloCore/Calendar/QuickEventParser.swift`: `parse(_:now:resolver:) -> QuickEvent?` with `title`, `start`, `end`, `isAllDay` and `phrases: [Range<String.Index>]`. It takes one date phrase and one time, range ("3 to 4:30", "6-7pm") or length ("for 30 min"). Meaning comes from `DateResolver`; nothing is duplicated from it. Verify: `QuickEventParserTests`, at least 40 phrases, with these not read as times: "Sprint 4 to 5 review", "Room 12", "Version 2.1", "1:1 with Jon", "May the fourth plan".
+- [x] 5.1 `Packages/HaloCore/Sources/HaloCore/Calendar/QuickEventParser.swift`: `parse(_:now:resolver:) -> QuickEvent?` with `title`, `start`, `end`, `isAllDay` and `phrases: [Range<String.Index>]`. It takes one date phrase and one time, range ("3 to 4:30", "6-7pm") or length ("for 30 min"). Meaning comes from `DateResolver`; nothing is duplicated from it. Verify: `QuickEventParserTests`, at least 40 phrases, with these not read as times: "Sprint 4 to 5 review", "Room 12", "Version 2.1", "1:1 with Jon", "May the fourth plan".
 - [ ] 5.2 The line under the title of a new event (D19), read out by VoiceOver, applied by Tab, Return or a click. After applying, a second Return saves. Verify: `CalendarEventEditorTests`: nothing changes without accepting.
 - [ ] 5.3 Duplicate (⌘D, Event menu, context menu): a copy at the same time, as a draft in the editor, without guests and without the repeat. Verify: `CalendarWriterTests`.
 - [ ] 5.4 Nudges (⌃⌥ arrows; 15 minutes, a day) joined into one save (D18), and the four accessibility actions. For a repeating event the question comes once, after the last press. Verify: `CalendarNudgeTests`: four presses make one write and one Undo step, no effect while VoiceOver runs, Escape before the save cancels.

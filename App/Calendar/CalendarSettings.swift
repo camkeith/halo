@@ -18,6 +18,8 @@ nonisolated struct CalendarSettings: Equatable, Sendable {
     /// The zone the grid shows with Time zone support on; nil for the Mac's own.
     var displayZoneID: String?
     var showDeclined = false
+    /// The person let Halo change calendars (add-calendar-editing D3). Off for everyone until they choose it.
+    var editing = false
     /// The Halo kinds drawn on the grid; a kind without a source is never drawn whatever this says.
     var haloKinds: Set<CalendarHaloKind> = Set(CalendarHaloKind.allCases)
     /// ⌘+ and ⌘− (U11).
@@ -52,6 +54,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         static let timeZoneSupport = "calendar.timeZoneSupport"
         static let displayZone = "calendar.displayZone"
         static let showDeclined = "calendar.showDeclined"
+        static let editing = "calendar.editing"
         static let hiddenCalendars = "calendar.hiddenCalendars"
         static let hiddenHaloKinds = "calendar.hiddenHaloKinds"
         static let hourHeight = "calendar.hourHeight"
@@ -87,6 +90,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         settings.timeZoneSupport = defaults.bool(forKey: Key.timeZoneSupport)
         settings.displayZoneID = defaults.string(forKey: Key.displayZone)
         settings.showDeclined = defaults.bool(forKey: Key.showDeclined)
+        settings.editing = defaults.bool(forKey: Key.editing)
         let hidden = Set((defaults.stringArray(forKey: Key.hiddenHaloKinds) ?? []).compactMap(CalendarHaloKind.init))
         settings.haloKinds = Set(CalendarHaloKind.allCases).subtracting(hidden)
         let height = CGFloat(defaults.double(forKey: Key.hourHeight))
@@ -104,6 +108,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         defaults.set(settings.timeZoneSupport, forKey: Key.timeZoneSupport)
         defaults.set(settings.displayZoneID, forKey: Key.displayZone)
         defaults.set(settings.showDeclined, forKey: Key.showDeclined)
+        defaults.set(settings.editing, forKey: Key.editing)
         let hidden = Set(CalendarHaloKind.allCases).subtracting(settings.haloKinds).map(\.rawValue).sorted()
         defaults.set(hidden, forKey: Key.hiddenHaloKinds)
         defaults.set(Double(settings.hourHeight), forKey: Key.hourHeight)

@@ -135,3 +135,46 @@ nonisolated struct EventKitParticipants: Hashable, Sendable {
     var organizer: EventKitParticipantFields?
     var attendees: [EventKitParticipantFields]
 }
+
+/// The writes `CalendarStore` makes (add-calendar-editing D7). Only `EventKitBackend` conforms in the app. A separate
+/// capability so a reader, such as the Sources graph, cannot write by accident. Every method is called only on the
+/// store's `halo.calendar` queue. Dates arrive as they are stored (`CalendarWriteTimes`), never as the grid draws them.
+nonisolated protocol CalendarWriteBackend: CalendarBackend {
+    /// EventKit's `defaultCalendarForNewEvents`.
+    func defaultCalendarID() -> String?
+    /// Saves a new event and returns it.
+    func create(_ draft: CalendarEventDraft) throws(CalendarWriteError) -> any CalendarEventRecord
+    /// Writes only `change.changedFields` to a record this backend returned. On an error the record's unsaved edits
+    /// are dropped.
+    func apply(_ change: CalendarEventChange, to record: any CalendarEventRecord, span: CalendarSpan)
+        throws(CalendarWriteError)
+    /// Removing what is already gone succeeds.
+    func remove(_ record: any CalendarEventRecord, span: CalendarSpan) throws(CalendarWriteError)
+}
+
+/// Why a write changed nothing. No case carries EventKit's message, which can name the event or the account.
+nonisolated enum CalendarWriteError: Error, Equatable {
+    case accessLost
+    case gone
+    case ambiguous
+    case readOnly
+    /// A field about to be written is no longer what it was read as; carries the event as it is now.
+    case changedElsewhere(CalendarEventDraft)
+    case invalidDates
+    /// The account or EventKit refused, by `EKError` code.
+    case refused(code: Int)
+    case unsupported
+
+    var reason: CalendarLogLine.Failure {
+        switch self {
+        case .accessLost: .accessLost
+        case .gone: .gone
+        case .ambiguous: .ambiguous
+        case .readOnly: .readOnly
+        case .changedElsewhere: .changedElsewhere
+        case .invalidDates: .invalidDates
+        case .refused: .refused
+        case .unsupported: .unsupported
+        }
+    }
+}

@@ -7,6 +7,13 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarPrivacyTests {
+    @Test func theCalendarPermissionSentenceNoLongerPromisesThatTheCalendarStaysOnThisMac() throws {
+        let usage = try #require(
+            Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String)
+        #expect(usage.contains("only if you allow that"))
+        #expect(!usage.contains("stays on this Mac"))
+    }
+
     @Test func hiddenSearchDoesNotKeepEventDataPastTheCalendarCacheDeadline() async throws {
         let clock = TestClock()
         let (section, _) = makeSection(clock: clock, marker: "CalendarPrivacySearchSentinel")

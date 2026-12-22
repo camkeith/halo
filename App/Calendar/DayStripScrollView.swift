@@ -172,6 +172,8 @@ final class DayStripScrollView: NSScrollView {
     /// The clock the spring runs on; tests step it by hand.
     var clock: () -> TimeInterval = { CACurrentMediaTime() }
     var openSelection: (() -> Bool)?
+    /// Delete on the selected event (add-calendar-editing D18); true when handled.
+    var deleteSelection: (() -> Bool)?
     /// The grid's Tab, arrow and Esc keys (D20).
     var gridKeys: CalendarGridKeyboard?
     var goToToday: (() -> Void)?
@@ -214,6 +216,7 @@ final class DayStripScrollView: NSScrollView {
             if event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76, openSelection?() == true {
                 return
             }
+            if event.keyCode == 51 || event.keyCode == 117, deleteSelection?() == true { return }
             if let key = event.charactersIgnoringModifiers, viewKey?(key, false) == true { return }
         } else if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
             let key = event.charactersIgnoringModifiers, viewKey?(key, true) == true

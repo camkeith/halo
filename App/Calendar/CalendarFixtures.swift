@@ -147,6 +147,8 @@
             case .openNote: .shown(help: "Opens the note")
             case .recordIntent, .setRecordIntent: .shown(help: "Record When It Starts")
             case .forgetRecordIntent: .shown(help: "")
+            // No build deletes yet (`CalendarEditing.isAvailable`), so the fixtures draw none.
+            case .deleteEvent: .hidden
             }
         }
 

@@ -225,6 +225,14 @@ cannot check. What changes it: P5, with the owner's own test addresses.
 D10's first-occurrence case stands. If probe answer (c) shows the exception is lost, that case becomes "can't be
 undone" and loses its Undo entry, which is one branch in `CalendarWriter`.
 
+**L6. What the first build of the write path does differently.** The probe leaves answer (f), whether a calendar
+change keeps an identifier, as `notTested`: it would need a second calendar, and the probe writes only to "Halo Sync
+Test". The question sheets stack their buttons, so the three long titles of a repeating delete never truncate.
+`CalendarWriter` keeps one record per event, so earlier Undo steps find a recreated event without the `renamed` map
+of D9. Still to build in slice 1: the editor (1.10 to 1.12), the Delete button in the event popover and the Day
+ledger, the Delete key in Month, the accessibility action, New Event's binding and the snapshots. None of it can be
+reached while `CalendarEditing.isAvailable` is false.
+
 ## Probe results
 
 Not yet run. `-HaloCalendarWriteProbe <absolute file>` is built (1.1) and `CalendarEditing.isAvailable` stays false

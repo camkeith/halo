@@ -123,8 +123,8 @@ public struct MeetingAudioStepState: Equatable, Sendable {
         "Privacy & Security \u{203A} Screen & System Audio Recording \u{203A} System Audio Recording Only"
     public static let calendarName = "Calendar"
     public static let calendarDetail =
-        "Halo names meetings from your calendar and stops recording when the event ends. Your calendar stays on "
-        + "this Mac."
+        "Halo names meetings from your calendar and stops recording when the event ends. It changes nothing "
+        + "in it."
     public static let calendarSettingsPath = "Privacy & Security \u{203A} Calendars"
     public static let modelsTitle = "Meeting models"
     public static let continueTitle = "Continue"

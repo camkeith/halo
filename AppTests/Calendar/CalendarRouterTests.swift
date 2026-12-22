@@ -58,6 +58,27 @@ import Testing
         #expect(router.availability(.openDictation("d")) == .shown(help: "Opens in Dictations"))
     }
 
+    @Test func deleteIsOfferedOnlyWhenWiredAndOnlyForChangeableEvents() async {
+        let router = router
+        #expect(router.availability(.deleteEvent(key)) == .hidden)
+        var deleted: [OccurrenceKey] = []
+        router.deleteEvent = { deleted.append($0) }
+        var event = CalendarEventMapper.occurrence(
+            FakeCalendar.fields("a", start: FakeCalendar.date(8, 9)), calendar: nil, participants: nil, notes: nil,
+            fetchZone: .current)
+        func offersDelete() -> Bool {
+            CalendarEventActions.items(for: event, now: FakeCalendar.date(8), router: router)
+                .contains { $0.command == .deleteEvent }
+        }
+        #expect(offersDelete())
+        for reason in [CalendarReadOnlyReason.subscribed, .holidays, .birthdays, .suggestions, .invitation, .calendar] {
+            event.readOnlyReason = reason
+            #expect(!offersDelete(), "\(reason)")
+        }
+        await router.perform(.deleteEvent(event.key))
+        #expect(deleted == [event.key])
+    }
+
     @Test func joinNamesTheHandlerNeverTheHost() {
         workspace.handlers["http"] = URL(fileURLWithPath: "/Applications/Example Call Handler.app")
         let router = router

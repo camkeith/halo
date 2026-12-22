@@ -42,8 +42,10 @@ nonisolated struct CalendarSyncClock: Sendable {
     private(set) var cache = CalendarOccurrenceCache()
     /// Year's light occurrences.
     private(set) var yearCache = CalendarOccurrenceCache()
-    /// Today's visible events in display time, independent of the displayed period. Nil until read successfully.
-    private(set) var todayOccurrences: [CalendarOccurrence]?
+    /// Today's fetched events as stored; `todayOccurrences` draws them.
+    private var fetchedToday: [CalendarOccurrence]?
+    /// Changes drawn before the calendar reads them back (add-calendar-editing D8).
+    private(set) var pending = CalendarPendingOverlay()
     private(set) var calendars: [CalendarInfo] = []
     private(set) var hidden: Set<HiddenCalendar> = []
     /// The last fetch failed ("Couldn't read your calendar.", D11); drawn occurrences stay.
@@ -163,7 +165,7 @@ nonisolated struct CalendarSyncClock: Sendable {
         let hiddenIDs = hiddenCalendarIDs
         cache.removeOccurrences(inCalendars: hiddenIDs)
         yearCache.removeOccurrences(inCalendars: hiddenIDs)
-        todayOccurrences = nil
+        fetchedToday = nil
         refetch()
     }
 
@@ -180,7 +182,40 @@ nonisolated struct CalendarSyncClock: Sendable {
         let day = interval.map { DisplayDay(interval: $0, zone: zone) }
         guard today != day else { return }
         today = day
-        todayOccurrences = nil
+        fetchedToday = nil
+        refetch()
+    }
+
+    /// Today's visible events in display time, independent of the displayed period. Nil until read successfully.
+    var todayOccurrences: [CalendarOccurrence]? {
+        guard let today, let fetched = fetchedToday else { return nil }
+        let items = Dictionary(fetched.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return applyingPending(to: items, in: today.interval, draft: false).values
+            .map { CalendarWeekGrid.project($0, to: today.zone) }
+            .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// `occurrences` with the waiting changes laid over them. The editor's unsaved event is drawn only on the grid.
+    func applyingPending(
+        to occurrences: [OccurrenceKey: CalendarOccurrence], in interval: DateInterval, draft: Bool = true
+    ) -> [OccurrenceKey: CalendarOccurrence] {
+        guard !pending.isEmpty else { return occurrences }
+        var result = pending.apply(to: occurrences, in: interval)
+        let hiddenIDs = hiddenCalendarIDs
+        result = result.filter { !hiddenIDs.contains($0.value.calendarID) }
+        if !draft { result[CalendarPendingOverlay.draftKey] = nil }
+        return result
+    }
+
+    func updatePending(_ body: (inout CalendarPendingOverlay) -> Void) {
+        var next = pending
+        body(&next)
+        if next != pending { pending = next }
+    }
+
+    /// A write finished: read the calendar again.
+    func didWrite() {
         refetch()
     }
 
@@ -233,7 +268,13 @@ nonisolated struct CalendarSyncClock: Sendable {
         do {
             let result = try await store.fetch(interval, hidden: hidden, depth: .light)
             guard !Task.isCancelled, isVisible, epoch == eventDataEpoch else { return nil }
-            return result
+            var shown = result
+            if !pending.isEmpty {
+                let items = Dictionary(result.occurrences.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                shown.occurrences = applyingPending(to: items, in: interval, draft: false).values
+                    .sorted { $0.start < $1.start }
+            }
+            return shown
         } catch let denied as CalendarReadNotAuthorized {
             if epoch == eventDataEpoch { _ = apply(denied.check) }
             return nil
@@ -417,10 +458,7 @@ nonisolated struct CalendarSyncClock: Sendable {
                         }
                     }
                     if let self, let todayResult, canPublishToday(today, hidden: hidden, epoch: epoch) {
-                        let occurrences = todayResult.occurrences
-                            .map { CalendarWeekGrid.project($0, to: today.zone) }
-                            .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
-                        if todayOccurrences != occurrences { todayOccurrences = occurrences }
+                        if fetchedToday != todayResult.occurrences { fetchedToday = todayResult.occurrences }
                     }
                 }
                 self?.finishFetch(result, epoch: epoch, gridEpoch: gridEpoch)
@@ -469,6 +507,8 @@ nonisolated struct CalendarSyncClock: Sendable {
                 yearCache.removeOccurrences(inCalendars: hiddenIDs)
                 if hiddenIDs != previousHiddenIDs { onHiddenCalendarIDsChanged?() }
             }
+            let loaded = period.scale == .year ? yearCache.loaded : cache.loaded
+            updatePending { $0.settle(generation: result.generation, interval: result.interval, loaded: loaded) }
             fetchFailed = false
         } else {
             fetchFailed = true
@@ -515,7 +555,8 @@ nonisolated struct CalendarSyncClock: Sendable {
         eventDataEpoch += 1
         cache.removeAll()
         yearCache.removeAll()
-        todayOccurrences = nil
+        fetchedToday = nil
+        updatePending { $0 = CalendarPendingOverlay() }
         lastFetchCenter = nil
     }
 

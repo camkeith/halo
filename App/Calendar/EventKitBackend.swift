@@ -151,6 +151,293 @@ nonisolated final class EventKitBackend: CalendarGraphBackend, @unchecked Sendab
     }
 }
 
+/// The writes (add-calendar-editing D7). Only records this backend made are saved: saving an event of another store
+/// raises an Objective-C exception that Swift cannot catch.
+extension EventKitBackend: CalendarWriteBackend {
+    func defaultCalendarID() -> String? {
+        store.defaultCalendarForNewEvents?.calendarIdentifier
+    }
+
+    func create(_ draft: CalendarEventDraft) throws(CalendarWriteError) -> any CalendarEventRecord {
+        let event = EKEvent(eventStore: store)
+        // A new event takes only the alerts the editor showed (design L3).
+        var fields: Set<CalendarEventChange.Field> = [.calendar, .title, .time, .location, .url, .notes, .alerts]
+        fields.insert(.availability)
+        if draft.recurrence != nil { fields.insert(.recurrence) }
+        do {
+            event.alarms = nil
+            try write(fields, of: draft, to: event)
+            try save(event, span: .this)
+        } catch {
+            event.rollback()
+            throw error
+        }
+        return EventKitRecord(event)
+    }
+
+    func apply(_ change: CalendarEventChange, to record: any CalendarEventRecord, span: CalendarSpan)
+        throws(CalendarWriteError)
+    {
+        guard let event = (record as? EventKitRecord)?.event else { throw .unsupported }
+        do {
+            try write(change.changedFields, of: change.to, to: event)
+            try save(event, span: span)
+        } catch {
+            event.rollback()
+            throw error
+        }
+    }
+
+    func remove(_ record: any CalendarEventRecord, span: CalendarSpan) throws(CalendarWriteError) {
+        guard let event = (record as? EventKitRecord)?.event else { throw .unsupported }
+        do {
+            try store.remove(event, span: Self.span(span), commit: true)
+        } catch {
+            guard let mapped = Self.writeError(error) else { return }
+            event.rollback()
+            throw mapped
+        }
+    }
+
+    /// One `EKError` as Halo's write error; nil when EventKit returned false with no error, which means there was
+    /// nothing to save or remove. An unknown code is `.refused`. The message is dropped: it can name the event.
+    static func writeError(_ error: any Error) -> CalendarWriteError? {
+        let error = error as NSError
+        if error.domain == "Foundation._GenericObjCError" { return nil }
+        guard error.domain == EKErrorDomain else { return .refused(code: error.code) }
+        switch EKError.Code(rawValue: error.code) {
+        case .eventStoreNotAuthorized:
+            return .accessLost
+        case .eventNotMutable, .calendarReadOnly, .calendarIsImmutable, .calendarDoesNotAllowEvents,
+            .sourceDoesNotAllowEvents, .invitesCannotBeMoved, .calendarSourceCannotBeModified:
+            return .readOnly
+        case .noStartDate, .noEndDate, .datesInverted, .startDateTooFarInFuture:
+            return .invalidDates
+        default:
+            return .refused(code: error.code)
+        }
+    }
+
+    private static func span(_ span: CalendarSpan) -> EKSpan {
+        switch span {
+        case .this: .thisEvent
+        case .future: .futureEvents
+        }
+    }
+
+    private func save(_ event: EKEvent, span: CalendarSpan) throws(CalendarWriteError) {
+        do {
+            try store.save(event, span: Self.span(span), commit: true)
+        } catch {
+            if let mapped = Self.writeError(error) { throw mapped }
+        }
+    }
+
+    /// Sets only `changed`, so a value Halo does not show keeps what it had.
+    private func write(_ changed: Set<CalendarEventChange.Field>, of draft: CalendarEventDraft, to event: EKEvent)
+        throws(CalendarWriteError)
+    {
+        if changed.contains(.calendar) {
+            guard let calendar = store.calendar(withIdentifier: draft.calendarID) else { throw .readOnly }
+            event.calendar = calendar
+        }
+        if changed.contains(.title) { event.title = draft.title }
+        if changed.contains(.time) {
+            event.isAllDay = draft.isAllDay
+            event.timeZone = draft.isAllDay ? nil : draft.timeZone
+            event.startDate = draft.start
+            event.endDate = draft.end
+        }
+        if changed.contains(.location) { event.location = draft.location }
+        if changed.contains(.url) { event.url = draft.url }
+        if changed.contains(.notes) { event.notes = draft.notes }
+        if changed.contains(.alerts) { Self.setAlerts(draft.alerts, on: event) }
+        if changed.contains(.availability), let value = Self.availability(draft.availability, in: event.calendar) {
+            event.availability = value
+        }
+        if changed.contains(.recurrence) {
+            let rule: EKRecurrenceRule?
+            switch draft.recurrence {
+            case nil: rule = nil
+            case .rule(let value): rule = Self.rule(value)
+            case .custom: throw .unsupported
+            }
+            for old in event.recurrenceRules ?? [] { event.removeRecurrenceRule(old) }
+            if let rule { event.addRecurrenceRule(rule) }
+        }
+    }
+
+    /// Removes the alarms no longer wanted and adds the new ones. An alarm Halo cannot describe is never touched.
+    private static func setAlerts(_ alerts: [CalendarAlert], on event: EKEvent) {
+        var wanted = alerts.filter { $0 != .unsupported }
+        for alarm in event.alarms ?? [] {
+            let current = EventKitRecord.alert(alarm)
+            guard current != .unsupported else { continue }
+            if let index = wanted.firstIndex(of: current) {
+                wanted.remove(at: index)
+            } else {
+                event.removeAlarm(alarm)
+            }
+        }
+        for alert in wanted {
+            switch alert {
+            case .relative(let offset): event.addAlarm(EKAlarm(relativeOffset: offset))
+            case .absolute(let date): event.addAlarm(EKAlarm(absoluteDate: date))
+            case .unsupported: break
+            }
+        }
+    }
+
+    /// nil when the calendar does not take this value, so it is not written.
+    private static func availability(_ value: CalendarAvailability, in calendar: EKCalendar?) -> EKEventAvailability? {
+        let supported = calendar?.supportedEventAvailabilities ?? []
+        switch value {
+        case .busy: return supported.contains(.busy) ? .busy : nil
+        case .free: return supported.contains(.free) ? .free : nil
+        case .tentative: return supported.contains(.tentative) ? .tentative : nil
+        case .unavailable: return supported.contains(.unavailable) ? .unavailable : nil
+        case .notSupported: return nil
+        }
+    }
+
+    private static func rule(_ value: RecurrenceRuleValue) -> EKRecurrenceRule {
+        let frequency: EKRecurrenceFrequency =
+            switch value.frequency {
+            case .daily: .daily
+            case .weekly: .weekly
+            case .monthly: .monthly
+            case .yearly: .yearly
+            }
+        let end: EKRecurrenceEnd? =
+            switch value.end {
+            case nil: nil
+            case .date(let date): EKRecurrenceEnd(end: date)
+            case .count(let count): EKRecurrenceEnd(occurrenceCount: count)
+            }
+        let days = value.days.compactMap { day -> EKRecurrenceDayOfWeek? in
+            EKWeekday(rawValue: day.weekday).map { EKRecurrenceDayOfWeek($0, weekNumber: day.week) }
+        }
+        func numbers(_ values: [Int]) -> [NSNumber]? { values.isEmpty ? nil : values.map { NSNumber(value: $0) } }
+        return EKRecurrenceRule(
+            recurrenceWith: frequency, interval: max(1, value.interval), daysOfTheWeek: days.isEmpty ? nil : days,
+            daysOfTheMonth: numbers(value.daysOfMonth), monthsOfTheYear: numbers(value.monthsOfYear),
+            weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: numbers(value.setPositions), end: end)
+    }
+}
+
+#if DEBUG
+    /// The check of EventKit itself (add-calendar-editing 1.1). It runs only when exactly one writable calendar is
+    /// named "Halo Sync Test", writes only there, removes what it made and reports codes, counts and booleans.
+    extension EventKitBackend {
+        static let probeCalendarTitle = "Halo Sync Test"
+
+        func writeProbe(now: Date = Date()) -> [String: String] {
+            let matches = store.calendars(for: .event).filter {
+                $0.title == Self.probeCalendarTitle && $0.allowsContentModifications
+            }
+            guard matches.count == 1, let target = matches.first else {
+                return ["refused": "writableCalendarsNamedHaloSyncTest=\(matches.count)"]
+            }
+            var report: [String: String] = [:]
+            var made: [EKEvent] = []
+            let calendar = Calendar.current
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            func day(_ offset: Int, hour: Int = 0) -> Date {
+                let date = calendar.date(byAdding: .day, value: offset, to: tomorrow) ?? tomorrow
+                return calendar.date(byAdding: .hour, value: hour, to: date) ?? date
+            }
+            func make(_ start: Date, _ end: Date, allDay: Bool = false, daily: Int? = nil) throws -> EKEvent {
+                let event = EKEvent(eventStore: store)
+                event.calendar = target
+                event.title = "Halo probe"
+                event.isAllDay = allDay
+                event.startDate = start
+                event.endDate = end
+                if let daily {
+                    event.addRecurrenceRule(
+                        EKRecurrenceRule(
+                            recurrenceWith: .daily, interval: 1, end: EKRecurrenceEnd(occurrenceCount: daily)))
+                }
+                try store.save(event, span: .thisEvent, commit: true)
+                made.append(event)
+                return event
+            }
+            /// The occurrences of one series, oldest first.
+            func series(_ externalID: String?, from: Int) -> [EKEvent] {
+                let predicate = store.predicateForEvents(withStart: day(from), end: day(from + 12), calendars: [target])
+                return store.events(matching: predicate)
+                    .filter { $0.calendarItemExternalIdentifier == externalID }
+                    .sorted { $0.startDate < $1.startDate }
+            }
+            do {
+                // (a) Where EventKit puts the end of an all-day event, in seconds after its start.
+                for days in [1, 2] {
+                    let event = try make(day(days * 2), day(days * 3), allDay: true)
+                    _ = event.refresh()
+                    report["a.allDay\(days).endAfterStartSeconds"] =
+                        "\(Int(event.endDate.timeIntervalSince(event.startDate)))"
+                }
+                // (e) and (b): a new event's alerts, then a move.
+                let single = try make(day(1, hour: 9), day(1, hour: 10))
+                report["e.defaultAlerts"] = "\(single.alarms?.count ?? 0)"
+                let (itemID, occurrence) = (single.calendarItemIdentifier, single.occurrenceDate)
+                single.startDate = day(1, hour: 11)
+                single.endDate = day(1, hour: 12)
+                try store.save(single, span: .thisEvent, commit: true)
+                report["b.sameItemID"] = "\(single.calendarItemIdentifier == itemID)"
+                report["b.sameOccurrenceDate"] = "\(single.occurrenceDate == occurrence)"
+                // (d) Rollback of an unsaved change.
+                single.title = "Halo probe changed"
+                single.rollback()
+                report["d.rollbackRestores"] = "\(single.title == "Halo probe")"
+                // (g) and (c): a changed occurrence, then spans.
+                let first = try make(day(20, hour: 9), day(20, hour: 10), daily: 6)
+                let externalID = first.calendarItemExternalIdentifier
+                let seriesID = first.calendarItemIdentifier
+                var events = series(externalID, from: 20)
+                report["c.occurrences"] = "\(events.count)"
+                if events.count >= 4 {
+                    let second = events[1]
+                    second.title = "Halo probe exception"
+                    try store.save(second, span: .thisEvent, commit: true)
+                    report["g.sameItemID"] = "\(second.calendarItemIdentifier == seriesID)"
+                    report["g.sameExternalID"] = "\(second.calendarItemExternalIdentifier == externalID)"
+                    let head = series(externalID, from: 20)[0]
+                    head.location = "Halo probe"
+                    try store.save(head, span: .futureEvents, commit: true)
+                    head.location = nil
+                    try store.save(head, span: .futureEvents, commit: true)
+                    events = series(externalID, from: 20)
+                    report["c.exceptionSurvivesSeriesSaveAndInverse"] =
+                        "\(events.count > 1 && events[1].title == "Halo probe exception")"
+                    if events.count >= 4 {
+                        let fourth = events[3]
+                        fourth.location = "Halo probe split"
+                        try store.save(fourth, span: .futureEvents, commit: true)
+                        made.append(fourth)
+                        report["c.splitKeepsItemID"] = "\(fourth.calendarItemIdentifier == seriesID)"
+                        report["c.splitKeepsExternalID"] = "\(fourth.calendarItemExternalIdentifier == externalID)"
+                    }
+                }
+                // (f) needs a second throwaway calendar, which this probe never writes to.
+                report["f.calendarMoveChangesIdentifier"] = "notTested"
+            } catch {
+                report["error"] = "\((error as NSError).code)"
+            }
+            var removeFailures = 0
+            for event in made.reversed() where event.refresh() {
+                do {
+                    try store.remove(event, span: .futureEvents, commit: true)
+                } catch {
+                    removeFailures += 1
+                }
+            }
+            report["cleanup.removeFailures"] = "\(removeFailures)"
+            return report
+        }
+    }
+#endif
+
 /// Graph records expose no Calendar detail or bulk field accessor.
 nonisolated private final class EventKitGraphRecord: CalendarGraphRecord {
     private let event: EKEvent
@@ -181,7 +468,7 @@ nonisolated private final class EventKitGraphRecord: CalendarGraphRecord {
 
 /// One `EKEvent` behind the store; never leaves `CalendarStore` (it is not `Sendable`).
 nonisolated private final class EventKitRecord: CalendarEventRecord {
-    private let event: EKEvent
+    fileprivate let event: EKEvent
 
     init(_ event: EKEvent) {
         self.event = event
@@ -219,11 +506,13 @@ nonisolated private final class EventKitRecord: CalendarEventRecord {
     }
 
     func alarms() -> [CalendarAlert] {
-        (event.alarms ?? []).map { alarm in
-            if alarm.type == .procedure { return .unsupported }
-            if let date = alarm.absoluteDate { return .absolute(date) }
-            return .relative(alarm.relativeOffset)
-        }
+        (event.alarms ?? []).map(Self.alert)
+    }
+
+    fileprivate static func alert(_ alarm: EKAlarm) -> CalendarAlert {
+        if alarm.type == .procedure { return .unsupported }
+        if let date = alarm.absoluteDate { return .absolute(date) }
+        return .relative(alarm.relativeOffset)
     }
 
     func refresh() -> Bool {
