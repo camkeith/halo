@@ -1,0 +1,31 @@
+# Temporary, for the branch named below only: the macOS 26 workflow takes hours to say why the replay suites fail there.
+# HaloUI needs no MLX, so its own suite runs on macos-26 in minutes. Deleted before the branch is merged.
+name: macOS 26 replay probe
+
+on:
+  push:
+    branches: [fix/macos-26-replay-metrics]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo xcode-select -s "$DEVELOPER_DIR"
+      # An older compiler has other warnings.
+      - run: |
+          sed -i '' 's/\.treatAllWarnings(as: \.error)//' Packages/*/Package.swift
+      - run: swift build --package-path Packages/HaloUI --build-tests
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'MeetingReplay'
+        if: always()
+      - run: swift test --package-path Packages/HaloUI --skip-build
+        if: always()
