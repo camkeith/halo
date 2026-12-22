@@ -346,12 +346,21 @@ import Testing
                 try await store.fileNotes(ids: [id], folderID: old, at: askEpoch + 10)
             }
             #expect(try await changed() == false)
+            // In Trash it is gone, also when the same answer put it there.
+            let trashed = try await step(store, reply, .moveToTrash, item: item) {
+                try await store.trashNote(id: id, at: askEpoch + 12)
+            }
+            #expect(try await changed())
+            _ = try await store.undoStep(id: trashed, at: askEpoch + 13)
+            #expect(try await store.noteRecord(id: id)?.isTrashed == false)
             // Another answer's change, and then the owner's.
             let other = try await runningReply(store, "Another").reply
+            let before = try await store.journalPosition()
+            #expect(try await store.askItemsChanged([item], since: before, stepID: waiting.id) == false)
             let undoable = try await step(store, other, .addToNote, item: item) {
                 try await add(store, "Two", to: id, at: askEpoch + 20)
             }
-            #expect(try await changed())
+            #expect(try await store.askItemsChanged([item], since: before, stepID: waiting.id))
             let after = try await store.journalPosition()
             #expect(try await store.askItemsChanged([item], since: after, stepID: waiting.id) == false)
             _ = try await store.undoStep(id: undoable, at: askEpoch + 30)
