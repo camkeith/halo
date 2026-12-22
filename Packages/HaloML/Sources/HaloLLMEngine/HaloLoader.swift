@@ -44,7 +44,8 @@ public struct PreadWeightReader: WeightReader {
 }
 
 /// Threads, QoS and chunk size of one load (D7). Background loads (checks, catalog runs) use 2 threads at
-/// utility; owner-initiated loads use 4 at userInitiated. A held guard lets each thread finish at most one chunk.
+/// utility; owner-initiated loads use 4 at userInitiated. A held guard lets each thread finish at most one chunk, or
+/// the one use of a tensor it had started (`mapDevice`).
 public struct LoaderOptions: Sendable {
     public static let maxChunkBytes = 32 << 20
     public static let background = LoaderOptions(threads: 2, qos: .utility)
