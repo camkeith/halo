@@ -14,19 +14,24 @@ public struct DictationSettingsView: View {
     private let recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
     private let appIcon: @MainActor (String) -> Image
     private let scrollTarget: String?
+    private let openingStyle: WritingKind?
 
     /// `appIcon` draws a "Keep my wording in" row's icon from its `iconKey`. `scrollTarget` names a section id
-    /// (`CleanupRowsState.sectionID`) whose top the pane scrolls to once its rows are measured.
+    /// (`CleanupRowsState.sectionID`) whose top the pane scrolls to once its rows are measured. `openingStyle` opens
+    /// one kind's Writing style sheet as the pane appears, for the learning notice's Show
+    /// (add-writing-styles-and-languages D8).
     public init(
         state: DictationSettingsViewState, actions: DictationSettingsActions,
         recorder: @escaping @MainActor (DictationSettingsViewState.Shortcut) -> AnyView,
-        appIcon: @escaping @MainActor (String) -> Image, scrollTarget: String? = nil
+        appIcon: @escaping @MainActor (String) -> Image, scrollTarget: String? = nil,
+        openingStyle: WritingKind? = nil
     ) {
         self.state = state
         self.actions = actions
         self.recorder = recorder
         self.appIcon = appIcon
         self.scrollTarget = scrollTarget
+        self.openingStyle = openingStyle
     }
 
     public var body: some View {
@@ -40,6 +45,8 @@ public struct DictationSettingsView: View {
                 shortcuts
                 language
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
+                WritingStyleSection(
+                    state: state.writingStyle, actions: actions, appIcon: appIcon, opening: openingStyle)
                 noField
                 microphone
                 learning

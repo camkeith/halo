@@ -251,6 +251,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var presentingChord: String?
     /// The Cleanup section (add-dictation-cleanup D10).
     public var cleanup: CleanupRowsState
+    /// The Writing style section (add-writing-styles-and-languages D6).
+    public var writingStyle: WritingStyleRowsState
     /// Learn from my corrections (add-personalization D16).
     public var learn: Bool
     /// Use names on screen (add-personalization D16).
@@ -301,6 +303,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         showControlsChord: String? = nil,
         presentingChord: String? = nil,
         cleanup: CleanupRowsState = CleanupRowsState(),
+        writingStyle: WritingStyleRowsState = WritingStyleRowsState(),
         learn: Bool = true,
         screenNames: Bool = true
     ) {
@@ -339,6 +342,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showControlsChord = showControlsChord
         self.presentingChord = presentingChord
         self.cleanup = cleanup
+        self.writingStyle = writingStyle
         self.learn = learn
         self.screenNames = screenNames
     }
@@ -813,6 +817,18 @@ public struct DictationSettingsActions: Sendable {
     public var setShowRecentDictations: @MainActor @Sendable (Bool) -> Void
     public var setCleanupEnabled: @MainActor @Sendable (Bool) -> Void
     public var setCleanupStyle: @MainActor @Sendable (CleanupRowsState.Style) -> Void
+    /// The Writing style sheet's three controls (add-writing-styles-and-languages D6).
+    public var setWritingPreset: @MainActor @Sendable (WritingKind, CleanupStyle) -> Void
+    public var setWritingFinalPeriod: @MainActor @Sendable (WritingKind, FinalPeriod) -> Void
+    public var setWritingLowercase: @MainActor @Sendable (WritingKind, Bool) -> Void
+    /// Opens the file panel for an application and puts the app it chooses in this kind.
+    public var addAppToKind: @MainActor @Sendable (WritingKind) -> Void
+    /// A bundle id: the app goes to Everywhere else.
+    public var removeAppFromKind: @MainActor @Sendable (WritingKind, String) -> Void
+    /// The kind's style and app list go back to the defaults, and its signs are cleared (slice 3).
+    public var restoreKind: @MainActor @Sendable (WritingKind) -> Void
+    /// Undoes a learned habit: the earlier value becomes the owner's choice (slice 3).
+    public var undoLearnedStyle: @MainActor @Sendable (WritingKind, String) -> Void
     public var setCleanupLists: @MainActor @Sendable (Bool) -> Void
     public var setCleanupMatchContext: @MainActor @Sendable (Bool) -> Void
     /// Opens the file panel for an application.
@@ -845,6 +861,13 @@ public struct DictationSettingsActions: Sendable {
         setShowRecentDictations: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupEnabled: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupStyle: @escaping @MainActor @Sendable (CleanupRowsState.Style) -> Void = { _ in },
+        setWritingPreset: @escaping @MainActor @Sendable (WritingKind, CleanupStyle) -> Void = { _, _ in },
+        setWritingFinalPeriod: @escaping @MainActor @Sendable (WritingKind, FinalPeriod) -> Void = { _, _ in },
+        setWritingLowercase: @escaping @MainActor @Sendable (WritingKind, Bool) -> Void = { _, _ in },
+        addAppToKind: @escaping @MainActor @Sendable (WritingKind) -> Void = { _ in },
+        removeAppFromKind: @escaping @MainActor @Sendable (WritingKind, String) -> Void = { _, _ in },
+        restoreKind: @escaping @MainActor @Sendable (WritingKind) -> Void = { _ in },
+        undoLearnedStyle: @escaping @MainActor @Sendable (WritingKind, String) -> Void = { _, _ in },
         setCleanupLists: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupMatchContext: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
@@ -873,6 +896,13 @@ public struct DictationSettingsActions: Sendable {
         self.setShowRecentDictations = setShowRecentDictations
         self.setCleanupEnabled = setCleanupEnabled
         self.setCleanupStyle = setCleanupStyle
+        self.setWritingPreset = setWritingPreset
+        self.setWritingFinalPeriod = setWritingFinalPeriod
+        self.setWritingLowercase = setWritingLowercase
+        self.addAppToKind = addAppToKind
+        self.removeAppFromKind = removeAppFromKind
+        self.restoreKind = restoreKind
+        self.undoLearnedStyle = undoLearnedStyle
         self.setCleanupLists = setCleanupLists
         self.setCleanupMatchContext = setCleanupMatchContext
         self.addRulesOnlyApp = addRulesOnlyApp
@@ -884,4 +914,119 @@ public struct DictationSettingsActions: Sendable {
         self.setScreenNames = setScreenNames
         self.setAlsoAddToToday = setAlsoAddToToday
     }
+}
+
+/// The Writing style section and its sheet (add-writing-styles-and-languages D6). The App builds it from
+/// `CleanupSettings` and the installed apps; nothing here reads the workspace.
+public struct WritingStyleRowsState: Sendable, Equatable {
+    /// One app in a kind: its icon key is what the App's icon builder reads (the app's path).
+    public struct App: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var iconKey: String
+        /// The app is also in "Keep my wording in", which wins over any kind.
+        public var keepsWording: Bool
+
+        public init(id: String, name: String, iconKey: String, keepsWording: Bool = false) {
+            self.id = id
+            self.name = name
+            self.iconKey = iconKey
+            self.keepsWording = keepsWording
+        }
+
+        public var removeLabel: String { "Remove \(name)" }
+    }
+
+    /// What Halo learned for one trait of a kind, with the sentence the sheet shows under it (slice 3).
+    public struct Learned: Sendable, Equatable, Identifiable {
+        public var trait: String
+        public var line: String
+
+        public init(trait: String, line: String) {
+            self.trait = trait
+            self.line = line
+        }
+
+        public var id: String { trait }
+    }
+
+    /// One kind of writing as the section lists it.
+    public struct Row: Sendable, Equatable, Identifiable {
+        public var kind: WritingKind
+        /// The installed apps in this kind, in reading order.
+        public var apps: [App]
+        public var summary: String
+        public var learned: [Learned]
+        public var isCustomized: Bool
+        public var preset: CleanupStyle
+        public var finalPeriod: FinalPeriod
+        public var lowercase: Bool
+
+        public init(
+            kind: WritingKind, apps: [App] = [], summary: String = "", learned: [Learned] = [],
+            isCustomized: Bool = false, preset: CleanupStyle = .standard, finalPeriod: FinalPeriod = .keep,
+            lowercase: Bool = false
+        ) {
+            self.kind = kind
+            self.apps = apps
+            self.summary = summary
+            self.learned = learned
+            self.isCustomized = isCustomized
+            self.preset = preset
+            self.finalPeriod = finalPeriod
+            self.lowercase = lowercase
+        }
+
+        /// A kind with its shipped style, for fixtures and the pane's own default state.
+        public static func defaults(for kind: WritingKind, apps: [App] = []) -> Row {
+            let style = WritingStyle.defaults(for: kind)
+            return Row(
+                kind: kind, apps: apps, summary: style.summary, preset: style.preset,
+                finalPeriod: style.finalPeriod, lowercase: style.lowercase)
+        }
+
+        public var id: String { kind.rawValue }
+        public var title: String { kind.title }
+
+        /// The apps' names, as the row lists them ("Messages, WhatsApp"); nil for Everywhere else, which has none.
+        public var appsLine: String? {
+            guard kind.hasApps else { return nil }
+            return apps.isEmpty ? WritingStyleRowsState.noAppsLine : apps.map(\.name).joined(separator: ", ")
+        }
+
+        /// Very casual sets the final period and the capitals itself, so those two rows are shown set and disabled.
+        public var forcesFields: Bool { preset == .veryCasual }
+    }
+
+    public var enabled: Bool
+    public var rows: [Row]
+
+    public init(enabled: Bool = true, rows: [Row]? = nil) {
+        self.enabled = enabled
+        self.rows = rows ?? WritingKind.allCases.map { Row.defaults(for: $0) }
+    }
+
+    public func row(_ kind: WritingKind) -> Row? { rows.first { $0.kind == kind } }
+
+    // MARK: Copy
+
+    /// The section's id, a `DictationSettingsView` scroll target.
+    public static let sectionID = "cleanup.styles"
+    public static let title = "Writing style"
+    public static let footnote =
+        "Halo writes to fit where you are. Your words stay the same; the style sets punctuation and capitals."
+    public static let editTitle = "Edit…"
+    public static let doneTitle = "Done"
+    public static let noAppsLine = "No apps yet"
+    public static let styleTitle = "Style"
+    public static let finalPeriodTitle = "Final period"
+    public static let lowercaseTitle = "Start sentences in lowercase"
+    public static let appsTitle = "Apps"
+    public static let addAppTitle = "Add App…"
+    public static let restoreDefaultsTitle = "Restore Defaults"
+    public static let keepsWordingCaption = "Keeps your wording"
+    public static let undoTitle = "Undo"
+    /// Only the editions that can read the text around the cursor can put a period back (D4).
+    public static let repairFootnote =
+        "Two dictations in one message are joined with a period when Match the text around the cursor is on."
 }
