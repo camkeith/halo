@@ -753,6 +753,11 @@
                 guard let section = section(of: window), let backend = backends[ObjectIdentifier(window)] else {
                     throw CalendarSnapshotError.missingObject
                 }
+                // The open popover follows the event it has read: one that is gone before that read is neither moved
+                // nor deleted.
+                for _ in 0..<50 where section.model.presentedEventDetail?.key.itemID != itemID {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
                 change(backend)
                 section.model.service.refreshCommand()
                 return close
