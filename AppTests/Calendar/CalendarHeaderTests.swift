@@ -585,30 +585,33 @@ import Testing
     @Test func theHiddenButtonTakesItsShortFormInANarrowHeader() async throws {
         #expect(CalendarHeaderText.hiddenShort(calendars: 1, kinds: []) == "1 hidden")
         #expect(CalendarHeaderText.hiddenShort(calendars: 2, kinds: [.dictation]) == "3 hidden")
-        let section = try await sectionWithAHiddenCalendar()
-        #expect(abs(try Header(section, width: 1_000).hidden.width - Self.width(ofButton: "1 calendar hidden")) <= 1)
-        let short = try Header(section, width: 790).hidden.width
+        let section = try await section(hiding: 1)
+        let whole = try #require(try Header(section, width: 1_000).hidden).width
+        #expect(abs(whole - Self.width(ofButton: "1 calendar hidden")) <= 1)
+        let short = try #require(try Header(section, width: 790).hidden).width
         #expect(short <= Self.width(ofButton: "1 hidden") && short >= Self.shortHiddenWidth, "\(short)")
     }
 
     /// Nothing leaves the column, in any week, down to the smallest window (720 pt, with the sidebar at its ideal 220
-    /// or its widest 280): the arrows and Today keep their place, the views end at the margin, and the hidden button
-    /// is never narrower than "1 hidden".
-    @Test(arguments: [830, 700, 660, 600, 500, 440] as [CGFloat])
-    func theHeaderStaysInItsColumnInEveryWeek(width: CGFloat) async throws {
-        let section = try await sectionWithAHiddenCalendar()
+    /// or its widest 280), with none, one or two calendars hidden: the arrows and Today keep their place, the views end
+    /// at the margin, and the hidden button is never narrower than "1 hidden".
+    @Test(arguments: [830, 700, 660, 600, 500, 440] as [CGFloat], [0, 1, 2])
+    func theHeaderStaysInItsColumnInEveryWeek(width: CGFloat, hiding count: Int) async throws {
+        let section = try await section(hiding: count)
         let leading = try Header(section, width: 1_200).title.minX
         for (day, title) in Self.weeks {
             section.show(.week, containing: day)
             #expect(section.title == title)
             let header = try Header(section, width: width)
             #expect(abs(header.title.minX - leading) <= 1, "\(title): the title starts at \(header.title.minX)")
-            #expect(header.title.maxX <= header.hidden.minX, "\(title)")
-            #expect(header.hidden.width >= Self.shortHiddenWidth, "\(title): \(header.hidden.width) pt hidden button")
-            #expect(header.hidden.maxX <= header.views.minX, "\(title)")
+            #expect((header.hidden != nil) == (count > 0))
+            if let hidden = header.hidden {
+                #expect(header.title.maxX <= hidden.minX, "\(title)")
+                #expect(hidden.width >= Self.shortHiddenWidth, "\(title): \(hidden.width) pt hidden button")
+            }
             #expect(
-                abs(header.views.maxX - (width - HaloTokens.Spacing.lg)) <= 1,
-                "\(title): the views end at \(header.views.maxX) of \(width)")
+                abs(header.end - (width - HaloTokens.Spacing.lg)) <= 1,
+                "\(title): the views end at \(header.end) of \(width)")
             // The shortest title is whole with the sidebar at its ideal width; it shrinks a little before it is cut.
             guard width >= 500 else { continue }
             let shortest = NSHostingView(
@@ -621,14 +624,14 @@ import Testing
 
     /// While its list is open the button stays, also once nothing is hidden any more; it is not cut then either.
     @Test func theHiddenButtonIsNotCutWhenNothingIsHiddenAnyMore() async throws {
-        let section = try await sectionWithAHiddenCalendar()
+        let section = try await section(hiding: 1)
         section.hiddenListRows = section.hiddenRowsToShow
-        CalendarVisibility.click(try #require(section.model.service.calendars.first), .plain, in: section)
+        section.setHiddenCalendars([])
         try #require(section.hiddenLabel == nil && section.hiddenListRows != nil)
         for (day, title) in Self.weeks {
             section.show(.week, containing: day)
             for width in [830, 500] as [CGFloat] {
-                let hidden = try Header(section, width: width).hidden.width
+                let hidden = try #require(try Header(section, width: width).hidden).width
                 #expect(hidden >= Self.width(ofButton: "0 hidden") - 11, "\(title) at \(width): \(hidden)")
             }
         }
@@ -636,7 +639,7 @@ import Testing
 
     /// The views are segments at the default window's width and a menu in the smallest window, whatever the title.
     @Test func theSegmentsTurnIntoAMenuInASmallWindow() async throws {
-        let section = try await sectionWithAHiddenCalendar()
+        let section = try await section(hiding: 1)
         for (day, _) in Self.weeks {
             section.show(.week, containing: day)
             #expect(try Header(section, width: 830).viewsAreSegments)
@@ -652,14 +655,15 @@ import Testing
         (FakeCalendar.date(30), "December 27, 2026 to January 2, 2027"),
     ]
 
-    private func sectionWithAHiddenCalendar() async throws -> CalendarSection {
-        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("work-event", day: 9, hour: 14)]) {
-            $0.firstWeekday = 1
-        }
-        try #require(await harness.model.drawn(["work-event"]))
+    /// Two calendars, the first `count` of them hidden.
+    private func section(hiding count: Int) async throws -> CalendarSection {
+        let harness = CalendarSectionHarness { $0.firstWeekday = 1 }
+        harness.model.database.state.withLock { $0.calendars.append(FakeCalendar.calendar("home", title: "Home")) }
+        harness.model.refetch()
         let section = harness.section
-        CalendarVisibility.click(try #require(section.model.service.calendars.first), .plain, in: section)
-        try #require(section.hiddenLabel == "1 calendar hidden")
+        try #require(await eventually { section.model.service.calendars.count == 2 })
+        section.setHiddenCalendars(Set(section.model.service.calendars.prefix(count).map { HiddenCalendar($0) }))
+        try #require(section.hiddenLabel == [nil, "1 calendar hidden", "2 calendars hidden"][count])
         return section
     }
 
@@ -670,11 +674,12 @@ import Testing
     /// A small button gives up 5 pt of its padding a side before its label changes.
     private static var shortHiddenWidth: CGFloat { width(ofButton: "1 hidden") - 11 }
 
-    /// Where the real header draws its title, its hidden button and its views at `width`.
+    /// Where the real header draws its title and its hidden button at `width`, and where its last control ends.
     private struct Header {
         let title: CGRect
-        let hidden: CGRect
-        let views: CGRect
+        let hidden: CGRect?
+        /// Read from the pixels, because the menu has no AppKit view to measure.
+        let end: CGFloat
         let viewsAreSegments: Bool
 
         @MainActor init(_ section: CalendarSection, width: CGFloat) throws {
@@ -682,17 +687,28 @@ import Testing
             host.frame = NSRect(x: 0, y: 0, width: width, height: 80)
             host.layoutSubtreeIfNeeded()
             func all(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + all($0) } }
-            func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: host) }
             let drawn = all(host)
-            // The header has two anchors, the title's and the hidden button's.
-            let anchors = drawn.filter { $0.identifier == CalendarAnchorView.identifier }.map(frame)
-                .sorted { $0.minX < $1.minX }
-            try #require(anchors.count == 2)
-            let picker = try #require(drawn.first { $0 is NSSegmentedControl || $0 is NSPopUpButton })
-            title = anchors[0]
-            hidden = anchors[1]
-            views = frame(picker)
-            viewsAreSegments = picker is NSSegmentedControl
+            // The header's anchors: the title's, then the hidden button's while it shows.
+            let anchors = drawn.filter { $0.identifier == CalendarAnchorView.identifier }
+                .map { $0.convert($0.bounds, to: host) }.sorted { $0.minX < $1.minX }
+            let title = try #require(anchors.first)
+            self.title = title
+            hidden = anchors.dropFirst().first
+            viewsAreSegments = drawn.contains { $0 is NSSegmentedControl }
+
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / width
+            func channels(_ x: Int, _ y: Int) -> [CGFloat] {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return [0, 0, 0] }
+                return [color.redComponent, color.greenComponent, color.blueComponent]
+            }
+            let rows = Int(title.minY * scale)..<Int(title.maxY * scale)
+            let ground = channels(Int(2 * scale), rows.lowerBound)
+            let last = (0..<bitmap.pixelsWide).last { x in
+                rows.contains { y in zip(channels(x, y), ground).contains { abs($0 - $1) > 0.02 } }
+            }
+            end = CGFloat(try #require(last) + 1) / scale
         }
     }
 
