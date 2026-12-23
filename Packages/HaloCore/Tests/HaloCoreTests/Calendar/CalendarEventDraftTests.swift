@@ -92,6 +92,33 @@ import Testing
         #expect(change.conflicts(with: elsewhere) == [.time])
     }
 
+    /// EventKit gives alerts back in its own order. How many of each there are still counts.
+    @Test func theOrderOfAlertsIsNotAChange() {
+        var from = Self.draft()
+        from.alerts = [.relative(-900), .relative(-3600), .relative(-900)]
+        var same = from
+        same.alerts = [.relative(-3600), .relative(-900), .relative(-900)]
+        #expect(CalendarEventChange(from: from, to: same).isEmpty)
+        var fewer = from
+        fewer.alerts = [.relative(-3600), .relative(-900), .relative(-3600)]
+        #expect(CalendarEventChange(from: from, to: fewer).changedFields == [.alerts])
+        var edited = from
+        edited.alerts = [.relative(-300)]
+        #expect(CalendarEventChange(from: from, to: edited).conflicts(with: same).isEmpty)
+        #expect(CalendarEventChange(from: from, to: edited).conflicts(with: fewer) == [.alerts])
+    }
+
+    /// An all-day event ends at the midnight after its last day, so it covers at least one.
+    @Test func anAllDayEventCoversADay() {
+        var allDay = Self.draft()
+        allDay.isAllDay = true
+        allDay.start = Self.date(2, 3, 0)
+        allDay.end = Self.date(2, 4, 0)
+        #expect(allDay.validate() == nil)
+        allDay.end = allDay.start
+        #expect(allDay.validate() == .endsBeforeStart)
+    }
+
     @Test func anEndBeforeTheStartIsTheOnlyProblem() {
         #expect(Self.draft().validate() == nil)
         var backwards = Self.draft()

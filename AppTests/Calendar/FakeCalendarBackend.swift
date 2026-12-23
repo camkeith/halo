@@ -281,14 +281,15 @@ extension FakeCalendarBackend: CalendarWriteBackend {
     func create(_ draft: CalendarEventDraft) throws(CalendarWriteError) -> any CalendarEventRecord {
         try begin("create")
         let itemID = "new-\(writes.count)"
+        let alarms = Self.alarms([], setTo: draft.alerts)
         var fields = FakeCalendar.fields(
             itemID, calendar: draft.calendarID, title: draft.title, start: draft.start, end: draft.end,
             allDay: draft.isAllDay, timeZone: draft.timeZone, location: draft.location, url: draft.url,
-            hasNotes: draft.notes != nil, hasAlarms: !draft.alerts.isEmpty)
+            hasNotes: draft.notes != nil, hasAlarms: !alarms.isEmpty)
         fields.recurrence = draft.recurrence
         fields.hasRecurrenceRules = draft.recurrence != nil
         if draft.recurrence != nil { fields.occurrenceDate = draft.start }
-        database.add(FakeCalendar.event(fields, notes: draft.notes, alarms: draft.alerts))
+        database.add(FakeCalendar.event(fields, notes: draft.notes, alarms: alarms))
         return FakeEventRecord(backend: self, fields: fields)
     }
 
@@ -326,8 +327,8 @@ extension FakeCalendarBackend: CalendarWriteBackend {
                         event.notes = to.notes
                         event.fields.hasNotes = to.notes != nil
                     case .alerts:
-                        event.alarms = to.alerts
-                        event.fields.hasAlarms = !to.alerts.isEmpty
+                        event.alarms = Self.alarms(event.alarms, setTo: to.alerts)
+                        event.fields.hasAlarms = !event.alarms.isEmpty
                     case .availability: event.fields.availability = to.availability
                     case .recurrence:
                         event.fields.recurrence = to.recurrence
@@ -346,6 +347,19 @@ extension FakeCalendarBackend: CalendarWriteBackend {
             let id = span == .future ? nil : Optional(fake.fields.itemID)
             fake.reload(itemID: id ?? fake.fields.itemID, occurrenceDate: fake.fields.occurrenceDate)
         }
+    }
+
+    /// As `EventKitBackend.setAlerts`: an alarm no longer wanted goes, a new one is added at the end, and one Halo
+    /// cannot describe is neither removed nor made.
+    private static func alarms(_ present: [CalendarAlert], setTo alerts: [CalendarAlert]) -> [CalendarAlert] {
+        var added = alerts.filter { $0 != .unsupported }
+        let kept = present.filter { alarm in
+            if alarm == .unsupported { return true }
+            guard let index = added.firstIndex(of: alarm) else { return false }
+            added.remove(at: index)
+            return true
+        }
+        return kept + added
     }
 
     func remove(_ record: any CalendarEventRecord, span: CalendarSpan) throws(CalendarWriteError) {

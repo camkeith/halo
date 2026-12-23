@@ -151,7 +151,7 @@ import Testing
         to.end = from.end.addingTimeInterval(3600)
         let change = CalendarEventChange(from: from, to: to)
         let moved = try await fixture.store.write(change, to: event, span: .this)
-        func alarms() -> [CalendarAlert] { fixture.database.state.withLock { $0.events[0].alarms } }
+        func alarms() -> Set<CalendarAlert> { Set(fixture.database.state.withLock { $0.events[0].alarms }) }
         #expect(alarms() == [.absolute(alert.addingTimeInterval(3600)), .relative(-300), .unsupported])
         _ = try await fixture.store.write(change.inverse, to: try #require(moved.occurrence), span: .this)
         #expect(alarms() == [.absolute(alert), .relative(-300), .unsupported])

@@ -93,8 +93,9 @@ public struct CalendarEventDraft: Hashable, Sendable {
     /// A timed draft keeps the absolute length; an all-day one keeps its number of days.
     public var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 
+    /// A timed event may have no length. An all-day one ends at the midnight after its last day, so it covers one.
     public func validate() -> CalendarDraftProblem? {
-        end < start ? .endsBeforeStart : nil
+        end < start || (isAllDay && end == start) ? .endsBeforeStart : nil
     }
 }
 
@@ -145,9 +146,14 @@ public struct CalendarEventChange: Hashable, Sendable {
         case .location: lhs.location == rhs.location
         case .url: lhs.url == rhs.url
         case .notes: lhs.notes == rhs.notes
-        case .alerts: lhs.alerts == rhs.alerts
+        // EventKit gives alerts back in its own order.
+        case .alerts: counted(lhs.alerts) == counted(rhs.alerts)
         case .availability: lhs.availability == rhs.availability
         case .recurrence: lhs.recurrence == rhs.recurrence
         }
+    }
+
+    private static func counted(_ alerts: [CalendarAlert]) -> [CalendarAlert: Int] {
+        Dictionary(alerts.map { ($0, 1) }, uniquingKeysWith: +)
     }
 }
