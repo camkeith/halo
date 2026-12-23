@@ -1,0 +1,45 @@
+# Temporary: renders every registered window of one commit for the lead's review. This branch is never merged.
+name: Snapshots
+on:
+  push:
+    branches: ['snapshots/**']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    env:
+      ONLY: "calendar-day,calendar-day-ledger-selected,calendar-day-overlap-3,calendar-day-overlap-5,calendar-popover-birthday,calendar-popover-canceled,calendar-popover-go-to-date-empty,calendar-popover-go-to-date-typed,calendar-popover-in-progress,calendar-popover-long-title,calendar-popover-month-pill,calendar-popover-recording-now,calendar-popover-repeating,calendar-popover-starting-soon,calendar-week-5-day,calendar-week-afternoon-now,calendar-week-all-day,calendar-week-all-day-open,calendar-week-block-text,calendar-week-calendars-group,calendar-week-colors,calendar-week-dense-cluster,calendar-week-empty,calendar-week-halo-layer,calendar-week-listening,calendar-week-morning,calendar-week-past,calendar-week-slot-cursor,calendar-week-statuses,calendar-week-week-numbers,calendar-week-zoom-96,calendar-year,graph-company,graph-people,graph-people-new,graph-person,graph-person-merge,graph-person-new,graph-person-split,library-home-timeline,library-home-timeline-lens,library-rail-gap,library-rail-kinds,library-rail-listening,library-rail-past,library-rail-past-range,library-rail-selected,library-rail-single,library-rail-today-empty,library-shipping-footer-no-model,library-shipping-home-empty,library-shipping-home-empty-voiceover,library-shipping-home-timeline,library-shipping-home-voiceover,library-shipping-lens-custom,library-shipping-lens-empty,library-shipping-loading,library-shipping-meetings,library-shipping-meetings-empty,library-shipping-out-of-space,library-shipping-palette,library-shipping-trash-meetings,library-shipping-unavailable,library-switcher,library-tag,library-trash,library-trash-dictations,library-trash-empty,library-trash-mixed,library-vault-changed,library-vault-importing,library-vault-interrupted,library-vault-locked,library-vault-review,library-vault-sources,meeting-final,meeting-recording,meeting-replay-jump,meeting-replay-jump-narrow,meeting-replay-narrow,meeting-replay-playing,meeting-replay-words,meeting-replay-words-cited,meeting-replay-words-contrast,meeting-speakers,meeting-speakers-in-room,meeting-summary-suggestions,memory-detail,memory-detail-history,memory-detail-in-trash,memory-detail-taken,memory-empty,memory-list,memory-list-limit,memory-list-no-match,memory-list-not-passed,memory-list-off,memory-list-past,memory-list-search,memory-replace,memory-trash-notice,notes-attachment-refused-size,notes-attachment-refused-type,notes-block-popover,notes-empty,notes-format-menu,notes-heading-popover,notes-insert-template,notes-mention-popover,notes-pdf-sheet,notes-property-type-menu,notes-remote-confirm,notes-remote-load-all-confirm,notes-remote-offline,notes-save-version,notes-scheme-confirm,notes-slash-menu,notes-tag-popover,notes-template-chooser,notes-templates,onboarding-anywhere-chord,onboarding-anywhere-copied,onboarding-anywhere-hotkey-off,onboarding-anywhere-listening,onboarding-anywhere-message,onboarding-anywhere-microphone-needed,onboarding-anywhere-not-noticed,onboarding-anywhere-panel-ready,onboarding-anywhere-panel-typed,onboarding-anywhere-ready,onboarding-anywhere-typed,onboarding-anywhere-unverified,onboarding-anywhere-waiting-for-model,onboarding-anywhere-writing,onboarding-complete,onboarding-complete-check-pending,onboarding-complete-clipboard-only,onboarding-complete-copied,onboarding-complete-shortcuts,onboarding-hotkey-macos27-3,onboarding-hotkey-stale,onboarding-hotkey-typing-skipped,onboarding-ledger-cleanup-check-failed,onboarding-ledger-ready,onboarding-microphone,onboarding-microphone-bluetooth,onboarding-microphone-denied,onboarding-microphone-device-missing,onboarding-microphone-heard-loud,onboarding-microphone-no-device,onboarding-microphone-waiting,onboarding-try-check-failed-fallback,onboarding-try-checking,onboarding-try-engine-failed,onboarding-try-error,onboarding-try-fallback-engine,onboarding-try-globe-advice,onboarding-try-hands-free,onboarding-try-it-cleaned,onboarding-try-it-right-option,onboarding-try-listening,onboarding-try-microphone-needed,onboarding-try-model-failed,onboarding-try-no-input-device,onboarding-try-not-downloaded,onboarding-try-ready,onboarding-try-result,onboarding-try-silence,onboarding-try-too-short,onboarding-try-waiting-for-model,onboarding-try-waiting-v2,onboarding-try-writing,onboarding-typing-chosen-apps,onboarding-typing-macos26,onboarding-typing-macos27,onboarding-typing-macos27-3,onboarding-typing-stale,onboarding-welcome,settings-advanced,settings-advanced-copied,settings-advanced-fineness,settings-dictation-learning,settings-dictation-notch,settings-general,settings-privacy,settings-privacy-trashed"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          version="$(cat .xcode-version)"; [ -d "/Applications/Xcode_$version.app" ] || version=27.2
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+          system_profiler SPDisplaysDataType | grep -iE 'resolution|retina|ui looks' || true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: none
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-
+      - run: make bootstrap
+      - run: make build
+      - run: caffeinate -dimsu make snapshots ${ONLY:+ONLY="$ONLY"} > snapshots-run.log 2>&1 || { tail -40 snapshots-run.log; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: |
+            build/snapshots
+            build/snapshots.log
+            snapshots-run.log
+          retention-days: 3
