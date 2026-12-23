@@ -91,6 +91,12 @@ public struct LineTable: Sendable {
         return NSRange(location: starts16[index], length: ends16[index] - starts16[index])
     }
 
+    /// The UTF-8 bytes of a 1-based line's content, without its line ending.
+    func bytes(ofLine line: Int) -> ArraySlice<UInt8> {
+        let index = min(max(line, 1), lineCount) - 1
+        return bytes[starts8[index]..<ends8[index]]
+    }
+
     /// The 1-based line containing a UTF-16 offset.
     public func line(containing offset: Int) -> Int {
         var low = 0

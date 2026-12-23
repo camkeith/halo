@@ -23,6 +23,19 @@ private struct Parser {
     /// Per line: the UTF-8 byte in the line where a footnote marker was taken out,
     /// and how many bytes it had.
     let shifts: [Int: (at: Int, bytes: Int)]
+    /// The lines of the text swift-markdown read last: `masked`, or `masked` with empty lines above its tables.
+    var readLines: LineTable
+    /// With such empty lines, the line of `masked` for each line, from line 0.
+    var maskedLines: [Int] = []
+    /// Table headers right under the text of a paragraph: the line in `masked`, the byte where its text starts, and
+    /// the indent and markers that a line in the same quotes and list items has.
+    var headersUnderText: [(line: Int, text: Int, prefix: String)] = []
+    /// How far the text of each such header is from its place in `masked`.
+    var headerShifts: [Int: Int] = [:]
+    /// The quotes and list items around the block being read.
+    var containers: [LineContainer] = []
+    /// Where the inline text being read is, when swift-markdown's own positions can be wrong.
+    var inlineSource: InlineSource?
 
     var blocks: [Block] = []
     var links: [Link] = []
@@ -65,14 +78,16 @@ private struct Parser {
         self.footnoteCuts = footnoteCuts
         self.masked = masked as String
         self.shifts = shifts
+        self.readLines = removals.isEmpty ? lines : LineTable(masked as String)
     }
 
     // MARK: Ranges
 
     func offset(_ location: SourceLocation) -> Int {
-        var column = location.column
-        if let shift = shifts[location.line], column - 1 >= shift.at { column += shift.bytes }
-        return lines.utf16Offset(line: location.line, column: column)
+        let line = maskedLines.isEmpty ? location.line : maskedLines[min(location.line, maskedLines.count - 1)]
+        var column = location.column + (headerShifts[line] ?? 0)
+        if let shift = shifts[line], column - 1 >= shift.at { column += shift.bytes }
+        return lines.utf16Offset(line: line, column: column)
     }
 
     func range(_ markup: Markup) -> NSRange? {
@@ -92,7 +107,13 @@ private struct Parser {
     mutating func run() -> NoteDocument {
         let document = Document(parsing: masked, options: [.disableSmartOpts])
         for child in document.children { visitBlock(child, depth: 0) }
-        visitInlines(document)
+        let blockExclusions = exclusions.count
+        visitInlineText(document)
+        if !headersUnderText.isEmpty {
+            (links, spans) = ([], [])
+            exclusions.removeLast(exclusions.count - blockExclusions)
+            visitInlineText(Document(parsing: textWithEmptyLines(), options: [.disableSmartOpts]))
+        }
 
         // Paragraphs swift-markdown saw in footnote text belong to the definition.
         let footnoteRanges = footnoteCuts.map(\.range)
@@ -271,64 +292,234 @@ private struct Parser {
         return start < end ? units.string(NSRange(start, end)) : nil
     }
 
+    // MARK: Where inline text is
+
+    /// Reads the inline text of every block, with the quotes and list items around it.
+    mutating func visitInlineText(_ markup: Markup) {
+        for child in markup.children {
+            switch child {
+            case is Paragraph, is Heading:
+                inlineSource = paragraphSource(child)
+                visitInlines(child)
+                inlineSource = nil
+            case is BlockQuote, is ListItem:
+                guard let line = child.range?.lowerBound.line else { continue }
+                var kind = LineContainer.Kind.quote
+                if child is ListItem {
+                    var prefix = LinePrefix(readLines.bytes(ofLine: line), line: line)
+                    for container in containers { _ = prefix.enter(container) }
+                    kind = .item(columns: prefix.itemColumns())
+                }
+                containers.append(LineContainer(kind: kind, firstLine: line))
+                visitInlineText(child)
+                containers.removeLast()
+            case let table as Markdown.Table:
+                visitTableText(table)
+            default:
+                visitInlineText(child)
+            }
+        }
+    }
+
+    /// Only a block of more than one line needs a source of its own: on its first line swift-markdown is right.
+    func paragraphSource(_ block: Markup) -> InlineSource? {
+        guard let range = block.range, range.upperBound.line > range.lowerBound.line else { return nil }
+        var copy = textLines(from: range.lowerBound, through: range.upperBound.line)
+        if copy.text.first == UInt8(ascii: "[") {
+            copy.lines.removeFirst(min(ReferenceDefinitions.lineCount(in: copy.text), copy.lines.count - 1))
+        }
+        return InlineSource(
+            lines: copy.lines, firstLine: range.lowerBound.line, firstColumn: range.lowerBound.column - 1)
+    }
+
+    /// cmark's copy of a paragraph's lines, without the indent and markers in front of them.
+    func textLines(from start: SourceLocation, through last: Int) -> (lines: [InlineSource.Line], text: [UInt8]) {
+        var result: [InlineSource.Line] = []
+        var text: [UInt8] = []
+        for number in start.line...last {
+            let bytes = readLines.bytes(ofLine: number)
+            var line = InlineSource.Line(number: number, offset: start.column - 1, start: text.count)
+            if number > start.line {
+                var prefix = LinePrefix(bytes, line: number)
+                if containers.allSatisfy({ prefix.enter($0) }) {
+                    line.offset = prefix.text.offset
+                } else {
+                    // A line that is not in every container continues the paragraph with its indent.
+                    line.padding = prefix.tabRest
+                    line.offset = prefix.offset + (prefix.tabRest > 0 ? 1 : 0)
+                }
+            }
+            text += repeatElement(0x20, count: line.padding)
+            text += bytes.dropFirst(line.offset)
+            line.end = text.count
+            line.endsWithBackslash = text.last == UInt8(ascii: "\\")
+            text.append(0x0A)
+            result.append(line)
+        }
+        return (result, text)
+    }
+
+    /// cmark counts the columns of every row from the table's first line, and takes the backslash out of `\|`.
+    mutating func visitTableText(_ table: Markdown.Table) {
+        guard let range = table.range else { return }
+        let start = range.lowerBound
+        // The header is above the delimiter row and the rows of the body, one line each. A row itself can have no
+        // range: cmark counts its columns from the table's start, so a short row ends before it starts.
+        let headerLine = range.upperBound.line - table.body.childCount - 1
+        if headerLine > start.line {
+            // cmark gives the text above the header no position, and the header the position of that text.
+            var line = LinePrefix(readLines.bytes(ofLine: headerLine), line: headerLine)
+            var prefix = ""
+            for container in containers {
+                _ = line.enter(container)
+                switch container.kind {
+                case .quote: prefix += "> "
+                case .item(let columns): prefix += String(repeating: " ", count: columns)
+                }
+            }
+            headersUnderText.append((headerLine, line.text.offset, prefix))
+            return
+        }
+        visitCells(of: table.head, line: headerLine, tableStart: start, textStart: start.column - 1)
+        for (index, row) in table.body.children.enumerated() {
+            let line = headerLine + 2 + index
+            var prefix = LinePrefix(readLines.bytes(ofLine: line), line: line)
+            for container in containers { _ = prefix.enter(container) }
+            visitCells(of: row, line: line, tableStart: start, textStart: prefix.text.offset)
+        }
+    }
+
+    mutating func visitCells(of row: Markup, line number: Int, tableStart: SourceLocation, textStart: Int) {
+        let bytes = Array(readLines.bytes(ofLine: number))
+        for cell in row.children {
+            guard let start = cell.range?.lowerBound else { continue }
+            let cellStart = textStart + start.column - tableStart.column
+            var line = InlineSource.Line(number: start.line, offset: cellStart, end: .max)
+            while line.offset < bytes.count, bytes[line.offset] == 0x20 || bytes[line.offset] == 0x09 {
+                line.offset += 1
+            }
+            let isAfterPipe = cellStart > 0 && cellStart <= bytes.count && bytes[cellStart - 1] == UInt8(ascii: "|")
+            let skipped = isAfterPipe ? line.offset - cellStart : 0
+            var index = line.offset
+            while index < bytes.count, bytes[index] != UInt8(ascii: "|") {
+                if bytes[index] == UInt8(ascii: "\\"), index + 1 < bytes.count, bytes[index + 1] == UInt8(ascii: "|") {
+                    line.takenOut.append(index - line.offset - line.takenOut.count)
+                    index += 1
+                }
+                index += 1
+            }
+            inlineSource = InlineSource(lines: [line], firstLine: start.line, firstColumn: start.column - 1 + skipped)
+            visitInlines(cell)
+            inlineSource = nil
+        }
+    }
+
+    /// `masked` with an empty line above each table header that is right under text, so that swift-markdown reads
+    /// the text and the table as two blocks and gives both their positions.
+    mutating func textWithEmptyLines() -> String {
+        var text: [UInt8] = []
+        var headers = headersUnderText[...]
+        maskedLines = [0]
+        for number in 1...readLines.lineCount {
+            var line = readLines.bytes(ofLine: number)
+            if let header = headers.first, header.line == number {
+                headers.removeFirst()
+                let prefix = Array(header.prefix.utf8)
+                text += prefix + [0x0A] + prefix
+                line = line.dropFirst(header.text)
+                // The first pipe of a row can be left out. With it, the header starts no other block.
+                let pipe: [UInt8] = line.first == UInt8(ascii: "|") ? [] : [UInt8(ascii: "|")]
+                text += pipe
+                headerShifts[number] = header.text - prefix.count - pipe.count
+                maskedLines.append(number)
+            }
+            text += line + [0x0A]
+            maskedLines.append(number)
+        }
+        let result = String(decoding: text, as: UTF8.self)
+        readLines = LineTable(result)
+        return result
+    }
+
+    /// The range of an inline child. A parent asks after its children, so that the lines are counted in order.
+    mutating func inlineRange(_ child: Markup) -> NSRange? {
+        guard let range = child.range else { return nil }
+        let located = inlineSource?.locate(child, range) ?? range
+        let start = offset(located.lowerBound)
+        return NSRange(start, max(start, offset(located.upperBound)))
+    }
+
     // MARK: Inlines from swift-markdown
 
     mutating func visitInlines(_ markup: Markup) {
         for child in markup.children {
             switch child {
+            case is Markdown.Text:
+                continue
             case let link as Markdown.Link:
-                if let range = range(link), !isInsideWikilink(range) {
-                    exclusions.append(range)
+                let inside = exclusions.count
+                visitInlines(child)
+                if let range = inlineRange(link), range.length > 0, !isInsideWikilink(range) {
                     let destination = link.destination ?? ""
                     let isAutolink = units[range.location] == Unit.lessThan
                     links.append(
                         markdownLink(
                             kind: .link, syntax: isAutolink ? .autolink : .markdown, destination: destination,
-                            display: link.plainText, range: range))
-                }
-                visitInlines(child)
-            case let image as Image:
-                if let range = range(image), !isInsideWikilink(range) {
+                            display: link.plainText, range: range, inside: exclusions[inside...]))
                     exclusions.append(range)
+                }
+            case let image as Image:
+                let inside = exclusions.count
+                visitInlines(child)
+                if let range = inlineRange(image), range.length > 0 {
                     links.append(
                         markdownLink(
                             kind: .embed, syntax: .markdown, destination: image.source ?? "",
-                            display: image.plainText, range: range))
+                            display: image.plainText, range: range, inside: exclusions[inside...]))
+                    exclusions.append(range)
                 }
-                visitInlines(child)
             case is InlineCode:
-                if let range = range(child) {
+                if let range = inlineRange(child) {
                     spans.append(InlineSpan(kind: .code, range: range))
                     exclusions.append(range)
                 }
             case is InlineHTML:
-                if let range = range(child) {
+                if let range = inlineRange(child) {
                     spans.append(InlineSpan(kind: .html, range: range))
                     exclusions.append(range)
                 }
             case is Emphasis, is Strong, is Strikethrough:
-                if let range = range(child) {
+                let place = spans.count
+                visitInlines(child)
+                if let range = inlineRange(child) {
                     let kind: InlineSpan.Kind =
                         child is Emphasis ? .emphasis : child is Strong ? .strong : .strikethrough
-                    spans.append(InlineSpan(kind: kind, range: range))
+                    spans.insert(InlineSpan(kind: kind, range: range), at: place)
                 }
-                visitInlines(child)
+            case is SoftBreak:
+                inlineSource?.lineBreak(isHard: false)
+            case is LineBreak:
+                inlineSource?.lineBreak(isHard: true)
             default:
                 visitInlines(child)
+                _ = inlineRange(child)
             }
         }
     }
 
     /// swift-markdown reads `[[a]]` as `[` + a link + `]` when the note also defines
-    /// `[a]: /x`; that link is part of a wikilink, not a Markdown link (design D3).
+    /// `[a]: /x`; that link is part of a wikilink, not a Markdown link (design D3). An image or a link with a
+    /// destination in brackets, `[![a](x)](y)` or `[[a](x)]`, is not.
     func isInsideWikilink(_ range: NSRange) -> Bool {
         range.location > 0 && range.end < units.count && units[range.location - 1] == Unit.openBracket
-            && units[range.end] == Unit.closeBracket
+            && units[range.end] == Unit.closeBracket && units[range.location] == Unit.openBracket
+            && units[range.end - 1] == Unit.closeBracket
     }
 
-    func markdownLink(kind: Link.Kind, syntax: Link.Syntax, destination: String, display: String, range: NSRange)
-        -> Link
-    {
+    func markdownLink(
+        kind: Link.Kind, syntax: Link.Syntax, destination: String, display: String, range: NSRange,
+        inside: ArraySlice<NSRange>
+    ) -> Link {
         var anchor: Link.Anchor?
         var targetKey: String?
         if Link.scheme(of: destination) == nil {
@@ -348,17 +539,24 @@ private struct Parser {
         return Link(
             kind: kind, syntax: syntax, target: destination, targetKey: targetKey, anchor: anchor,
             display: display.isEmpty ? nil : display, range: range,
-            targetRange: destinationRange(in: range, syntax: syntax))
+            targetRange: destinationRange(in: range, syntax: syntax, inside: inside))
     }
 
     /// The destination inside `[text](destination)`, or the whole link for an
-    /// autolink or a reference link.
-    func destinationRange(in range: NSRange, syntax: Link.Syntax) -> NSRange {
+    /// autolink or a reference link. `inside` holds the code, HTML and links in its text.
+    func destinationRange(in range: NSRange, syntax: Link.Syntax, inside: ArraySlice<NSRange>) -> NSRange {
         if syntax == .autolink { return NSRange(range.location + 1, max(range.location + 1, range.end - 1)) }
         var index = range.location
         if units[index] == Unit.bang { index += 1 }
         var depth = 0
+        // A bracket in code, HTML or a link inside the text does not end it.
+        var skipped = inside.sorted { ($0.location, $1.length) < ($1.location, $0.length) }[...]
         while index < range.end {
+            while let next = skipped.first, next.location <= index {
+                skipped.removeFirst()
+                if next.location == index { index = next.end }
+            }
+            guard index < range.end else { break }
             let unit = units[index]
             if unit == Unit.backslash {
                 index += 2
@@ -373,16 +571,22 @@ private struct Parser {
         }
         guard index + 1 < range.end, units[index + 1] == Unit.openParen else { return range }
         var start = index + 2
-        while start < range.end, Unit.isWhitespace(units[start]) { start += 1 }
+        while start < range.end, Unit.isWhitespace(units[start]) {
+            start = Unit.isLineEnd(units[start]) ? textStart(afterLineEnd: start) : start + 1
+        }
         if start < range.end, units[start] == Unit.lessThan {
             var end = start + 1
-            while end < range.end, units[end] != Unit.greaterThan { end += 1 }
-            return NSRange(start + 1, end)
+            while end < range.end, units[end] != Unit.greaterThan { end += units[end] == Unit.backslash ? 2 : 1 }
+            return NSRange(start + 1, min(end, range.end))
         }
         var end = start
         var parens = 0
         while end < range.end {
             let unit = units[end]
+            if unit == Unit.backslash, end + 1 < range.end, isASCIIPunctuation(units[end + 1]) {
+                end += 2
+                continue
+            }
             if Unit.isWhitespace(unit) { break }
             if unit == Unit.openParen { parens += 1 }
             if unit == Unit.closeParen {
@@ -392,6 +596,18 @@ private struct Parser {
             end += 1
         }
         return NSRange(start, end)
+    }
+
+    /// Where the text of the line after `end` starts, past the markers of its quotes.
+    func textStart(afterLineEnd end: Int) -> Int {
+        let last = lines.line(containing: end)
+        var place = end + 1
+        for line in (inlineSource?.linesRead ?? []).reversed() {
+            let start = offset(SourceLocation(line: line.number, column: line.offset + 1, source: nil))
+            if lines.line(containing: start) <= last { break }
+            place = start
+        }
+        return place
     }
 
     // MARK: The Halo inline pass

@@ -158,6 +158,8 @@ public enum VaultLinks {
         var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
         for link in HaloMarkdown.parse(text).links {
             guard include(link.targetRange), let target = resolvableTarget(link) else { continue }
+            // A misplaced link can have an empty target range, which the store cannot find a link for.
+            let place = link.targetRange.length > 0 ? link.targetRange : link.range
             switch resolve(target, link.syntax) {
             case .note(let path):
                 let title = renamed(path)
@@ -165,12 +167,12 @@ public enum VaultLinks {
                     edits.append(replacement)
                     pending.append((replacement.range, target, .resolved(title)))
                 } else {
-                    pending.append((link.targetRange, target, .unresolved))
+                    pending.append((place, target, .unresolved))
                 }
             case .tied:
-                pending.append((link.targetRange, target, .tied))
+                pending.append((place, target, .tied))
             case .unresolved:
-                pending.append((link.targetRange, target, .unresolved))
+                pending.append((place, target, .unresolved))
             }
         }
         let change = rewriting(edits, in: text)
@@ -210,7 +212,7 @@ public enum VaultLinks {
     private static func escapedReplacement(
         _ link: Link, title: String, units: [UInt16]
     ) -> (range: NSRange, replacement: String)? {
-        guard !title.isEmpty else { return nil }
+        guard !title.isEmpty, link.holdsTarget(in: units) else { return nil }
         switch link.syntax {
         case .autolink, .url:
             return nil
@@ -225,15 +227,13 @@ public enum VaultLinks {
             }
             return (link.targetRange, escaped)
         case .markdown:
-            if link.targetRange == link.range { return nil }
             let (path, fragment) = splitFragment(link.target)
             let decoded = path.removingPercentEncoding ?? path
             let written = withExtension(title, matching: decoded)
-            let angled =
-                link.targetRange.location > 0
-                && units[link.targetRange.location - 1] == Unit.lessThan
-            let encoded = angled ? angleSafe(written) : percentEncode(written)
-            return (link.targetRange, encoded + fragment)
+            let angled = units[link.targetRange.location - 1] == Unit.lessThan
+            let replacement = (angled ? angleSafe(written) : percentEncode(written)) + fragment
+            guard Link.destination(replacement, angled: angled) == replacement else { return nil }
+            return (link.targetRange, replacement)
         }
     }
 

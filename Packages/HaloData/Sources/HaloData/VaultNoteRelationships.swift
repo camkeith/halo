@@ -19,6 +19,27 @@ public struct VaultNoteLinkExportRow: Encodable, Equatable, Sendable {
     }
 }
 
+/// The links of one note version as the library recorded them, one with an empty range or without a target too. An
+/// export rewrites links by their ranges, so it first compares all of these with the links the note has.
+public struct VaultRecordedLinks: Equatable, Sendable {
+    public struct Link: Equatable, Sendable {
+        public let range: NSRange
+        /// Both targets are nil for a link to nothing, or to a note in Trash.
+        public let targetNoteID: String?
+        public let targetAttachmentID: String?
+
+        public init(range: NSRange, targetNoteID: String? = nil, targetAttachmentID: String? = nil) {
+            self.range = range
+            self.targetNoteID = targetNoteID
+            self.targetAttachmentID = targetAttachmentID
+        }
+    }
+
+    public let links: [Link]
+    /// The links an import reviewed. The index has no row for one that the review found no target for.
+    public let reviewed: [NSRange]
+}
+
 public struct VaultNativeAttachmentExportRow: Encodable, Equatable, Sendable {
     public static let payloadDirectory = "note-attachments"
 
@@ -41,6 +62,15 @@ extension LocalStore {
         JOIN note n ON n.id = note_version.note_id AND e.src_key = 'note:' || n.id
         """
 
+    private static let vaultNoteLinkTargetJoins = """
+        LEFT JOIN graph_node target_node ON target_node.key = e.dst_key AND target_node.kind = 'note'
+        LEFT JOIN note target ON target.id = target_node.note_id AND target.trashed_at IS NULL
+        LEFT JOIN attachment a ON a.id = substr(e.dst_key, 12) AND e.dst_key GLOB 'attachment:*'
+          AND e.type IN ('LINKS_TO', 'EMBEDS') AND a.content_type IN (\(vaultNativeContentTypesSQL))
+        """
+
+    private static let vaultNoteLinkTypes = "(e.type IN ('LINKS_TO', 'EMBEDS') OR e.type LIKE 'PROPERTY:%')"
+
     private static func vaultNoteEvidenceEligibility(currentOnly: Bool) -> String {
         let version =
             currentOnly
@@ -58,7 +88,6 @@ extension LocalStore {
     ) async throws -> [VaultNoteLinkExportRow] {
         guard (1...128).contains(limit) else { throw StoreError.invalidQuery }
         let eligibility = Self.vaultNoteEvidenceEligibility(currentOnly: currentOnly)
-        let types = Self.vaultNativeContentTypesSQL
         let filter = noteID == nil ? "" : "AND n.id = ?"
         // A full export pages by the evidence primary key. The episode index would rescan and sort each page.
         let keysetIndex = noteID == nil ? "INDEXED BY sqlite_autoindex_edge_evidence_1" : ""
@@ -74,13 +103,10 @@ extension LocalStore {
                       a.id AS target_attachment_id, ev.span_start, ev.span_end, ev.anchor, e.type, ev.taint
                     FROM edge_evidence ev \(keysetIndex) JOIN edge e ON e.id = ev.edge_id
                     \(Self.vaultNoteEvidenceJoins)
-                    LEFT JOIN graph_node target_node ON target_node.key = e.dst_key AND target_node.kind = 'note'
-                    LEFT JOIN note target ON target.id = target_node.note_id AND target.trashed_at IS NULL
-                    LEFT JOIN attachment a ON a.id = substr(e.dst_key, 12) AND e.dst_key GLOB 'attachment:*'
-                      AND e.type IN ('LINKS_TO', 'EMBEDS') AND a.content_type IN (\(types))
+                    \(Self.vaultNoteLinkTargetJoins)
                     WHERE ev.id > ? AND \(eligibility) \(filter)
                       AND (target.id IS NOT NULL OR a.id IS NOT NULL)
-                      AND (e.type IN ('LINKS_TO', 'EMBEDS') OR e.type LIKE 'PROPERTY:%')
+                      AND \(Self.vaultNoteLinkTypes)
                     ORDER BY ev.id LIMIT ?
                     """, arguments: parameters
             ).map { row in
@@ -89,6 +115,35 @@ extension LocalStore {
                     targetAttachmentID: row["target_attachment_id"], start: row["span_start"], end: row["span_end"],
                     anchor: row["anchor"], type: row["type"], taint: row["taint"], cursor: row["id"])
             }
+        }
+    }
+
+    public func vaultRecordedLinks(versionID: String) async throws -> VaultRecordedLinks {
+        try await read { db in
+            let links = try Row.fetchAll(
+                db.cachedStatement(
+                    sql: """
+                        SELECT ev.span_start, ev.span_end, target.id AS target_note_id, a.id AS target_attachment_id
+                        FROM edge_evidence ev JOIN edge e ON e.id = ev.edge_id
+                        \(Self.vaultNoteLinkTargetJoins)
+                        WHERE ev.episode_kind = 'note_version' AND ev.episode_id = ?
+                          AND e.layer = 'A' AND e.src_key GLOB 'note:?*' AND \(Self.vaultNoteLinkTypes)
+                        ORDER BY ev.span_start, ev.span_end, ev.rowid
+                        """), arguments: [versionID]
+            ).map { row in
+                let start: Int = row["span_start"]
+                let end: Int = row["span_end"]
+                return VaultRecordedLinks.Link(
+                    range: NSRange(location: start, length: end - start), targetNoteID: row["target_note_id"],
+                    targetAttachmentID: row["target_attachment_id"])
+            }
+            let reviewed = try Row.fetchAll(
+                db.cachedStatement(
+                    sql: """
+                        SELECT utf16_start, utf16_length FROM source_occurrence WHERE version_id = ? ORDER BY ordinal
+                        """), arguments: [versionID]
+            ).map { NSRange(location: $0["utf16_start"], length: $0["utf16_length"]) }
+            return VaultRecordedLinks(links: links, reviewed: reviewed)
         }
     }
 

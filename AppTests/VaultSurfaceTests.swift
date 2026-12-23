@@ -65,6 +65,16 @@ import Testing
         #expect(VaultExportPanel.confirmation(for: .jsonl).history == nil)
     }
 
+    @Test func anExportSaysHowManyLinksItLeft() {
+        #expect(VaultExportPanel.completionText(folder: "Halo Notes", linksLeft: 0) == "Your files are in Halo Notes.")
+        #expect(
+            VaultExportPanel.completionText(folder: "Halo Notes", linksLeft: 1)
+                == "Your files are in Halo Notes. 1 link to an exported note or attachment was left as written.")
+        #expect(
+            VaultExportPanel.completionText(folder: "Halo Notes", linksLeft: 2)
+                == "Your files are in Halo Notes. 2 links to exported notes or attachments were left as written.")
+    }
+
     /// The recovery sheet stays out of screen captures. Only the snapshot fixture, an empty form over a store that was
     /// never opened, shows a shareable one, and it puts the flag back when it closes.
     @Test func onlyTheLockedFixtureShowsAShareableRecoverySheet() async throws {

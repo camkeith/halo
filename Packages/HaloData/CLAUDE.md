@@ -92,6 +92,7 @@ The app and Vault workload use an independent dictation journal at `dictation-jo
 - `v13-notes-vault` appends the source membership and version provenance, reviewed link occurrences, opaque asset ownership, export receipts, and recovery confirmation. The integrated predecessor and migration digests are recorded in the change design.
 - `LocalStore` commits reviewed notes and attachment references with their journal and search rows. Forget rechecks the preview in the deletion transaction and preserves attachments still referenced by another retained note version.
 - Verify the live recovery envelope before protected Notes writes and imports. Export reads use bounded logical projections. The final generation check and the single publication rename share a writer fence, while the app owns the picked directory and the plaintext exchange.
+- `vaultRecordedLinks(versionID:)` gives an export all links recorded for one version, with an empty range or no target too, and the ranges an import reviewed (`writeEdges` records no link that the review left without a target). `vaultNoteLinkExportPage` lists only links with a place and a target, for Export Everything.
 
 ## Shipping storage (add-release-pipeline)
 

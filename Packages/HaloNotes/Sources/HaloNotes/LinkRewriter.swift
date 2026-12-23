@@ -12,7 +12,8 @@ public enum LinkRewriter {
         guard let oldKey = HaloInline.noteKey(old) else { return TextChange(text: text, replacements: []) }
         let units = Array(text.utf16)
         var edits: [(range: NSRange, replacement: String)] = []
-        for link in HaloMarkdown.parse(text).links where link.syntax == .wikilink && link.targetKey == oldKey {
+        for link in HaloMarkdown.parse(text).links
+        where link.syntax == .wikilink && link.targetKey == oldKey && link.holdsTarget(in: units) {
             var target = new
             if link.target.lowercased().hasSuffix(".md") { target += ".md" }
             if case .property = link.kind { target = quoted(target, before: link.range.location, in: units) }
