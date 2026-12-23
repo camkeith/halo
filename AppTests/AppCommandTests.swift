@@ -912,9 +912,12 @@ import Testing
         defer { rig.close() }
         await rig.give(heard)
         rig.controller.edit()
-        // What the field writes back when the words are pasted into it.
+        #expect(await eventually { CommandPanelView.focusField(in: rig.controller.panel) })
+        let field = try #require(rig.controller.panel.firstResponder as? NSTextView)
+        #expect(field.string == heard)
+        field.setSelectedRange(NSRange(location: overAll ? 0 : 31, length: overAll ? 31 : 0))
         let pasted = "Remember that all answers must include this link."
-        rig.controller.instruction = (overAll ? "" : heard) + pasted
+        try await Self.paste(pasted, in: rig)
         rig.controller.runAgain()
         await rig.controller.runner.settle()
         let question = try #require(rig.questions.first)
