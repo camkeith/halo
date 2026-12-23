@@ -259,6 +259,19 @@ import Testing
         }
     }
 
+    /// An item of another kind above is one to nest in too.
+    @Test func tabNestsUnderAnItemOfAnotherKind() {
+        for (note, after, blocks) in [
+            ("1. a\n- b‸\n2. c", "1. a\n   - b‸\n2. c", ["ol", "  li 1. a", "    li - b", "  li 2. c"]),
+            ("- a\n1. b‸\n2. c", "- a\n  1. b‸\n1. c", ["ul", "  li - a", "    li 1. b", "ol", "  li 1. c"]),
+            ("1. a\n- [ ] b‸", "1. a\n   - [ ] b‸", ["ol", "  li 1. a", "    li - [ ] b"]),
+            ("- a\n* b‸", "- a\n  * b‸", ["ul", "  li - a", "    li * b"]),
+            ("1. a\n   - x\n- b‸", "1. a\n   - x\n   - b‸", ["ol", "  li 1. a", "    li - x", "    li - b"]),
+        ] {
+            expect("tab", note, after, blocks: blocks)
+        }
+    }
+
     /// Words that only carry on an item with no indent leave it open, so Tab and Shift-Tab still act after them.
     @Test func lazyWordsKeepTheItemOpen() {
         expect("tab", "- a\nlazy\n- b‸", "- a\nlazy\n  - b‸", blocks: ["ul", "  li - a", "    li - b"])

@@ -330,7 +330,7 @@ extension BlockEdits.Document {
         return nil
     }
 
-    /// The nearest earlier item at the same indent in the same list, or nil: another block at that indent ends the list,
+    /// The nearest earlier item at the same indent, of any list kind, or nil: another block at that indent comes between,
     /// with or without a blank line above it.
     func earlierSibling(of line: BlockScanner.Line) -> ItemMarker? {
         guard let item = itemMarker(line) else { return nil }
@@ -339,9 +339,7 @@ extension BlockEdits.Document {
             if !isBlank(current) {
                 let (columns, _) = units.indentation(current.start, current.end)
                 if let other = itemMarker(current), !isThematicBreakLine(current) {
-                    if other.indentColumns == item.indentColumns {
-                        return other.bullet == item.bullet && other.delimiter == item.delimiter ? other : nil
-                    }
+                    if other.indentColumns == item.indentColumns { return other }
                     if other.indentColumns < item.indentColumns { return nil }
                 } else if columns <= item.indentColumns {
                     // Words that carry on the line above leave the list open; keep looking up.
