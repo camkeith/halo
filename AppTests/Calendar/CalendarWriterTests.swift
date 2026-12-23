@@ -58,13 +58,14 @@ final class CalendarWaitGate: Sendable {
 
     var week: DateInterval { DateInterval(start: FakeCalendar.date(7), end: FakeCalendar.date(14)) }
 
-    init(_ events: [FakeCalendarDatabase.Event] = [], allowed: Bool = true) {
+    /// `groupsByEvent`: as the window's own undo manager, where a step of its own must close its group.
+    init(_ events: [FakeCalendarDatabase.Event] = [], allowed: Bool = true, groupsByEvent: Bool = false) {
         let database = FakeCalendarDatabase()
         database.add(events)
         self.database = database
         backend = FakeCalendarBackend(database: database)
         service = CalendarService(store: CalendarStore(backend: backend))
-        undo.groupsByEvent = false
+        undo.groupsByEvent = groupsByEvent
         let seen = seen
         let gate = gate
         let undo = undo
@@ -325,6 +326,106 @@ final class CalendarWaitGate: Sendable {
         await fixture.settle()
         #expect(fixture.backend.writes == ["apply this time"])
         #expect(fixture.seen.toasts.last?.title == "The event changed in another app. Nothing was undone.")
+    }
+
+    /// EventKit gives alerts back in its own order, which is not a change made in another app.
+    @Test func anAlertChangeOnAnEventWithTwoAlertsCanBeUndone() async throws {
+        let fixture = CalendarWriterFixture([
+            FakeCalendar.event(
+                FakeCalendar.fields("a", start: FakeCalendar.date(8, 9), hasAlarms: true),
+                alarms: [.relative(-300), .relative(-3600)])
+        ])
+        let event = try await fixture.first()
+        var from = CalendarEventDraft(occurrence: event)
+        from.alerts = [.relative(-300), .relative(-3600)]
+        var to = from
+        to.alerts[0] = .relative(-900)
+        #expect(await fixture.writer.save(event, from: from, to: to) == .saved)
+        func alarms() -> Set<CalendarAlert> { Set(fixture.database.state.withLock { $0.events[0].alarms }) }
+        #expect(alarms() == [.relative(-900), .relative(-3600)])
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(alarms() == [.relative(-300), .relative(-3600)])
+        fixture.undo.redo()
+        await fixture.settle()
+        #expect(alarms() == [.relative(-900), .relative(-3600)])
+        #expect(fixture.seen.toasts.map(\.title) == ["Event changed"])
+    }
+
+    /// The window's undo manager groups by event, and nothing may happen on the Mac between a delete and its write.
+    @Test func aWrittenSeriesDeleteLeavesNoEmptyUndoStep() async throws {
+        let fixture = CalendarWriterFixture(
+            FakeCalendar.weekly("s", starts: [FakeCalendar.date(9, 9)]), groupsByEvent: true)
+        let event = try await fixture.first()
+        await fixture.writer.create(fixture.draft("First"))
+        await fixture.writer.create(fixture.draft("Second"))
+        let deleting = Task { await fixture.writer.delete(event) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.thisEvent)
+        _ = await deleting.value
+        await fixture.settle()
+        #expect(fixture.undo.undoActionName == "Add Event")
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.titles == ["First"])
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.titles.isEmpty)
+        #expect(!fixture.undo.canUndo)
+        fixture.gate.fire()
+    }
+
+    /// An event with guests cannot be made again, so its earlier steps have nothing left to act on.
+    @Test func aWrittenDeleteWithGuestsTakesTheUndoOfItsEarlierMove() async throws {
+        let fixture = CalendarWriterFixture([single(guests: true), single("b", hour: 11)])
+        let events = try await fixture.all()
+        for event in events {
+            let from = CalendarEventDraft(occurrence: event)
+            var to = from
+            to.title = "Moved"
+            let saving = Task { await fixture.writer.save(event, from: from, to: to) }
+            if event.hasInvitees {
+                try #require(await eventually { fixture.writer.prompt != nil })
+                fixture.writer.answer(.confirm)
+            }
+            #expect(await saving.value == .saved)
+        }
+        let guests = try #require(try await fixture.all().first { $0.hasInvitees })
+        let deleting = Task { await fixture.writer.delete(guests) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.confirm)
+        _ = await deleting.value
+        await fixture.settle()
+        #expect(fixture.titles == ["Moved"])
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.titles == ["Event"])
+        #expect(!fixture.undo.canUndo)
+        #expect(!fixture.seen.toasts.map(\.title).contains("The event was deleted in another app."))
+        fixture.gate.fire()
+    }
+
+    @Test func anEventDeletedWhileAnUndoIsWrittenStaysHidden() async throws {
+        let fixture = CalendarWriterFixture([single()])
+        let event = try await fixture.first()
+        let from = CalendarEventDraft(occurrence: event)
+        var to = from
+        to.start = from.start.addingTimeInterval(3600)
+        to.end = from.end.addingTimeInterval(3600)
+        await fixture.writer.save(event, from: from, to: to, moved: true)
+        let moved = try await fixture.first()
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        fixture.undo.undo()
+        let deleting = Task { await fixture.writer.delete(moved) }
+        for _ in 0..<20 { await Task.yield() }
+        release.signal()
+        #expect(await deleting.value == .saved)
+        #expect(fixture.service.applyingPending(to: [event.key: event], in: fixture.week).isEmpty)
+        await fixture.settle()
+        #expect(fixture.backend.writes == ["apply this time", "apply this time", "remove this"])
+        #expect(fixture.titles.isEmpty)
+        fixture.gate.fire()
     }
 
     @Test func moveUndoRedo() async throws {
