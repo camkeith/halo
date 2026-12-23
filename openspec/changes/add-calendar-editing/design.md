@@ -267,15 +267,46 @@ start together keep one order while something does. Both are read in every build
 **L14. All-day events ignore minutes.** Control-Option-Up and Down do nothing on one: 15 minutes would store it on two
 days.
 
-**L15. The probe also runs the backend's own create and change.** It does not go through `CalendarStore`, so finding an
-event again after a move, removing it and making it again are not checked by it. Answer (h) creates five kinds of event as the editor does, changes each
-one and undoes it, and names the fields that read back differently. "none" everywhere means the compare before Undo
-works for those five, which have one alert each. Any other answer names a field for which Undo would say "changed in another app", and that has to be fixed
-before `CalendarEditing.isAvailable` is true.
+**L15. The probe also runs Halo's own writes.** Answer (h) takes nine kinds of event through `CalendarStore`, as
+`CalendarWriter` does: add, change, undo the change, delete, and make it again. They are timed, floating, with two
+alerts, one and two days all-day, daily until a day (timed and all-day), weekly and every weekday. After each step the
+event is found and read as the grid reads it, and the report names the fields that come back unlike they were saved.
+"none" everywhere, `leftAfterDelete` 0 and `occurrences` "3 of 3" mean Undo works. Any other answer names a field for
+which Undo would say "changed in another app", or a step that failed, and has to be fixed before
+`CalendarEditing.isAvailable` is true. `CalendarWriteProbeTests` runs this half over the fake backend. At the end the
+probe removes every event named "Halo probe" from the throwaway calendar and counts what is left.
 
 **L16. Slices 2 to 5 are partly here.** Editing an event (slice 2) is part of the first slice by the lead's decision.
 Repeat rows (slice 4), typed times, Duplicate and arrow moves (slice 5) were built with the editor and stay behind the
 same constant. No drag on the grid (slice 3) is built.
+
+## Decisions 2026-12-22 (after the first audit)
+
+**L17. Arrow presses belong to one event.** A press goes to the selected event, or for VoiceOver to the block it is on.
+When presses on another event still wait, they are saved first, with their question. Delete drops the waiting presses
+of its event and deletes it where the calendar has it. A delete chosen while a write on that event is under way follows
+that write, so the write cannot draw the event again or put its toast over the delete's. Edit and Duplicate save the
+waiting presses first, because the editor compares with what it opened on; Cancel in that question opens nothing.
+
+**L18. A repeat ends at the last second of the day that was picked.** EventKit takes the end as the moment after which
+nothing repeats, so midnight at the start of that day would leave the day out. For an all-day or floating event the end
+keeps its wall clock between the display zone and the Mac's, as its times do (D15). An end before the start stops Save.
+
+**L19. The order of alerts is not a change.** EventKit gives alerts back in its own order, and `setAlerts` adds a changed
+one at the end, so D7's compare counts them and ignores the order.
+
+**L20. Undo steps.** A step is registered outside the undo manager's grouping by event, because removing a written
+delete's step before the next event would otherwise leave an empty one in the menu. A written delete that Halo cannot
+undo also takes the earlier steps on that event, or on the rest of the series removed with it: they have nothing left to
+act on.
+
+**L21. What a typed title offers.** An "am" or "pm" at the end of a range counts for its start too, unless the other half
+of the day is nearer: "6-7am" starts at 6 AM, "11-1pm" at 11 AM. Nothing is offered when the title still needs the date:
+after "for", "to", "until", "by", "every" and the like, as in "Prep for Monday" or "Trip Dec 20 to Dec 24". Spans of days
+are not read.
+
+**L22. Known gap: an event made again has no map place and no alert Halo cannot describe.** `CalendarEventDraft` carries
+neither, so Undo after a delete was written (L11) loses both. Undo inside the 10 seconds loses nothing.
 
 ## Probe results
 

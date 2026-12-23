@@ -29,7 +29,8 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - whether `rollback()` restores a changed event;
   - whether a new event gets a default alert;
   - whether an event's identifier changes when its calendar changes;
-  - whether a changed occurrence keeps its series' `calendarItemIdentifier` and external identifier (D8's series removal matches on them).
+  - whether a changed occurrence keeps its series' `calendarItemIdentifier` and external identifier (D8's series removal matches on them);
+  - whether each kind of event the editor makes can be found, undone, deleted and made again through `CalendarStore`, and whether a repeat that ends on a day has its event on that day (design L15, L18).
 
   Verify: a person runs it (P1) and the builder records the answers in `design.md` under "Probe results". If the exception is lost, the first-occurrence case in D10 becomes "can't be undone". Building does not wait for the answers. Without them slice 1 merges switched off: one constant, `CalendarEditing.isAvailable = false`, hides New Event, Delete and the Settings switch, and the Privacy Policy and Terms keep the old sentences. The answers, the constant and the legal text then go in together.
 
@@ -165,7 +166,7 @@ Useful alone: most events can be added without touching a date field.
 
   State: built; no test of its own.
 
-  State: built; the model is tested, the Tab and Return handling is not.
+  State: built; the model and Return are tested, Tab is not.
 
 ## Checks a person must do
 

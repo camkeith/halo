@@ -57,6 +57,10 @@ Deleting SHALL hide the event at once and SHALL write the removal after 10 secon
 - **WHEN** the person quits 3 seconds after deleting
 - **THEN** the removal is written before Halo ends
 
+#### Scenario: Delete right after a nudge
+- **WHEN** the person presses ⌃⌥↓ and deletes the event before the move is saved
+- **THEN** the move is dropped, the event stays hidden and only the removal is written
+
 ### Requirement: Change only what was changed
 A save SHALL write only the fields the person changed, to exactly the occurrence shown. Alerts, repeat rules and other values Halo cannot show SHALL keep their values.
 
@@ -114,6 +118,10 @@ Dragging empty hours SHALL create a draft of that length. Dragging a block SHALL
 ### Requirement: Make and change a repeat
 The editor SHALL offer Never, Every Day, Every Weekday, Every Week, Every 2 Weeks, Every Month and Every Year, with an end of never, on a date or after a number of times. A rule Halo cannot offer SHALL show as its summary and be kept unless the person picks another.
 
+#### Scenario: Last day
+- **WHEN** a 10:00 event repeats every day and ends on December 12
+- **THEN** the last event is at 10:00 on December 12
+
 #### Scenario: Custom rule kept
 - **WHEN** an event repeats on the last weekday of the month and the person changes only its title
 - **THEN** its repeat rule is unchanged
@@ -125,12 +133,20 @@ Halo SHALL show the date and time it read in a new event's title and SHALL apply
 - **WHEN** the person types "Lunch with Jon tomorrow at noon" and presses Tab
 - **THEN** the title is "Lunch with Jon" and the event is tomorrow, 12:00 PM to 1:00 PM
 
+#### Scenario: A title that needs its date
+- **WHEN** the person types "Prep for Monday" and presses Tab
+- **THEN** nothing was offered and the title is unchanged
+
 ### Requirement: Keyboard and VoiceOver
 Delete, ⌘D and ⌃⌥ arrows SHALL delete, duplicate and nudge the selected event. Nudges in quick succession SHALL be one write and one Undo step. While VoiceOver runs, the ⌃⌥ chords SHALL do nothing and each changeable block SHALL offer Edit, Delete and the moves as actions.
 
 #### Scenario: Four nudges
 - **WHEN** the person presses ⌃⌥↓ four times quickly
 - **THEN** the event is one hour later after one write
+
+#### Scenario: Another event
+- **WHEN** the person nudges one event, selects another and presses ⌃⌥↓ at once
+- **THEN** each event moves 15 minutes
 
 ### Requirement: Event text stays out of the library, toasts and logs
 Halo SHALL NOT store event details it writes in its library, and SHALL NOT put titles, places, notes, links or names in a toast or a log line.
