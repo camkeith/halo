@@ -381,6 +381,7 @@
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         private static let standaloneWindows =
             fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries + CommandFixtures.entries
+            + ConnectedToolsFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in

@@ -236,8 +236,7 @@
             let session = URLSession(configuration: AskWebHTTPTransport.configuration())
             defer { session.invalidateAndCancel() }
             let original = session.dataTask(with: from)
-            let (_, result) = AsyncThrowingStream<Data, Error>.makeStream()
-            let allowed = await AskWebHTTPTransport.ReceiveResponse(result).urlSession(
+            let allowed = await AskWebHTTPTransport.ReceiveResponse(maximumBytes: 1).urlSession(
                 session, task: original, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: to))
             #expect(allowed == nil)
         }

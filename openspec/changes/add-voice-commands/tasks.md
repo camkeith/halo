@@ -194,7 +194,7 @@ Useful alone: select text in Mail, say "make this friendlier", press Return.
   - Status: built (design notes 117 to 119). `StatusItemTests`, `NotchMenuParityTests` and `NoteMenuTests` hold the item, `AppCommandTests` and `NoteCommandTests` the typed path. No chord, so `ShortcutCollisionTests` has nothing new.
 - [x] 3.5 Snapshots `command-panel-typed-empty`, `command-panel-draft`; README, CLAUDE.md, the HaloCore guide, and the privacy paragraph: with nothing selected in another app, only the spoken words are used.
   - Verify: `make docs-check`, `make lint`, snapshots reviewed.
-  - Status: the entries are registered (917 entries, 1834 PNGs in all, with `notification-toast-command-empty` back while drafts are off) and the documents are written.
+  - Status: the entries are registered (CLAUDE.md section 8 has the count, with `notification-toast-command-empty` back while drafts are off) and the documents are written.
 - [ ] 3.5a The lead renders `make snapshots ONLY=command,notification-toast-command,settings-dictation,shortcut` and reviews the changed PNGs in light and dark. An independent auditor approves the exact words of the changed Privacy Policy and Terms, which then go on the owner's list. Task 3.8 needs this again for its words.
   - Verify: both are recorded here with the head they looked at.
   - Status: audit 6 approved the words of both documents at 9972f0c3a. The snapshots have not been rendered. A command of two to four lines now shows whole (3.10), so look at a panel with one too.
