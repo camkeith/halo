@@ -221,7 +221,7 @@ import Testing
     }
 
     /// The shadow (DESIGN.md: 0 6 20) fades out inside its panel, so it never ends in a line, and it leaves the bar's
-    /// own place clear.
+    /// own frame clear, where the bar's panel draws.
     @Test func theShadowPanelHoldsTheWholeShadowAndNoBar() throws {
         #expect(FloatingBarFrame.shadowMargin >= 6 + 20)
         let bar = CGRect(x: 0, y: 0, width: 248, height: 36)
@@ -237,7 +237,9 @@ import Testing
                 let margin = FloatingBarFrame.shadowMargin
                 return bitmap.colorAt(x: Int((x + margin) * 2), y: Int((y + margin) * 2))?.alphaComponent ?? 1
             }
-            for x in [2, 40, 124, 208, 245] as [CGFloat] { #expect(alpha(x, 18) == 0, "\(alpha(x, 18)) at \(x)") }
+            for (x, y) in [(1, 1), (2, 18), (124, 18), (124, 35), (246, 18), (247, 35)] as [(CGFloat, CGFloat)] {
+                #expect(alpha(x, y) == 0, "\(alpha(x, y)) at \(x), \(y)")
+            }
             let under = alpha(124, 37)
             #expect(under > 0.1 && under < 0.5, "\(under)")
             #expect(alpha(124, 48) < under && alpha(124, 48) > alpha(124, -12), "it falls downward")

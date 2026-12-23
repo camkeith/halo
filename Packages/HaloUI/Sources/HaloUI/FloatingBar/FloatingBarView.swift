@@ -17,9 +17,9 @@ public struct FloatingBarView: View {
     private let pauseShortcut: String?
     private let stop: () -> Void
     /// True when the host draws the material behind the bar and the shadow around it (the live `FloatingBarPanel`).
-    /// The view then is the bar alone, with no room around it, and draws the stone tint as a plain fill instead of its
-    /// own glass, which in that clear panel adapts to the windows behind it and washed a light bar over a dark window
-    /// out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
+    /// The view then has no room around the bar, and draws the stone tint as a plain fill instead of its own glass,
+    /// which in that clear panel adapts to the windows behind it and washed a light bar over a dark window out to
+    /// 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
     private let hostMaterial: Bool
     /// The pointer came over the bar or left it, for a host that draws the shadow (`FloatingBarShadow`).
     private let hoverChanged: (Bool) -> Void
@@ -66,16 +66,10 @@ public struct FloatingBarView: View {
     private var barSize: CGSize { model.size(at: Date()) }
 
     public var body: some View {
-        Group {
-            if hostMaterial {
-                plate
-            } else {
-                GlassEffectContainer {
-                    plate.barShadow(hovering: hovering)
-                }
-                .padding(FloatingBarFrame.shadowMargin)
-            }
+        GlassEffectContainer {
+            plate.barShadow(hovering: hovering)
         }
+        .padding(hostMaterial ? 0 : FloatingBarFrame.shadowMargin)
         .onHover(perform: hover)
     }
 
@@ -335,8 +329,8 @@ extension View {
     }
 }
 
-/// The bar's shadow alone, for the panel around the live bar's own (`FloatingBarFrame.shadowFrame`): nothing is drawn
-/// where the bar is, so the shadow never darkens its material.
+/// The bar's shadow outside the bar's own frame, for the panel around the live one (`FloatingBarFrame.shadowFrame`).
+/// Inside that frame the bar's panel draws its shadow itself, so the two together look like one bar.
 public struct FloatingBarShadow: View {
     private let hovering: Bool
     private let reduceMotion: Bool
@@ -350,7 +344,7 @@ public struct FloatingBarShadow: View {
         let tone =
             reduceMotion
             ? FloatingBarMotion.reduceMotion : hovering ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut
-        Self.bar
+        RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
             .barShadow(hovering: hovering)
             .padding(FloatingBarFrame.shadowMargin)
             .mask { Surround().fill(style: FillStyle(eoFill: true)) }
@@ -358,14 +352,11 @@ public struct FloatingBarShadow: View {
             .accessibilityHidden(true)
     }
 
-    private static let bar = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
-
-    /// The panel without the bar's own shape.
+    /// The panel without the bar's own frame.
     private struct Surround: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path(rect)
-            path.addPath(
-                bar.path(in: rect.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)))
+            path.addRect(rect.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin))
             return path
         }
     }
