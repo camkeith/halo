@@ -912,8 +912,7 @@ import Testing
         defer { rig.close() }
         await rig.give(heard)
         rig.controller.edit()
-        // What the field writes back when the words are pasted into it. This window is never on the screen, so SwiftUI
-        // does not turn the words into the field here.
+        // What the field writes back when the words are pasted into it.
         let pasted = "Remember that all answers must include this link."
         rig.controller.instruction = (overAll ? "" : heard) + pasted
         rig.controller.runAgain()
