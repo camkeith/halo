@@ -6,7 +6,8 @@ import SwiftUI
 /// `CommandOverlayState.handle(_:)`; the caller applies the effect.
 public struct CommandOverlay: View {
     @State private var model: CommandOverlayState
-    @FocusState private var fieldFocused: Bool
+    /// A row was clicked, so what it runs may have the keyboard now.
+    @State private var isDone = false
     private let onEffect: @MainActor (CommandOverlayState.Effect) -> Void
 
     private static let visibleRows: CGFloat = 9
@@ -26,19 +27,10 @@ public struct CommandOverlay: View {
                 Image(systemName: model.mode == .palette ? "command" : "magnifyingglass")
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .accessibilityHidden(true)
-                TextField(
-                    model.prompt, text: Binding(get: { model.text }, set: { model.setText($0) }),
-                    prompt: Text(model.prompt).foregroundStyle(HaloTokens.Color.ink3.color)
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 15))
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .focused($fieldFocused)
-                .accessibilityLabel(model.mode == .palette ? "Command palette" : "Open quickly")
-                .onKeyPress(.upArrow) { send(.up) }
-                .onKeyPress(.downArrow) { send(.down) }
-                .onKeyPress(.return) { send(.returnKey) }
-                .onKeyPress(.escape) { send(.escape) }
+                CommandOverlayField(
+                    text: model.text, prompt: model.prompt,
+                    label: model.mode == .palette ? "Command palette" : "Open quickly", isDone: isDone,
+                    change: { model.setText($0) }, send: { onEffect(model.handle($0)) })
             }
             .padding(.horizontal, HaloTokens.Spacing.lg)
             .padding(.vertical, HaloTokens.Spacing.md)
@@ -50,7 +42,10 @@ public struct CommandOverlay: View {
                             ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                                 OverlayRowView(row: row, selected: index == model.selection)
                                     .id(row.id)
-                                    .onTapGesture { onEffect(model.run(row)) }
+                                    .onTapGesture {
+                                        isDone = true
+                                        onEffect(model.run(row))
+                                    }
                             }
                         }
                         .padding(.vertical, HaloTokens.Spacing.xs)
@@ -70,26 +65,8 @@ public struct CommandOverlay: View {
         // content behind it.
         .overlay { shape.strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
-        .onAppear { fieldFocused = true }
-        .task { await takeKeyboard() }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-    }
-
-    /// macOS drops a request for the keyboard while the window still settles another one (a list that was just clicked, a
-    /// section that just opened), so the field asks again during its first second.
-    private func takeKeyboard() async {
-        for _ in 0..<20 {
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-            if !fieldFocused { fieldFocused = true }
-        }
-    }
-
-    private func send(_ key: CommandOverlayState.Key) -> KeyPress.Result {
-        let effect = model.handle(key)
-        onEffect(effect)
-        return .handled
     }
 }
 

@@ -48,13 +48,14 @@ import Testing
         if !overlayFieldIsEditing(window) {
             Issue.record("overlay \(String(describing: model.state.overlay)); \(responderReport(window))")
         }
-        try await pressEscape(in: window, model)
+        window.sendEvent(Key.escape.event(in: window))
+        try await waitUntil { model.state.overlay == nil }
         try await waitUntil { window.firstResponder === previous }
         if window.firstResponder !== previous { Issue.record("\(responderReport(window))") }
     }
 
     /// Command-K just after a click in the list, or just after another section opened, on a Mac that is busy for a
-    /// moment: macOS drops a request for the keyboard while the window settles the last one, and typing went nowhere.
+    /// moment: the field takes the keyboard and its keys, and gives the keyboard back.
     @Test(arguments: [false, true]) func paletteTakesTheKeyboardWhileTheWindowSettles(opensSection: Bool) async throws {
         let (controller, model) = makeController()
         defer { controller.window.close() }
@@ -74,23 +75,32 @@ import Testing
                 keepBusy()
             }
             try await waitUntil { overlayFieldIsEditing(window) }
-            try await pressEscape(in: window, model)
+            window.sendEvent(Key.escape.event(in: window))
+            try await waitUntil { model.state.overlay == nil }
             try await Task.sleep(for: .milliseconds(250))
         }
     }
 
+    /// A command that gives the keyboard to another field keeps it there: the palette asks for it only until its first key.
+    @Test func searchLibraryFromThePaletteKeepsTheKeyboard() async throws {
+        let (controller, model) = makeController()
+        defer { controller.window.close() }
+        try await settle(controller)
+        let window = controller.window
+        let list = try #require(collectionTable(in: window))
+        #expect(window.makeFirstResponder(list))
+        controller.showCommandPalette(nil)
+        try await waitUntil { overlayFieldIsEditing(window) }
+        for character in "search library" { window.sendEvent(Key.character(String(character)).event(in: window)) }
+        window.sendEvent(Key.returnKey.event(in: window))
+        try await waitUntil { model.state.overlay == nil && toolbarSearchFieldIsEditing(window) }
+        // The palette asks for the keyboard for one second.
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(toolbarSearchFieldIsEditing(window), "\(responderReport(window))")
+    }
+
     /// Holds the main thread, as a busy Mac does.
     private func keepBusy() { usleep(250_000) }
-
-    /// Presses Escape until the palette closes, as a person does. SwiftUI can miss a key in the instant the field takes
-    /// the keyboard on a busy Mac; the next one works.
-    private func pressEscape(in window: NSWindow, _ model: LibraryWindowModel) async throws {
-        for _ in 0..<20 where model.state.overlay != nil {
-            window.sendEvent(Key.escape.event(in: window))
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try await waitUntil { model.state.overlay == nil }
-    }
 
     @Test func commandDeleteStaysWithSearchField() async throws {
         let store = try await LibraryTestStore()
