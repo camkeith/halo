@@ -146,6 +146,18 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 - **WHEN** Speaker 2 says "Jon, could you draft the plan?" and then "Cameron, please book the venue", both have a speaker, and Cameron answers "Sure"
 - **THEN** the plan is Jon's and the venue is Cameron's
 
+#### Scenario: An answer to a request without a name
+- **WHEN** Speaker 2 asks "Could you draft the plan?" and Cameron answers "I can send you the numbers", or Speaker 2 goes on with "Cameron, could you review it?" and Cameron answers "Sure"
+- **THEN** the suggested task has no owner
+
+#### Scenario: The name is corrected
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?" and then says "Sorry, I mean Cameron", or Jon answers "Cameron, could you?"
+- **THEN** the suggested task is no longer Jon's, and it is Cameron's once he says "Sure"
+
+#### Scenario: The next voice may mean something else
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?", Jon answers "I still need the gate code" and Cameron, or the owner, says "I'm on it"
+- **THEN** the suggested task has no owner
+
 #### Scenario: An answer of two lines
 - **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron's next lines are "Okay." and "I'm on it."
 - **THEN** the suggested task is Cameron's

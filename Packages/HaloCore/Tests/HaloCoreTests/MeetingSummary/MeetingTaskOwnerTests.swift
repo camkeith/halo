@@ -258,13 +258,198 @@ import Testing
         Row("Cameron: I'll remind Jon to draft the harbor budget.", "nobody"),
         Row("\(ask) / Jon: The gate is late. / Jon: I'm on it.", "Jon Park"),
         // Only the very next turn takes it from Jon.
-        Row("\(ask) / S2: Good idea. / Cameron: I'm on it.", "Jon Park"),
+        Row("\(ask) / S2: Good idea. / Cameron: I'm on it.", "nobody"),
+        Row("\(ask) / S2: Good idea. / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / S2: Good idea. / Cameron: I'll draft the harbor budget.", "Cameron"),
         Row("\(ask) / Jon: Sorry, I can't. / Cameron: I'm on it.", "Cameron"),
         Row("\(ask) / Jon: Sorry, I can't. / Cameron: Okay. / Cameron: Leave it with me.", "Cameron"),
         Row("\(ask) / Jon: Sorry, I can't. / Cameron: Okay.", "dropped"),
         Row("\(ask) / Jon: I'm buried this week. / Cameron: Leave it with me.", "Cameron"),
     ])
     func whatOnlySoundsLikeTakingIt(row: Row) throws { try check(row) }
+
+    // MARK: Whom an answer is for
+
+    /// After an answer that is no yes and no plain no, "I'm on it" may mean what that answer spoke of.
+    @Test(arguments: [
+        ("I still need the gate code.", "nobody"), ("My laptop is broken.", "nobody"),
+        ("We also need a venue.", "nobody"), ("I need the numbers from finance first.", "nobody"),
+        ("I need the budget numbers first.", "nobody"), ("I don't have the numbers yet.", "nobody"),
+        ("I can't find the numbers.", "nobody"),
+        ("Sorry, I can't.", "Cameron"), ("Sorry, I can't, I'm swamped.", "Cameron"),
+        ("I'm afraid I can't this week.", "Cameron"), ("I'm away on Friday.", "Cameron"),
+        ("I'd rather not, the last one took a month.", "Cameron"),
+    ])
+    func theNextVoiceMayMeanSomethingElse(answer: String, owner: String) throws {
+        for given in [Self.ask, "S3: Jon will draft the harbor budget."] {
+            for claim in ["I'm on it.", "Leave it with me.", "I'll do it."] {
+                try check(.init("\(given) / Jon: \(answer) / Cameron: \(claim)", owner))
+                try check(.init("\(given) / Jon: \(answer) / Me: \(claim)", owner == "Cameron" ? "Me" : owner))
+            }
+            try check(.init("\(given) / Jon: \(answer) / Cameron: I'll draft the harbor budget.", "Cameron"))
+        }
+    }
+
+    private static let open = "S3: Could you draft the harbor budget?"
+
+    /// A request without a name, and then one that names Cameron: his yes is for that one.
+    @Test(arguments: [
+        "Cameron, could you review it?", "And Cameron, can you send it to finance?",
+        "Cameron, can you print it afterwards?", "Cameron, can you help draft it?", "Jon, could you review it?",
+        "Is the venue booked?", "We also need a venue.", "I'll review it when it's done.",
+    ])
+    func aYesIsForTheNearestRequest(next: String) throws {
+        for request in [Self.open, "S3: Please draft the harbor budget."] {
+            for answer in ["Sure.", "Will do.", "I'm on it.", "I'll do it.", "Sure, I'll review it."] {
+                try check(.init("\(request) / S3: \(next) / Cameron: \(answer)", "nobody"))
+            }
+            try check(.init("\(request) / S3: \(next) / Cameron: I'll draft the harbor budget.", "Cameron"))
+        }
+    }
+
+    @Test(arguments: [
+        Row("S3: Could you draft the harbor budget and Cameron, could you review it? / Cameron: Sure.", "nobody"),
+        Row("S3: Could you draft the harbor budget, Cameron, could you review it? / Cameron: Sure.", "nobody"),
+        Row("S3: Please draft the harbor budget, and Cameron, can you review it? / Cameron: Will do.", "nobody"),
+        Row("S3: Could you draft the harbor budget? Cameron, could you review it? / Cameron: Sure.", "nobody"),
+        Row("S3: Could you draft the harbor budget? Cameron, could you? / Cameron: Sure.", "Cameron"),
+        Row("S3: Could you draft the harbor budget, Cameron? / Cameron: Sure.", "Cameron"),
+        Row("S3: Jon, could you draft the harbor budget, or Cameron?", "nobody"),
+        Row("S3: Jon, could you draft the harbor budget, or Cameron? / Cameron: Sure.", "Cameron"),
+        Row("S3: Cameron, ask Jon to draft the harbor budget. / Cameron: I'm on it.", "nobody"),
+        // "You" is the one spoken to just before.
+        Row("S3: Thanks, Jon. / \(open) / Cameron: Sure.", "nobody"),
+        Row("S3: Thanks, Jon. / \(open) / Jon: Sure.", "Jon Park"),
+        Row("S3: Jon, the numbers are late. Could you draft the harbor budget? / Cameron: Sure.", "nobody"),
+        Row("\(open) / S3: Cameron? / Cameron: Sure.", "Cameron"),
+        Row("\(open) / S3: Cameron? / Jon: Sure.", "nobody"),
+        Row("\(ask) / S3: And Jon, can you send it to finance? / Cameron: Will do.", "nobody"),
+        Row("\(ask) / S3: And Jon, can you send it to finance? / Jon: Will do.", "Jon Park"),
+        Row("\(ask) / S3: I'll review it when it's done. / Cameron: I can do that.", "nobody"),
+        Row("\(ask) / Cameron: Jon, please book the venue. / Cameron: I'm on it.", "nobody"),
+    ])
+    func twoRequestsInABreath(row: Row) throws { try check(row) }
+
+    /// Nobody was named, so only a yes with nothing of its own, "I'm on it" or a promise of this work makes an owner.
+    @Test(arguments: [
+        "I can send you the numbers.", "I'll book the venue.", "I'll ask Jon to do it.", "Okay, next topic.",
+        "Right, the budget is overdue.", "Yes, that is a good idea.", "I'll review it when it's done.",
+        "Sure, I'll review it.", "Right, Jon knows the numbers.", "I will be out on Friday.", "Okay, you do it.",
+        "Sure, you can.", "Okay, do it.", "Okay, Jon can do it.", "Yes, we should.", "Yes, we need it.",
+        "Okay, who can do it?", "Okay, thanks.", "Yes, he will.", "Sounds good.", "Right.", "That works for me.",
+        "I'll help.", "Sure, I'll help draft it.",
+    ])
+    func whoeverOnlyTalksOwnsNothing(answer: String) throws {
+        try check(.init("\(Self.open) / Cameron: \(answer)", "nobody"))
+        #expect(
+            try ["nobody", "Jon Park"].contains(
+                Self.owner(
+                    of: "Draft the harbor budget", citing: "harbor budget",
+                    in: Self.turns("\(Self.open) / Cameron: \(answer) / Jon: I'm on it.", Self.everyone))))
+        try check(.init("\(Self.open) / Cameron: Okay. / Cameron: \(answer)", "nobody"))
+    }
+
+    @Test(arguments: [
+        "Sure.", "Okay.", "Yes.", "Okay, by Friday.", "Sure, tomorrow morning.", "No problem.", "I can.", "Will do.",
+        "Yes, I can do that.", "I'm on it.", "Happy to.", "I'll draft it tonight.", "Yep, I'll send it on Monday.",
+        "Yes, I can pull that together tonight.",
+    ])
+    func aClearYesTakesIt(answer: String) throws {
+        for (voice, owner) in [("Cameron", "Cameron"), ("Jon", "Jon Park"), ("Me", "Me"), ("S2", "nobody")] {
+            try check(.init("\(Self.open) / \(voice): \(answer)", owner))
+            try check(.init("\(Self.open) / S3: It is for finance. / \(voice): \(answer)", owner))
+        }
+    }
+
+    /// One "Sure" is weak: "I'm on it" from the next voice casts doubt on it.
+    @Test(arguments: [
+        Row("\(open) / Cameron: Sure. / Jon: I'm on it.", "nobody"),
+        Row("\(open) / Cameron: Sure. / S3: Jon, could you? / Jon: Sure.", "nobody"),
+        Row(
+            "\(open) / Cameron: Sure. / S3: Thanks, Cameron. / S3: Jon, please book the venue. / Jon: Will do.",
+            "Cameron"),
+        Row("\(open) / Cameron: Sorry, I can't. / S3: Jon? / Jon: Sure.", "Jon Park"),
+        Row("\(open) / Cameron: Jon, could you? / Jon: Sure.", "Jon Park"),
+        Row("S3: Somebody has to draft the harbor budget. / Cameron: Jon, could you? / Jon: Sure.", "Jon Park"),
+        Row("S3: Somebody has to draft the harbor budget. / Cameron: Jon, could you? / Cameron: Or S2?", "nobody"),
+        Row("S3: Somebody has to draft the harbor budget. / Cameron: Jon could. / Jon: Sure.", "nobody"),
+    ])
+    func whatFollowsAYes(row: Row) throws { try check(row) }
+
+    // MARK: Somebody else is named
+
+    /// The asker takes the name back, or thinks of somebody else: the task is Jon's no more, and Cameron's only when he
+    /// says so. `isAsked` is a real question to Cameron, which a plain "Sure" answers.
+    @Test(arguments: [
+        ("Sorry, I mean Cameron.", true), ("I meant Cameron.", true), ("Cameron, could you?", true),
+        ("Could Cameron do it?", true), ("Can Cameron take it?", true), ("Sorry, Cameron.", false),
+        ("No, Cameron.", false), ("No, wait, Cameron.", false), ("Wait, Cameron.", false), ("Or Cameron?", false),
+        ("Actually, Cameron.", false), ("Maybe Cameron can.", false), ("Not Jon, Cameron.", false),
+        ("What about Cameron?", false), ("Let Cameron do it.", false), ("Cameron is on it.", false),
+        ("I think Cameron should.", false),
+    ])
+    func aCorrectedNameIsNoOwner(correction: String, isAsked: Bool) throws {
+        for given in [Self.ask, "S3: Jon will draft the harbor budget."] {
+            for voice in ["S3", "S2", "Jon"] {
+                let talk = "\(given) / \(voice): \(correction)"
+                try check(.init(talk, "nobody"))
+                try check(.init("\(talk) / Cameron: Sure.", isAsked ? "Cameron" : "nobody"))
+                try check(.init("\(talk) / Cameron: I'm on it.", "Cameron"))
+                try check(.init("\(talk) / Cameron: The gate is late.", "nobody"))
+                try check(.init("\(talk) / S2: Sure.", "nobody"))
+            }
+            try check(.init("\(given) / S3: \(correction) / Jon: Sure.", "nobody"))
+            try check(.init("\(given) / S3: \(correction) / Jon: I'm on it.", "Jon Park"))
+        }
+    }
+
+    @Test(arguments: [
+        // A name with something else to say is no correction.
+        Row("\(ask) / S3: Thanks, Cameron. / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / S3: What do you think, Cameron? / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / S3: Cameron, is that okay with you? / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / S3: Cameron knows the numbers. / Cameron: Yes.", "Jon Park"),
+        Row("\(ask) / S3: Not Cameron. / Jon: Sure.", "Jon Park"),
+        // The next topic.
+        Row("\(ask) / S3: Okay, Cameron. / Cameron: The gate is late.", "Jon Park"),
+        Row("\(ask) / S3: Cameron? / Cameron: Sure.", "nobody"),
+        Row("\(ask) / Jon: Sure. / S3: And you, Cameron? / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / Jon: Sure. / S3: Actually, Cameron should do it. / Cameron: Sure.", "nobody"),
+        Row("\(ask) / S2: Good idea. / S3: Cameron, could you? / Cameron: Sure.", "nobody"),
+        Row("\(ask) / Jon: Sorry, I can't. / S3: Cameron, could you? / Cameron: Sure.", "Cameron"),
+        Row("\(ask) / S2: Cameron should do it.", "nobody"),
+        Row("\(ask) / S3: Cameron should do it. / Jon: I'm on it.", "Jon Park"),
+        // Jon speaks of a third person, or asks back.
+        Row("\(ask) / Jon: Ask Cameron.", "nobody"), Row("\(ask) / Jon: That's Cameron's job.", "nobody"),
+        Row("\(ask) / Jon: Cameron has the numbers.", "nobody"),
+        Row("\(ask) / Jon: Sure, Cameron has the numbers.", "Jon Park"),
+        Row("\(ask) / Jon: Can you?", "nobody"), Row("\(ask) / Jon: Could you do it? / S3: Sure.", "nobody"),
+        Row("Me: Jon, could you draft the harbor budget? / Jon: Can you? / Me: Sure.", "Me"),
+        Row("Cameron: Jon, could you draft the harbor budget? / Jon: Yes, Cameron.", "Jon Park"),
+        // Somebody else knows that he is away.
+        Row("\(ask) / Cameron: Jon is away this week.", "nobody"),
+        Row("\(ask) / Cameron: Jon has the numbers.", "Jon Park"),
+    ])
+    func anotherNameCastsDoubt(row: Row) throws { try check(row) }
+
+    // MARK: What comes later
+
+    @Test(arguments: [
+        Row("\(ask) / Jon: When do you need it? / S3: Friday. / Jon: Sorry, I can't.", "nobody"),
+        Row("\(ask) / Jon: When do you need it? / S3: Friday. / Jon: Sure.", "Jon Park"),
+        Row("\(ask) / Jon: When do you need it? / S3: Friday. / Cameron: I'm on it.", "nobody"),
+        Row("\(ask) / Jon: Sure. / S3: Thanks. / Jon: Actually, sorry, I can't.", "nobody"),
+        Row("\(ask) / Jon: Sure. / S3: Could you join on Friday? / Jon: Sorry, I can't.", "Jon Park"),
+        Row("\(ask) / S3: And Jon, can you send it to finance? / Jon: Sorry, I can't.", "nobody"),
+        Row("\(ask) / Jon: I'll draft it tonight. / Jon: Sorry, I can't.", "nobody"),
+        Row("\(ask) / Jon: Sure. / Cameron: No, leave it with me.", "nobody"),
+        Row("\(ask) / Cameron: The gate is late. / Cameron: I'll draft it. / Jon: No problem.", "nobody"),
+        // Help is not the task.
+        Row("\(ask) / S3: Cameron, can you help draft it? / Cameron: Sure.", "Jon Park"),
+        Row("\(ask) / S3: Cameron, can you help him? / Cameron: I'm on it.", "Jon Park"),
+        Row("\(ask) / Cameron: I can help draft the harbor budget.", "nobody"),
+    ])
+    func anOwnerMayStepBack(row: Row) throws { try check(row) }
 
     /// A call whose people were not told apart: "?" is any of the others, and only Me is one person.
     @Test(arguments: [
@@ -275,6 +460,23 @@ import Testing
         Row("?: Jon, could you draft the harbor budget? / Me: Okay. / Me: I'm on it.", "Me"),
         Row("Me: Jon, could you draft the harbor budget? / ?: Sure.", "Jon"),
         Row("Me: Jon, could you draft the harbor budget? / Me: It is for finance. / ?: Sorry, I can't.", "dropped"),
+        // "I'm on it" means the venue, the code or the laptop.
+        Row("?: Jon will draft the harbor budget. / ?: We also need a venue. / Me: I'm on it.", "nobody"),
+        Row("?: Jon, could you draft the harbor budget? / ?: I need the gate code too. / Me: I'm on it.", "nobody"),
+        Row("?: Jon will draft the harbor budget. / ?: My laptop is broken. / Me: Leave it with me.", "nobody"),
+        Row("?: Jon, could you draft the harbor budget? / ?: Sorry, I can't. / Me: I'm on it.", "Me"),
+        Row("?: Jon, could you draft the harbor budget? / ?: I'm buried this week. / Me: I'm on it.", "Me"),
+        // Two people are given work in a row.
+        Row(
+            "?: Jon, could you draft the harbor budget? / ?: Cameron, please book the venue. / ?: Sure.", "Jon",
+            venue: "Cameron"),
+        Row("?: Could you draft the harbor budget? / ?: Cameron, could you review it? / Me: Sure.", "nobody"),
+        Row("?: Could you draft the harbor budget? / ?: Is the venue booked? / Me: Yes.", "nobody"),
+        Row("?: Could you draft the harbor budget? / Me: Yeah, I can get you something by Thursday.", "Me"),
+        Row("?: Jon, could you draft the harbor budget? / ?: Sorry, I mean Cameron. / ?: Sure.", "Cameron"),
+        Row("?: Jon, could you draft the harbor budget? / ?: Or Cameron? / Me: The gate is late.", "nobody"),
+        Row("Me: Jon, could you draft the harbor budget? / ?: Could you do it? / Me: Sure.", "Me"),
+        Row("?: Somebody has to draft the harbor budget. / ?: Jon, can you? / ?: Sure.", "Jon"),
     ])
     func withoutSpeakersTheSameRulesHold(row: Row) throws { try check(row, []) }
 
