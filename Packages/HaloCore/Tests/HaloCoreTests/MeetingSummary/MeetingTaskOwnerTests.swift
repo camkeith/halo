@@ -272,6 +272,184 @@ import Testing
     ])
     func auditSix(row: Row) throws { try check(row) }
 
+    // MARK: Two tasks at once
+
+    /// A talk, the task in it, words of the line the model cites, and whose the task is.
+    struct Split: CustomTestStringConvertible, Sendable {
+        let talk: String
+        let task: String
+        let citing: String
+        let owner: String
+        var testDescription: String { "\(talk) [\(task)]" }
+
+        static func florist(_ talk: String, _ owner: String) -> Split {
+            Split(talk: talk, task: "Call the florist", citing: "florist", owner: owner)
+        }
+        static func report(_ talk: String, _ owner: String) -> Split {
+            Split(talk: talk, task: "Send the harbor report", citing: "harbor report", owner: owner)
+        }
+        static func march(_ talk: String, _ owner: String) -> Split {
+            Split(talk: talk, task: "Review the March budget", citing: "March budget", owner: owner)
+        }
+    }
+
+    private func check(_ row: Split) throws {
+        let turns = Self.turns(row.talk, Self.everyone)
+        #expect(
+            try Self.owners(of: row.task, citing: row.citing, in: turns) == [row.owner, row.owner], "\(row.talk)")
+    }
+
+    /// Audit 6, second round: who hands out one task and keeps another has only the one they keep.
+    @Test(arguments: [
+        Split.florist(
+            "Cameron: Can you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "nobody"),
+        .florist(
+            "Cameron: Can you call the florist? / Cameron: I'll take care of everything else. / Jon: Sure.", "nobody"),
+        .florist("Cameron: Could you call the florist and I'll take care of the cake? / Jon: Sure.", "nobody"),
+        .florist("Cameron: Please call the florist. / Cameron: I'll take care of the cake. / Jon: Okay.", "nobody"),
+        .florist("Cameron: Jon can call the florist. / Cameron: I'll take care of the cake.", "nobody"),
+        .florist("Cameron: Jon can call the florist, I'll take care of the cake.", "nobody"),
+        .florist("Cameron: I think Jon should call the florist. / Cameron: I'll take care of the rest.", "nobody"),
+        .florist("Cameron: Somebody has to call the florist. / Cameron: I'll take care of the cake.", "nobody"),
+        .florist("Cameron: Can you call the florist? / Cameron: I can deal with the cake. / Jon: Sure.", "nobody"),
+        .florist("Cameron: Can you call the florist? / Cameron: I'll call the baker. / Jon: Sure.", "nobody"),
+        .florist("Cameron: Can you call the florist? / Cameron: I'll take care of it. / Jon: Sure.", "nobody"),
+        .florist("Me: Can you call the florist? / Me: I'll take care of the cake. / Jon: Sure.", "nobody"),
+        .florist("Me: Jon can call the florist. / Me: I'll take care of the cake.", "nobody"),
+        .report("Cameron: Can you send the harbor report? / Cameron: I'll send the garden one. / Jon: Sure.", "nobody"),
+        .report("Cameron: Jon can send the harbor report. / Cameron: I'll send the garden report.", "nobody"),
+        .report("Cameron: The harbor report is due. / Cameron: I'll send the garden report.", "nobody"),
+        .march(
+            "Cameron: Can you review the March budget? / Cameron: I'll review the April budget. / Jon: Okay.", "nobody"),
+        .march("Cameron: Jon can review the March budget. / Cameron: I'll review the budget for April.", "nobody"),
+        // Another person is asked for the other work, or answers with it.
+        .florist("S3: The florist is waiting. / S3: Jon, could you take care of the cake? / Jon: Sure.", "nobody"),
+        .florist("S3: Jon, could you call the florist? / Jon: I'll take care of the cake.", "nobody"),
+        .florist("S3: Jon, could you call the florist? / Jon: Sure, I'll call the baker.", "nobody"),
+        .florist("S3: Jon, could you call the florist? / Jon: I can send you the number.", "nobody"),
+        .florist("S3: Jon, could you call the florist? / Jon: I'll take the other one.", "nobody"),
+        .florist("S3: Can you call the florist? / Me: I'll take care of the cake.", "nobody"),
+        // "It" is what was spoken of last.
+        .florist(
+            "Cameron: The florist is waiting. / Cameron: We also need a cake. / Cameron: I'll take care of it.",
+            "nobody"),
+        .florist("Cameron: The florist is waiting. We also need a cake. I'll take care of it.", "nobody"),
+        .report("Cameron: The harbor report is due. / Cameron: We need a memo too. / Cameron: I'll send it.", "nobody"),
+    ])
+    func otherWorkIsNotThisWork(row: Split) throws { try check(row) }
+
+    /// The one who keeps other work takes nothing from whoever has this one.
+    @Test(arguments: [
+        Split.florist(
+            "Cameron: Jon, could you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "Jon Park"),
+        .florist("Jon: I'll call the florist. / Cameron: I'll take care of the cake.", "Jon Park"),
+        .florist("Jon: I'll call the florist. / Jon: I'll take care of the cake.", "Jon Park"),
+        .florist(
+            "S3: Jon, could you call the florist? / Jon: Sure. / Jon: I'll take care of the cake too.", "Jon Park"),
+        .florist("S3: Jon, could you call the florist? / Jon: Sure. I'll take care of the cake too.", "Jon Park"),
+        .florist("S3: Jon, could you call the florist? / Jon: Sure, I'll book the venue too.", "Jon Park"),
+        .florist("Cameron: Somebody has to call the florist. / Cameron: I'll take care of it.", "Cameron"),
+        .florist("Cameron: I'll call the florist.", "Cameron"),
+        .florist("Cameron: The florist is waiting. / Cameron: I'll call them tomorrow.", "Cameron"),
+        .florist("Cameron: I'll call the baker and the florist.", "Cameron"),
+        .florist("Cameron: I'll call the florist and the other shops.", "Cameron"),
+        .report("Cameron: The harbor report is due. / Cameron: I'll send it to finance.", "Cameron"),
+        .report(
+            "Cameron: The harbor report is due. / Cameron: It is for finance. / Cameron: I'll take care of it.",
+            "Cameron"),
+        .report("Cameron: The harbor report is due. / Cameron: I'll send Jon the report.", "Cameron"),
+        .report("Cameron: I'll send the garden and the harbor report.", "Cameron"),
+        .march("Cameron: I'll review the March budget by Friday.", "Cameron"),
+        .march("Cameron: The March budget is late. / Cameron: I'll review the budget tomorrow.", "Cameron"),
+        .florist("Me: The florist is waiting. / Me: I'll take care of it.", "Me"),
+    ])
+    func theirOwnWorkStaysTheirs(row: Split) throws { try check(row) }
+
+    /// A bare yes counts for the request alone: not once the one who asked went on to a question, a name or a correction.
+    @Test(arguments: [
+        Row("\(ask) / S3: Or should Cameron do it? / Jon: Yes.", "nobody"),
+        Row("S3: Jon, could you draft the harbor budget? Or should Cameron do it? / Jon: Yes.", "nobody"),
+        Row("S3: Jon, could you draft the harbor budget or should Cameron do it? / Jon: Yes.", "nobody"),
+        Row("\(ask) / S3: Is the venue booked? / Jon: Yes.", "nobody"),
+        Row("\(ask) / S3: Or are you too busy? / Jon: Yes, I'm swamped.", "nobody"),
+        Row("\(will) / S3: Is the venue booked? / Jon: Yes.", "nobody"),
+        Row("\(ask) / S3: Sorry, I mean Cameron. / Jon: Okay.", "nobody"),
+        Row("\(ask) / S3: No, wait, Cameron. / Jon: Okay.", "nobody"),
+        Row("\(will) / S3: Actually, Cameron wants to. / Jon: Okay.", "nobody"),
+        Row("\(ask) / S3: Or finance does it. / Jon: Okay.", "nobody"),
+        Row("\(ask) / S3: Not you, sorry. / Jon: Okay.", "nobody"),
+        Row("\(ask) / S3: I'd rather do it myself. / Jon: Okay.", "nobody"),
+        // The answer names the work.
+        Row("\(ask) / S3: Is Friday okay? / Jon: Yes, I'll draft the harbor budget.", "Jon Park"),
+        Row("\(ask) / S3: It is for finance. / Jon: Okay.", "Jon Park"),
+        Row("\(ask) / S3: Thanks, Jon. / Jon: Sure.", "Jon Park"),
+        Row("\(ask) / S3: No rush. / Jon: Sure.", "Jon Park"),
+    ])
+    func aYesToSomethingNewer(row: Row) throws { try check(row) }
+
+    /// A yes that leaves the work to somebody else, and one that is taken back.
+    @Test(arguments: [
+        Row("\(ask) / Jon: Sure, Cameron can do it.", "nobody"), Row("\(ask) / Jon: Yeah, ask Cameron.", "nobody"),
+        Row("\(ask) / Jon: Sure, I'll give it to Cameron.", "nobody"),
+        Row("\(ask) / Jon: Okay, I'll pass it to finance.", "nobody"), Row("\(ask) / Jon: Sure, he can.", "nobody"),
+        Row("\(ask) / Jon: Okay, I'll find somebody.", "nobody"), Row("\(ask) / Jon: Yes, we should.", "nobody"),
+        Row("\(ask) / Jon: Okay, you do it.", "nobody"), Row("\(ask) / Jon: Yeah, maybe.", "nobody"),
+        Row("\(ask) / Jon: Okay, let me think about it.", "nobody"),
+        Row("\(ask) / Jon: I'll ask Cameron.", "nobody"),
+        Row("\(ask) / Jon: Sure. / Jon: Cameron can do it.", "nobody"),
+        Row("\(ask) / Jon: Sure, he can do it.", "nobody"),
+        Row("\(ask) / Jon: Okay, my assistant will do it.", "nobody"),
+        Row("\(ask) / Jon: Okay, I'll ask finance.", "nobody"),
+        Row("\(ask) / Jon: Okay, I'll get my team to do it.", "nobody"),
+        Row("\(ask) / Jon: Okay, I'll get my team to draft it.", "nobody"),
+        Row("\(ask) / Jon: Okay. / S3: Actually, never mind.", "nobody"),
+        Row("\(ask) / Jon: Okay. / S3: Actually, Cameron can do it.", "nobody"),
+        Row("\(ask) / Jon: Okay. / Cameron: I'm on it.", "nobody"),
+        Row("\(ask) / Jon: Okay. / S3: Thanks. / Jon: Oh wait, I can't this week.", "nobody"),
+        Row("\(ask) / Jon: Okay. / Jon: Oh wait, I can't this week.", "nobody"),
+        Row("\(ask) / Jon: Okay. / S3: Thanks. / Jon: Sorry, I can't.", "nobody"),
+        Row("Cameron: I'll draft the harbor budget. / S3: Thanks. / Cameron: Sorry, I can't.", "nobody"),
+        Row("Cameron: I'll draft the harbor budget. / S3: Thanks. / S3: Actually, never mind.", "nobody"),
+        Row("Cameron: I'll ask finance to draft the harbor budget.", "nobody"),
+        Row("Cameron: I'll get my team to draft the harbor budget.", "nobody"),
+        Row("Cameron: I'll tell my assistant to draft the harbor budget.", "nobody"),
+        Row("Cameron: The harbor budget is late. / Cameron: I'll ask finance to draft it.", "nobody"),
+        Row("Cameron: I'll ask finance to check the numbers and draft the harbor budget.", "nobody"),
+        // Still theirs.
+        Row("Cameron: Jon, could you draft the harbor budget? / Jon: Sure, Cameron.", "Jon Park"),
+        Row("Cameron: Jon, could you draft the harbor budget? / Jon: Will do. / Jon: Thanks Cameron.", "Jon Park"),
+        Row("\(ask) / Jon: Sure, I'll draft it and send it to Cameron.", "Jon Park"),
+        Row("\(ask) / Jon: Okay. / S3: Thanks. / Jon: The venue is booked.", "Jon Park"),
+        Row("\(ask) / Jon: Okay. / S3: Is the venue booked? / Jon: No, not yet.", "Jon Park"),
+        Row("\(ask) / Jon: Yes, will do.", "Jon Park"), Row("\(ask) / Jon: Sure, I'll take a look.", "Jon Park"),
+        Row("\(ask) / Jon: Sure, leave it to me.", "Jon Park"), Row("\(ask) / Jon: Sure, we can.", "Jon Park"),
+        Row("\(ask) / Jon: Okay. / S3: I still need the gate code. / Cameron: I'm on it.", "Jon Park"),
+        Row("S3: The harbor budget is late. / Cameron: Right. / Cameron: I'll draft it.", "Cameron"),
+        Row("Cameron: The harbor budget is late. / Cameron: I'll take care of the draft.", "Cameron"),
+        Row("Cameron: I'll go ahead and draft the harbor budget.", "Cameron"),
+        Row("Cameron: I'll call finance and draft the harbor budget.", "Cameron"),
+    ])
+    func aYesThatIsNone(row: Row) throws { try check(row) }
+
+    /// The sentences of the summary need the same proof.
+    @Test(arguments: [
+        ("Cameron: Can you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "Cameron", false),
+        ("Cameron: Can you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "Jon", false),
+        (
+            "Cameron: Jon, could you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "Cameron",
+            false
+        ),
+        ("Cameron: Jon, could you call the florist? / Cameron: I'll take care of the cake. / Jon: Sure.", "Jon", true),
+    ])
+    func aSentenceSaysNoMore(talk: String, name: String, isKept: Bool) throws {
+        let check = MeetingSummaryCheck(
+            turns: Self.turns(talk, Self.everyone), startedAt: .distantPast, isEnglish: true,
+            calendar: .init(identifier: .gregorian))
+        let reply = try #require(
+            MeetingSummaryReply("{\"kind\":\"overview\",\"text\":\"\(name) will call the florist.\",\"refs\":[3]}"))
+        #expect(check.lines(reply).kept.isEmpty == !isKept)
+    }
+
     // MARK: Nobody told apart
 
     /// A call whose people were not told apart reads as in 0.0.2: these are the owners its code gives the same talks, right
