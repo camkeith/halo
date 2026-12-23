@@ -125,6 +125,29 @@ import Testing
         #expect(try await store.graphViewProjection(scope: all, time: .asOf(atStart)).rows.isEmpty)
     }
 
+    /// The Graph draws invitations from the refresh itself and does not ask for the stored relations, so a busy calendar
+    /// adds no page to its read.
+    @Test func storedInvitationsCostAReaderThatDoesNotAskForThemNothing() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        _ = try await c.person("Jon Reed")
+        let note = try await c.store.createNote(title: "Journal", body: "Jon Reed called.", at: c.f.start)
+        try await c.f.index()
+        try await c.refresh((0..<70).map { c.event("standup", at: 10 + Double($0) * 24, original: Double($0), "Jon Reed") })
+        func pages(_ scope: GraphEvidenceScope) async throws -> [GraphViewProjectionPage] {
+            var pages = [try await c.store.graphViewProjection(scope: scope, time: .during(nil))]
+            while let next = pages.last?.next {
+                pages.append(try await c.store.graphViewProjection(scope: scope, time: .during(nil), after: next))
+            }
+            return pages
+        }
+        let mine = try await pages(c.f.scope)
+        #expect(mine.count == 1)
+        #expect(mine.flatMap(\.rows).map(\.source.id) == [NoteGraph.noteKey(note)])
+        let all = try await pages(c.scope).flatMap(\.rows)
+        #expect(all.count == 71 && all.filter { $0.predicate == .attended }.count == 70)
+    }
+
     @Test func fullyExcludedScanReturnsAnEmptyPageWithAContinuation() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

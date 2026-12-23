@@ -47,15 +47,18 @@ extension GraphViewProjectionPage {
     ) throws -> ([GraphNeighbor], String?) {
         let scanLimit = 64
         // Limit the indexed proof scan before joining and checking eligibility. Filtering first
-        // could scan the whole table on a single read when the scope is narrow.
+        // could scan the whole table on a single read when the scope is narrow. Only proofs from the
+        // calendar are skipped first: a busy one has more of them than notes and meetings together.
+        let calendar = scope.relationScopes.contains(GraphAttendance.scope)
         let candidates = try Row.fetchAll(
             db.cachedStatement(
                 sql: """
                     SELECT proof.id AS evidence_id,e.id,e.src_key,e.dst_key,e.layer,e.type,e.status,e.scope_key,e.basis
                     FROM (
-                        SELECT id,edge_id FROM edge_evidence WHERE id>? ORDER BY id LIMIT ?
+                        SELECT id,edge_id FROM edge_evidence
+                        WHERE id>? AND (? OR episode_kind<>'calendar') ORDER BY id LIMIT ?
                     ) proof JOIN edge e ON e.id=proof.edge_id ORDER BY proof.id
-                    """), arguments: [after ?? "", scanLimit + 1])
+                    """), arguments: [after ?? "", calendar, scanLimit + 1])
         var rows: [GraphNeighbor] = []
         var scanned = after
         let mentionNames = GraphMentionValidation.ReadNames()
