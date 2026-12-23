@@ -611,7 +611,11 @@ Tab on a list item with no earlier sibling to nest under, and Shift-Tab on a top
 - **THEN** the note's text is unchanged and no Undo is registered
 
 ### Requirement: Numbered lists renumber
-When a list key adds, removes, indents or outdents an item of a numbered list that counted up by one, the later items of that list SHALL be renumbered within the same edit. A list split around body text SHALL keep its later numbers, and two halves joined again SHALL be renumbered so the second continues the first when it counted up by one.
+When a list key adds, removes, indents or outdents an item of a numbered list that counted up by one, the later items of that list SHALL be renumbered within the same edit. A list split around body text SHALL keep its later numbers, and two halves joined again SHALL be renumbered so the second continues the first when it counted up by one. Paragraphs, pictures and other blocks that an item holds SHALL NOT end its list, whether or not a blank line follows them.
+
+#### Scenario: Return after an item with a picture
+- **WHEN** the caret is at the end of "b" of `1. a`, a blank line, `   ![[Photo.png]]`, `2. b`, `3. c` and the owner presses Return, types "x", presses Return and types "y"
+- **THEN** the numbered lines read `1. a`, `2. b`, `3. x`, `4. y`, `5. c`
 
 #### Scenario: Numbers follow
 - **WHEN** the caret is at the end of the first item of `1. a`, `2. b`, `3. c` and the owner presses Return and types "x"
@@ -625,6 +629,16 @@ When a list key adds, removes, indents or outdents an item of a numbered list th
 ### Requirement: Items join the list that is there
 Where the item above already holds nested items, Tab SHALL put the item at the end of their list, at its column. A numbered item that joins a list by Tab, Shift-Tab or Numbered List SHALL go on from the item before it there, whatever lines that item holds, and a list that repeats one number SHALL go on repeating it.
 
+Where Tab, Shift-Tab, Return, Backspace or Numbered List leaves two numbered lists with the same delimiter as one, the second SHALL go on from the first if it counted up by one or repeated one number.
+
+#### Scenario: Shift-Tab above another numbered list
+- **WHEN** the caret is in "Venue" of `- Trip`, `  1. Venue`, `  2. Food`, `3. Music` and the owner presses Shift-Tab
+- **THEN** the text reads `- Trip`, `1. Venue`, `   1. Food`, `2. Music`
+
+#### Scenario: A numbered list made one item at a time
+- **WHEN** the owner chooses Numbered List on "c", then "b", then "a" of `- a`, `- b`, `- c`
+- **THEN** the text reads `1. a`, `2. b`, `3. c`
+
 #### Scenario: Tab into a list whose last item has nested items
 - **WHEN** the caret is in "d" of `1. a`, `   1. b`, `      1. c`, `2. d` and the owner presses Tab, then Return
 - **THEN** "d" reads `   2. d` and the new item reads `   3. `
@@ -634,7 +648,7 @@ Where the item above already holds nested items, Tab SHALL put the item at the e
 - **THEN** the first Tab puts "c" beside "b" and the second nests it in "b"
 
 ### Requirement: Numbers under a moved item
-The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it, beside those items and not inside the last of them. An item whose number grows a digit SHALL keep its nested lines.
+The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it, beside those items and not inside the last of them. An item whose number grows a digit SHALL keep its nested lines. A paragraph of the parent that follows the moved item SHALL nest in it too. Where Tab or Shift-Tab puts an item right under raw HTML of the same item, the edit SHALL add a blank line between them, so the item stays one.
 
 #### Scenario: Shift-Tab on a middle nested item
 - **WHEN** the caret is in "c" of `1. a`, `   1. b`, `   2. c`, `   3. d` and the owner presses Shift-Tab
