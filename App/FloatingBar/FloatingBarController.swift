@@ -551,11 +551,6 @@ enum RepeatClick {
         didSet { shadowPanel.sharingType = sharingType }
     }
 
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        super.setFrame(frameRect, display: flag)
-        shadowPanel.setFrame(FloatingBarFrame.shadowFrame(around: frame), display: flag)
-    }
-
     /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
     /// draws only the stone tint (`hostMaterial`). SwiftUI glass in this clear, borderless, never-key panel adapts to
     /// the windows behind it instead of carrying its 92 percent tint: a light bar over a dark window measured 2.60:1
@@ -610,7 +605,18 @@ enum RepeatClick {
         let frame = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
         guard frame != placedFrame || !isVisible else { return }
         placedFrame = frame
-        setFrame(frame, display: true)
+        place(at: frame)
+    }
+
+    /// Puts the bar at `frame` and its shadow around it. A move takes the child panel along; a new size does not. The
+    /// animator ends a rise that still runs (`present`), which would put the old size back. Not an override of
+    /// `setFrame`: Swift would call that on the animator itself, which has no shadow panel.
+    func place(at frame: CGRect) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            animator().setFrame(frame, display: true)
+        }
+        shadowPanel.setFrame(FloatingBarFrame.shadowFrame(around: frame), display: true)
     }
 
     func present(reduceMotion: Bool, interactive: Bool) {

@@ -63,7 +63,7 @@
                 x: backdrop.frame.minX + content.midX - model.size.width / 2,
                 y: backdrop.frame.minY + content.midY - model.size.height / 2,
                 width: model.size.width, height: model.size.height)
-            panel.setFrame(bar, display: true)
+            panel.place(at: bar)
             backdrop.addChildWindow(panel, ordered: .above)
             return backdrop
         }

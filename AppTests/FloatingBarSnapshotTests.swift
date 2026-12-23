@@ -132,9 +132,9 @@
             panel.present(reduceMotion: false, interactive: true)
             #expect(shadow.isVisible && shadow.level == panel.level)
             #expect(shadow.alphaValue == panel.alphaValue)
-            // The bar rises 2 pt as it comes in.
-            try await Task.sleep(for: .milliseconds(400))
-            #expect(isAround(), "\(shadow.frame) around \(panel.frame)")
+            // The bar rises 2 pt as it comes in, and its shadow with it.
+            let bar = FloatingBarFrame.frame(usable: usable, size: CGSize(width: 124, height: 36), avoiding: nil)
+            #expect(await eventually { panel.frame == bar && isAround() }, "\(shadow.frame) around \(panel.frame)")
 
             panel.place(model: FloatingBarModel(kind: .notice(NoticeCatalog.b1())), usableFrame: usable)
             #expect(panel.frame.width == 320 && isAround(), "\(shadow.frame) around \(panel.frame)")
@@ -147,6 +147,23 @@
             #expect(shadow.isVisible && shadow.ignoresMouseEvents)
             panel.orderOutImmediately()
             #expect(!shadow.isVisible)
+        }
+
+        /// A bar that changes its size while it still rises in keeps the new size, with its shadow around it.
+        @Test func aNewSizeDuringTheRiseStays() async throws {
+            let screen = try #require(NSScreen.main).visibleFrame
+            let usable = CGRect(x: screen.minX + 80, y: screen.midY, width: 420, height: 160)
+            let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
+            defer { panel.orderOutImmediately() }
+            let shadow = try #require(panel.childWindows?.first)
+            panel.place(model: FloatingBarModel(kind: .listening(labeled: false)), usableFrame: usable)
+            panel.present(reduceMotion: false, interactive: true)
+            let notice = FloatingBarModel(kind: .notice(NoticeCatalog.b1()))
+            panel.place(model: notice, usableFrame: usable)
+            // Longer than the rise (140 ms), which used to put the old size back.
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(panel.frame == FloatingBarFrame.frame(usable: usable, size: notice.size, avoiding: nil))
+            #expect(shadow.frame == FloatingBarFrame.shadowFrame(around: panel.frame))
         }
 
         /// DESIGN.md, Panel behavior: a click beside the bar reaches the app beneath, under the shadow too. macOS gives
