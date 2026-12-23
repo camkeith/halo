@@ -334,12 +334,14 @@ enum GraphAttendance {
         let member: String = row["id"]
         let moved = row["observed_at"] as String != stamp
         if moved || row["revision"] as String != generation {
-            let proofs = try moved ? String.fetchAll(
-                db,
-                sql: """
-                    SELECT g.evidence_id FROM graph_edge_lineage g JOIN graph_lineage l ON l.id=g.lineage_id
-                    WHERE l.primary_member=?
-                    """, arguments: [member]) : []
+            let proofs =
+                try moved
+                ? String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT g.evidence_id FROM graph_edge_lineage g JOIN graph_lineage l ON l.id=g.lineage_id
+                        WHERE l.primary_member=?
+                        """, arguments: [member]) : []
             // The day it leaves is counted again with it. The day it moves to can wait for the background pass.
             let left = try GraphActivity.buckets(db, evidence: GraphLifecycle.json(proofs))
             try db.execute(

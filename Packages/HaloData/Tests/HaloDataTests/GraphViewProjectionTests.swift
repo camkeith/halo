@@ -133,7 +133,8 @@ import Testing
         _ = try await c.person("Jon Reed")
         let note = try await c.store.createNote(title: "Journal", body: "Jon Reed called.", at: c.f.start)
         try await c.f.index()
-        try await c.refresh((0..<70).map { c.event("standup", at: 10 + Double($0) * 24, original: Double($0), "Jon Reed") })
+        try await c.refresh(
+            (0..<70).map { c.event("standup", at: 10 + Double($0) * 24, original: Double($0), "Jon Reed") })
         func pages(_ scope: GraphEvidenceScope) async throws -> [GraphViewProjectionPage] {
             var pages = [try await c.store.graphViewProjection(scope: scope, time: .during(nil))]
             while let next = pages.last?.next {

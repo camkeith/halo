@@ -171,7 +171,8 @@ import Testing
         let first = ["event Planning", "invited \(day(10))", "day \(day(10))", "read Planning", "refreshes 1"]
         #expect(
             try await stored(c)
-                == (first + ["event Quillfeather", "invited \(day(60))", "day \(day(60))", "read Quillfeather"]).sorted())
+                == (first + ["event Quillfeather", "invited \(day(60))", "day \(day(60))", "read Quillfeather"])
+                .sorted())
 
         let left: [String]
         switch way {
@@ -236,10 +237,14 @@ import Testing
         #expect(try await days() == 40)
         try await c.store.quarantineCalendarGraph(revision: c.grant.revision)
         #expect(try await c.store.advanceGraphSourceCleanup(mayProceed: { true }))
-        #expect(try await !c.written().isEmpty)
-        try await c.refresh(events)
-        #expect(try await c.rows(jon.id).count == 40)
-        #expect(try await days() == 40)
+        // The new refresh lists only what is not erased yet, so it renews and adds nothing.
+        let left = try await c.store.read { db in
+            try String.fetchSet(db, sql: "SELECT item_id FROM graph_event_series")
+        }
+        #expect(!left.isEmpty && left.count < 40)
+        try await c.refresh(events.filter { left.contains($0.itemID) })
+        #expect(try await c.rows(jon.id).count == left.count)
+        #expect(try await days() == left.count)
         #expect(try await c.store.revokeCalendarGraphAccess(revision: c.grant.revision))
         #expect(try await days() == 0)
         #expect(try await c.sound())
