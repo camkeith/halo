@@ -18,10 +18,13 @@ public struct FloatingBarView: View {
     private let pauseShortcut: String?
     private let stop: () -> Void
     private let noticeAction: (MeetingNoticeAction) -> Void
-    /// True when the host draws the material behind the bar (the live `FloatingBarPanel`). The view then draws the
-    /// stone tint as a plain fill instead of its own glass, which in that clear panel adapts to the windows behind it
-    /// and washed a light bar over a dark window out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
+    /// True when the host draws the material behind the bar and the shadow around it (the live `FloatingBarPanel`).
+    /// The view then is the bar alone, with no room around it, and draws the stone tint as a plain fill instead of its
+    /// own glass, which in that clear panel adapts to the windows behind it and washed a light bar over a dark window
+    /// out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
     private let hostMaterial: Bool
+    /// The pointer came over the bar or left it, for a host that draws the shadow (`FloatingBarShadow`).
+    private let hoverChanged: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -43,7 +46,8 @@ public struct FloatingBarView: View {
         hostMaterial: Bool = false,
         rehearsal: Bool = false,
         pauseShortcut: String? = nil,
-        hovered: Bool = false
+        hovered: Bool = false,
+        hoverChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         _hovering = State(initialValue: hovered)
         _showsControls = State(initialValue: hovered)
@@ -57,6 +61,7 @@ public struct FloatingBarView: View {
         self.stop = stop
         self.noticeAction = noticeAction
         self.hostMaterial = hostMaterial
+        self.hoverChanged = hoverChanged
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -69,12 +74,16 @@ public struct FloatingBarView: View {
     }
 
     public var body: some View {
-        GlassEffectContainer {
-            plate
-                .shadow(color: .black.opacity(hovering ? 0.16 : 0.12), radius: 1, y: 1)
-                .shadow(color: .black.opacity(hovering ? 0.26 : 0.18), radius: 10, y: 6)
+        Group {
+            if hostMaterial {
+                plate
+            } else {
+                GlassEffectContainer {
+                    plate.barShadow(hovering: hovering)
+                }
+                .padding(FloatingBarFrame.shadowMargin)
+            }
         }
-        .padding(FloatingBarFrame.shadowMargin)
         .onHover(perform: hover)
     }
 
@@ -91,6 +100,7 @@ public struct FloatingBarView: View {
             ? FloatingBarMotion.reduceMotion : inside ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut
         withAnimation(.easeOut(duration: tone)) { hovering = inside }
         withAnimation(.easeOut(duration: tone).delay(inside ? tone : 0)) { showsControls = inside }
+        hoverChanged(inside)
     }
 
     private var tint: ColorToken { hovering ? HaloTokens.Color.barTintHover : HaloTokens.Color.barTint }
@@ -341,6 +351,50 @@ public struct FloatingBarView: View {
     @ViewBuilder private var contrastEdge: some View {
         if contrast == .increased {
             shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1).allowsHitTesting(false)
+        }
+    }
+}
+
+extension View {
+    /// DESIGN.md, "Shadows have an offset": 0 1 2 at 12 percent and 0 6 20 at 18, deeper under the pointer.
+    fileprivate func barShadow(hovering: Bool) -> some View {
+        shadow(color: .black.opacity(hovering ? 0.16 : 0.12), radius: 1, y: 1)
+            .shadow(color: .black.opacity(hovering ? 0.26 : 0.18), radius: 10, y: 6)
+    }
+}
+
+/// The bar's shadow alone, for the panel around the live bar's own (`FloatingBarFrame.shadowFrame`): nothing is drawn
+/// where the bar is, so the shadow never darkens its material.
+public struct FloatingBarShadow: View {
+    private let hovering: Bool
+    private let reduceMotion: Bool
+
+    public init(hovering: Bool = false, reduceMotion: Bool = false) {
+        self.hovering = hovering
+        self.reduceMotion = reduceMotion
+    }
+
+    public var body: some View {
+        let tone =
+            reduceMotion
+            ? FloatingBarMotion.reduceMotion : hovering ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut
+        Self.bar
+            .barShadow(hovering: hovering)
+            .padding(FloatingBarFrame.shadowMargin)
+            .mask { Surround().fill(style: FillStyle(eoFill: true)) }
+            .animation(.easeOut(duration: tone), value: hovering)
+            .accessibilityHidden(true)
+    }
+
+    private static let bar = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+
+    /// The panel without the bar's own shape.
+    private struct Surround: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path(rect)
+            path.addPath(
+                bar.path(in: rect.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)))
+            return path
         }
     }
 }

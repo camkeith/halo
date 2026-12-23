@@ -471,6 +471,9 @@ enum RepeatClick {
 }
 
 /// The non-activating panel. Clicks on its buttons work; it does not take key focus from the app being dictated into.
+/// It is exactly the bar: macOS gives a panel that takes clicks its clear parts too, so the room for the shadow would
+/// swallow clicks meant for the app beneath. The shadow is a child panel that never takes the mouse; it comes, goes and
+/// moves with this one.
 @MainActor final class FloatingBarPanel: NSPanel {
     struct Display {
         var id: UInt32
@@ -494,6 +497,9 @@ enum RepeatClick {
     }
 
     private let hosting: FirstMouseHostingView<FloatingBarView>
+    private let shadowHosting = NSHostingView(rootView: FloatingBarShadow())
+    private let shadowPanel = NSPanel(
+        contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     #if DEBUG
         /// The exact callback passed to the hosted button, for testing retained actions.
         private(set) var noticeAction: (() -> Void)?
@@ -515,23 +521,39 @@ enum RepeatClick {
             rootView: FloatingBarView(
                 model: .hidden, level: level, pause: pause, hide: hide, open: open, hostMaterial: true))
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 120, height: 68),
+            contentRect: NSRect(x: 0, y: 0, width: FloatingBarFrame.narrowWidth, height: FloatingBarFrame.barHeight),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isFloatingPanel = true
-        self.level = .statusBar
+        for panel in [self, shadowPanel] {
+            panel.isFloatingPanel = true
+            panel.level = .statusBar
+            panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.animationBehavior = .none
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        }
         becomesKeyOnlyIfNeeded = true
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        animationBehavior = .none
         acceptsMouseMovedEvents = true
         sharingType = .none
         // Halo stays inactive while you dictate into another app, so the controls' tags need this to show.
         allowsToolTipsWhenApplicationIsInactive = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentView = Self.container(hosting: hosting, size: contentRect(forFrameRect: frame).size)
+        shadowPanel.ignoresMouseEvents = true
+        shadowPanel.setAccessibilityElement(false)
+        shadowPanel.contentView = shadowHosting
+        addChildWindow(shadowPanel, ordered: .below)
+    }
+
+    /// The shadow is as private on a shared screen as the bar.
+    override var sharingType: NSWindow.SharingType {
+        didSet { shadowPanel.sharingType = sharingType }
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        shadowPanel.setFrame(FloatingBarFrame.shadowFrame(around: frame), display: flag)
     }
 
     /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
@@ -545,7 +567,7 @@ enum RepeatClick {
         material.blendingMode = .behindWindow
         material.state = .active
         material.maskImage = roundedMask(radius: HaloTokens.Radius.xl)
-        material.frame = container.bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+        material.frame = container.bounds
         material.autoresizingMask = [.width, .height]
         hosting.frame = container.bounds
         hosting.autoresizingMask = [.width, .height]
@@ -577,13 +599,15 @@ enum RepeatClick {
         #endif
         hosting.rootView = FloatingBarView(
             model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
-            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut)
+            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut,
+            hoverChanged: { [weak self] hovering in
+                self?.shadowHosting.rootView = FloatingBarShadow(hovering: hovering, reduceMotion: model.reduceMotion)
+            })
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.
     func place(model: FloatingBarModel, usableFrame: CGRect) {
-        let bar = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
-        let frame = FloatingBarFrame.panelFrame(around: bar)
+        let frame = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
         guard frame != placedFrame || !isVisible else { return }
         placedFrame = frame
         setFrame(frame, display: true)
@@ -602,6 +626,7 @@ enum RepeatClick {
             fadeTo = 0
             fadeDuration = 0
             alphaValue = 0
+            shadowPanel.alphaValue = 0
             setFrame(start, display: true)
             orderFrontRegardless()
         } else {
@@ -663,11 +688,13 @@ enum RepeatClick {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         alphaValue = from
+        shadowPanel.alphaValue = from
         CATransaction.commit()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = target
+            shadowPanel.animator().alphaValue = target
             if let frame {
                 animator().setFrame(frame, display: true)
             }
@@ -678,16 +705,11 @@ enum RepeatClick {
 }
 
 /// The panel never becomes key on its own, so Pause and Hide take the first click.
-/// The shadow margin is not part of the bar: a click there goes to the app underneath.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     private var noticeTracker: NoticeHoverTracker?
     private var noticeArea: NSTrackingArea?
     private var notice: HaloNotice?
     private var onNoticeHover: ((Bool, HaloNotice) -> Void)?
-
-    private var barBounds: CGRect {
-        bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
-    }
 
     func trackNotice(_ notice: HaloNotice?, onHover: ((Bool, HaloNotice) -> Void)?) {
         if self.notice?.key != notice?.key {
@@ -712,7 +734,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     }
 
     private func updateNoticeArea() {
-        let rect = barBounds
+        let rect = bounds
         if let noticeArea, let noticeTracker, noticeArea.owner === noticeTracker, noticeArea.rect == rect { return }
         if let noticeArea { removeTrackingArea(noticeArea) }
         noticeArea = nil
@@ -730,12 +752,6 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        guard barBounds.contains(local) else { return nil }
-        return super.hitTest(point)
-    }
 }
 
 /// A queued exit or enter for a retired card cannot affect the next one.

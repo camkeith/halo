@@ -73,7 +73,7 @@
             guard let image = try await captureForCheck(window) else { return }
             let bitmap = NSBitmapImageRep(cgImage: image)
             let scale = window.backingScaleFactor
-            let bar = panel.frame.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+            let bar = panel.frame
             // Points from the bar's leading edge: the label after the dot, and the timer before the buttons.
             for (name, start, width) in [("label", 52.0, 60.0), ("timer", 166.0, 56.0)] {
                 let x = Int((bar.minX - window.frame.minX + start) * scale)
@@ -116,6 +116,80 @@
             let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
             #expect(panel.allowsToolTipsWhenApplicationIsInactive)
             #expect(panel.styleMask.contains(.nonactivatingPanel))
+        }
+
+        /// The shadow is drawn around the bar, as private as the bar on a shared screen, and never without it.
+        @Test func theShadowComesMovesAndGoesWithTheBar() async throws {
+            let screen = try #require(NSScreen.main).visibleFrame
+            let usable = CGRect(x: screen.minX + 80, y: screen.midY, width: 420, height: 160)
+            let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
+            defer { panel.orderOutImmediately() }
+            let shadow = try #require(panel.childWindows?.first)
+            #expect(shadow.ignoresMouseEvents && shadow.sharingType == .none && !shadow.isVisible)
+            func isAround() -> Bool { shadow.frame == FloatingBarFrame.shadowFrame(around: panel.frame) }
+
+            panel.place(model: FloatingBarModel(kind: .listening(labeled: false)), usableFrame: usable)
+            panel.present(reduceMotion: false, interactive: true)
+            #expect(shadow.isVisible && shadow.level == panel.level)
+            #expect(shadow.alphaValue == panel.alphaValue)
+            // The bar rises 2 pt as it comes in.
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(isAround(), "\(shadow.frame) around \(panel.frame)")
+
+            panel.place(model: FloatingBarModel(kind: .notice(NoticeCatalog.b1())), usableFrame: usable)
+            #expect(panel.frame.width == 320 && isAround(), "\(shadow.frame) around \(panel.frame)")
+
+            panel.dismiss(reduceMotion: true)
+            #expect(shadow.alphaValue == panel.alphaValue)
+            #expect(await eventually { !panel.isVisible })
+            #expect(!shadow.isVisible)
+            panel.present(reduceMotion: true, interactive: false)
+            #expect(shadow.isVisible && shadow.ignoresMouseEvents)
+            panel.orderOutImmediately()
+            #expect(!shadow.isVisible)
+        }
+
+        /// DESIGN.md, Panel behavior: a click beside the bar reaches the app beneath, under the shadow too. macOS gives
+        /// a panel that takes clicks its clear parts as well, so the clickable panel is the bar and nothing more.
+        @Test func aClickBesideTheBarReachesTheWindowBehindIt() async throws {
+            let screen = try #require(NSScreen.main).visibleFrame
+            let model = FloatingBarModel(kind: .meeting(.recording(elapsed: 754, level: -18)))
+            let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
+            panel.update(model: model, level: { -60 }, pause: {}, hide: {}, open: {})
+            // Away from the menu bar, the Dock and the live bar's own place.
+            let usable = CGRect(x: screen.minX + 80, y: screen.midY, width: 420, height: 160)
+            let bar = FloatingBarFrame.frame(usable: usable, size: model.size, avoiding: nil)
+            let field = NSPanel(
+                contentRect: bar.insetBy(dx: -40, dy: -40), styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered, defer: false)
+            field.isReleasedWhenClosed = false
+            field.hidesOnDeactivate = false
+            field.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
+            field.orderFrontRegardless()
+            panel.place(model: model, usableFrame: usable)
+            panel.present(reduceMotion: true, interactive: true)
+            defer {
+                panel.orderOutImmediately()
+                field.orderOut(nil)
+            }
+            func window(at point: CGPoint) -> Int {
+                NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+            }
+            try #require(await eventually { window(at: CGPoint(x: bar.midX, y: bar.midY)) == panel.windowNumber })
+            for x in [bar.minX + 13, bar.maxX - 13] {
+                #expect(window(at: CGPoint(x: x, y: bar.midY)) == panel.windowNumber)
+            }
+            for distance in [4, 15, 27] as [CGFloat] {
+                for point in [
+                    CGPoint(x: bar.minX - distance, y: bar.midY), CGPoint(x: bar.maxX + distance, y: bar.midY),
+                    CGPoint(x: bar.midX, y: bar.maxY + distance), CGPoint(x: bar.midX, y: bar.minY - distance),
+                    CGPoint(x: bar.minX - distance, y: bar.maxY + distance),
+                ] {
+                    #expect(
+                        window(at: point) == field.windowNumber,
+                        "\(distance) pt from the bar, at \(point.x - bar.minX), \(point.y - bar.minY)")
+                }
+            }
         }
     }
 #endif
