@@ -440,6 +440,39 @@ import Testing
         #expect(!query.searchesEveryDate && query.terms.contains { $0.text == "gutter" }, "\(question)")
     }
 
+    /// Where one day, week or month may be the next one, the query keeps the one that the question names, so that its
+    /// evidence has places among that of every date. A range or a pair names no single day.
+    @Test(
+        arguments: [
+            ("summarize the gutter plan this week", "2026-12-06", "2026-12-08"),
+            ("what is due for the gutter this month", "2026-12-01", "2026-12-08"),
+            ("is there anything about the gutter on Friday", "2026-12-04", "2026-12-05"),
+            ("do my Friday notes mention the gutter", "2026-12-04", "2026-12-05"),
+            ("who wrote the gutter plan on Friday", "2026-12-04", "2026-12-05"),
+            ("what did Jon promise about the gutter for Friday", "2026-12-04", "2026-12-05"),
+            ("is the gutter done by the meeting on Friday", "2026-12-04", "2026-12-05"),
+            ("what gutter work is due by Friday", nil, nil), ("is Jon free for the gutter Thursday or Friday", nil, nil),
+            ("who does the gutter after this week", nil, nil), ("what about the gutter on Friday", nil, nil),
+            ("the gutter except this week", nil, nil), ("the gutter", nil, nil),
+        ] as [(String, String?, String?)])
+    func aDayThatMayBeTheNextOneIsKept(question: String, start: String?, end: String?) throws {
+        let query = parse(question)
+        guard let start, let end else {
+            #expect(query.namedRange == nil && query.inNamedRange == nil, "\(question)")
+            return
+        }
+        #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+        let named = try #require(query.inNamedRange, "\(question)")
+        #expect(named.range == query.namedRange && named.terms == query.terms, "\(question)")
+        #expect(named.range?.start == calendar.startOfDay(for: day(start)), "\(question)")
+        #expect(named.range?.end == calendar.startOfDay(for: day(end)), "\(question)")
+    }
+
+    private func day(_ name: String) -> Date {
+        let parts = name.split(separator: "-").compactMap { Int($0) }
+        return date(parts[0], parts[1], parts[2])
+    }
+
     /// The same end in a question with nothing else to search for: what is still to do is not in the weeks before.
     @Test func whatIsLeftToDoByAWeekdayIsNotReadBeforeIt() {
         for question in [

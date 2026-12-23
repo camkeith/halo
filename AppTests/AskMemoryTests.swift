@@ -303,17 +303,21 @@ import Testing
         try await ask.send(
             request, origins: [AskInputSpan(0..<request.utf16.count, .dictated, dictationID: spoken)])
         #expect(ask.last?.reply?.text == "Saved to Memory as a fact.")
-        func texts() async throws -> [String] {
+        func texts(_ question: String = "Who leads Harbor?") async throws -> [String] {
             let scope = AskScope(shipped: [.dictations, .chats])
             return try await AskRetriever(store: store, tier: .gigabytes48, remembers: true).retrieve(
-                "Who leads Harbor?", scope: scope, now: .now, calendar: .current
+                question, scope: scope, now: .now, calendar: .current
             ).passages.map(\.text)
         }
         #expect(try await texts().isEmpty)
+        // Nor does the week that a question names bring it back.
+        try await store.insertDictation(
+            rawText: "Harbor opens at nine.", cleanedText: nil, bundleID: nil, createdAt: .now.addingTimeInterval(-1))
+        #expect(try await texts("What is the plan for Harbor this week?") == ["Harbor opens at nine."])
         // Without its memory, it is an ordinary message and an ordinary dictation again.
         let undo = try #require(ask.session.transcript?.memories.values.first?.undo)
         _ = try await store.undoChangeSet(id: undo, at: .now)
-        #expect(try await texts() == [request, request])
+        #expect(try await texts().filter { $0 == request } == [request, request])
     }
 
     @Test func laterRepliesKeepTheMemoriesOfEarlierOnes() async throws {

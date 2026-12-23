@@ -498,6 +498,101 @@ import Testing
         }
     }
 
+    /// Five weeks of a busy topic, with more matches than an answer has places, and one thing said on Friday and one this
+    /// week. Now is Wednesday, December 9, 2026.
+    private func busyStore() async throws -> TemporaryStore {
+        let fixture = try await TemporaryStore()
+        for number in 0..<20 {
+            try await fixture.store.insertDictation(
+                rawText: "The launch plan, part \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(11, 2 + number))
+        }
+        for (day, text) in [(4, Self.friday), (8, Self.tuesday)] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(12, day))
+        }
+        return fixture
+    }
+
+    private static let friday =
+        "Talked to the printer about the launch, the posters come a week late and cost 300 dollars more than he said."
+    private static let tuesday =
+        "The posters are late, so in the new launch plan the party moves to January 15 and the window opens without them."
+
+    /// Every date is searched when the day may be the next one, and the day that the question names keeps a place among
+    /// the first ones, because a full prompt is cut from its end.
+    @Test(arguments: [false, true]) func theDayAQuestionNamesKeepsItsPlaces(byMeaning: Bool) async throws {
+        let fixture = try await busyStore()
+        defer { fixture.remove() }
+        let concepts = ConceptEmbedder(concepts: [["launch"]])
+        if byMeaning { try await concepts.index(fixture.store) }
+        func ask(_ question: String) async throws -> AskRetriever.Result {
+            try await AskRetriever(store: fixture.store, embedder: byMeaning ? concepts : nil).retrieve(
+                question, scope: dictations, now: try at(12, 9), calendar: calendar)
+        }
+        for (question, text) in [
+            ("what changed in the launch plan this week", Self.tuesday),
+            ("summarize the launch plan this week", Self.tuesday), ("what is the launch plan this week", Self.tuesday),
+            ("what is new on the launch plan this week", Self.tuesday),
+            ("is there a new launch plan this week", Self.tuesday),
+            ("what is due for the launch this month", Self.tuesday),
+            ("is there anything about the launch on Friday", Self.friday),
+            ("are there any notes about the launch on Friday", Self.friday),
+            ("do I have any notes about the launch on Friday", Self.friday),
+            ("do I mention the launch on Friday", Self.friday),
+            ("does the note I wrote on Friday mention the launch", Self.friday),
+            ("do my Friday notes mention the launch", Self.friday),
+            ("are the launch costs the printer gave on Friday final", Self.friday),
+            ("who wrote the launch plan on Friday", Self.friday), ("what is the launch plan for Friday", Self.friday),
+        ] {
+            let result = try await ask(question)
+            #expect(result.passages.prefix(2).contains { $0.text == text }, "\(question)")
+            #expect(result.passages.count == 12 && Set(result.passages.map(\.text)).count == 12, "\(question)")
+            #expect(result.sources.map(\.number) == Array(1...12), "\(question)")
+            #expect(zip(result.sources, result.passages).allSatisfy { $0.excerpt == $1.text }, "\(question)")
+            #expect(result.evidence.items == 12, "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
+        }
+        for (question, text) in [
+            ("what was the launch plan this week", Self.tuesday),
+            ("what did the launch plan say this week", Self.tuesday),
+            ("was there anything about the launch on Friday", Self.friday),
+            ("what about the launch on Friday", Self.friday),
+        ] {
+            #expect(try await ask(question).passages.map(\.text) == [text], "\(question)")
+        }
+    }
+
+    /// A busy named day takes half the places, and the other days keep the rest: the answer may lie on either side. Notes
+    /// and dictations alike, before and after the word index holds them.
+    @Test(arguments: [false, true]) func theNamedDayAndTheOtherDaysShareThePlaces(indexed: Bool) async throws {
+        let fixture = try await busyStore()
+        defer { fixture.remove() }
+        for number in 0..<8 {
+            let text = "\(Self.friday) That was remark \(number) of a long day, with the window still open."
+            if number.isMultiple(of: 2) {
+                _ = try await fixture.store.createNote(title: "Printer \(number)", body: text, at: try at(12, 4))
+            } else {
+                try await fixture.store.insertDictation(
+                    rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(12, 4))
+            }
+        }
+        for number in 0..<8 {
+            _ = try await fixture.store.createNote(
+                title: "Launch \(number)", body: "The launch plan, note \(number).", at: try at(11, 2 + number))
+        }
+        if indexed { try await indexWordsForTests(fixture.store) }
+        for tier in [HardwareTier.essentials, .gigabytes48] {
+            let result = try await AskRetriever(store: fixture.store, tier: tier).retrieve(
+                "is there anything about the launch on Friday", scope: AskScope(shipped: [.notes, .dictations]),
+                now: try at(12, 9), calendar: calendar)
+            let places = tier == .gigabytes48 ? 16 : 12
+            let named = result.passages.filter { $0.text.hasPrefix("Talked to the printer") }
+            #expect(result.passages.count == places && named.count == places / 2, "\(tier)")
+            #expect(result.passages.prefix(4).count { $0.text.hasPrefix("Talked to the printer") } == 2, "\(tier)")
+        }
+    }
+
     /// Halo cannot tell a wrong date from a right one. When the asked days hold the word, the answer comes from them and
     /// the line names them, so the owner sees where Halo looked. Another day's words never pass for theirs.
     @Test(arguments: [false, true]) func aWrongDateThatHoldsTheWordStaysOnThatDate(byMeaning: Bool) async throws {

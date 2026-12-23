@@ -31,6 +31,8 @@ public struct AskQuery: Equatable, Sendable {
     public var beforeDay: String?
     /// The question named a longer time that Halo does not read, so no date limits the search.
     public var searchesEveryDate = false
+    /// The day, week or month that the question names, when every date is searched because it may mean the next one.
+    public var namedRange: DateInterval?
     public var includesEarlierVersions: Bool
     /// An As of request is independent of a window on when evidence was written or spoken.
     public var snapshot: Snapshot?
@@ -54,6 +56,13 @@ public struct AskQuery: Equatable, Sendable {
         query.range = nil
         query.afterDay = nil
         query.beforeDay = nil
+        return query
+    }
+    /// The question read as if `namedRange` were certain.
+    public var inNamedRange: AskQuery? {
+        guard let namedRange else { return nil }
+        var query = self
+        query.range = namedRange
         return query
     }
     /// Neither words nor a time restriction: nothing to search for.
@@ -98,7 +107,8 @@ public enum AskQueryTerms {
         // Reading one day of a longer time, or one that the words beside it change, would hide the rest.
         // So would reading the last Friday for the next one.
         let isUncertain = isUncertain(ownTime, now: now, calendar: calendar)
-        var range = found.flatMap { $0.isOpen || own.count > 1 || saysMore(ownTime) || isUncertain ? nil : $0.range }
+        let named = found.flatMap { $0.isOpen || own.count > 1 || saysMore(ownTime) ? nil : $0.range }
+        var range = isUncertain ? nil : named
         // A real range: "since Monday" is Monday until today, and "from March 8 to March 12" is one span (D12
         // follow-up). Only when every date belongs to the time, so a date in the topic stays a search term, and only
         // when the words say how far the time reaches; otherwise every date is still searched.
@@ -130,6 +140,7 @@ public enum AskQueryTerms {
         var query = AskQuery(
             terms: terms, range: range, includesEarlierVersions: includesEarlierVersions, snapshot: snapshot)
         query.searchesEveryDate = everyDate
+        if range == nil { query.namedRange = named }
         // With neither words nor a day, the library search would read nothing.
         if let range {
             if range.start > beginning { query.afterDay = day(range.start, calendar) }
@@ -437,8 +448,8 @@ public enum AskQueryTerms {
             words[date.place].first == "this" && ["week", "month"].contains(words[date.place].last)
         }
         if dates.count == 1, last.reach == .itself {
-            // A lone day is read as it stands, unless the question asks for what is ahead: "is Jon free on Friday",
-            // "is it done by the call on Friday", "what is due this week".
+            // A lone day is read as it stands, unless the question may ask for what is ahead: "is Jon free on Friday",
+            // "is it done by the call on Friday", "what is due this week". `namedRange` then keeps the day.
             return isUnfinished(last) && asksForWhatIsToCome(words)
                 || last.name == .weekday && !isPast && before.last != "from"
                     && (asksInThePresent(words) || before.contains("by"))

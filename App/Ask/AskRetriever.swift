@@ -120,20 +120,9 @@ nonisolated struct AskRetriever: Sendable {
                 moreDictations = try await appendDictations(
                     after: nil, range: dictationRange, limit: kinds.count > 1 ? passageLimit / 2 : passageLimit)
             }
-            let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
-            items.formUnion(indexed)
-            if query.snapshot == nil {
-                var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
-                    .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
-                if query.range != nil {
-                    for kind: SearchScope in [.note, .meeting] {
-                        let covered = try await store.completeRetrievalSources(
-                            kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
-                        hits.removeAll { $0.kind == kind && covered.contains($0.id) }
-                    }
-                }
-                try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
-            }
+            try await appendMatches(
+                query, scope: scope, excluding: conversationID, time: time, now: now, calendar: calendar, to: &result,
+                items: &items)
             if let dictationRange, let cursor = moreDictations {
                 moreDictations = try await appendDictations(after: cursor, range: dictationRange, limit: passageLimit)
             }
@@ -148,22 +137,15 @@ nonisolated struct AskRetriever: Sendable {
                 }
             }
             if result.evidence.dates?.unmatched != true, let vector = await vector, let space = embedder?.space {
-                func near(_ query: AskQuery, limit: Int) async throws -> [SemanticHit] {
-                    let request =
-                        indexedQuery(query, scope: scope)
-                        ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
-                    return try await store.semanticPassages(
-                        near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
-                        limit: limit
-                    ).filter { !result.remembered.isRequest($0.id) }
-                }
-                let found = try await near(query, limit: Self.searchLimit)
+                let found = try await near(
+                    vector, query: query, scope: scope, space: space, remembered: result.remembered)
                 let best = found.first?.score ?? 0
                 let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
                 // No word matches in those dates, so a much closer passage from another date may be the answer.
                 var elsewhere: [SemanticHit] = []
                 if query.range != nil, result.passages.isEmpty, !found.isEmpty {
-                    let all = try await near(query.withoutDates, limit: Self.searchLimit)
+                    let all = try await near(
+                        vector, query: query.withoutDates, scope: scope, space: space, remembered: result.remembered)
                     let closest = all.first?.score ?? best
                     elsewhere = all.filter {
                         $0.score > best + SemanticSearch.askMargin && $0.score >= closest - SemanticSearch.askMargin
@@ -193,6 +175,23 @@ nonisolated struct AskRetriever: Sendable {
                 break
             }
         }
+        // The day may be the next one, so every date was searched. The day of that name must not be lost among them.
+        if let day = asked.inNamedRange, !result.passages.isEmpty {
+            var named = Result(evidence: result.evidence, evidenceLine: "")
+            named.remembered = result.remembered
+            try await appendMatches(
+                day, scope: scope, excluding: conversationID, time: time, now: now, calendar: calendar, to: &named,
+                items: &items)
+            if let vector = await vector, let space = embedder?.space {
+                let found = try await near(
+                    vector, query: day, scope: scope, space: space, remembered: result.remembered)
+                let best = found.first?.score ?? 0
+                let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
+                if !close.isEmpty { fuse(close, query: day, time: time, now: now, into: &named) }
+            }
+            share(with: named, in: &result)
+            items = Set(result.sources.compactMap { Item(source: $0) })
+        }
         // Nothing was in the asked time either, so nothing is shown from it.
         if result.passages.isEmpty, result.evidence.dates?.unmatched == true {
             result.evidence.dates?.unmatched = false
@@ -214,6 +213,38 @@ nonisolated struct AskRetriever: Sendable {
             kinds: ordered, passages: result.evidence.passages, items: result.evidence.items,
             dates: result.evidence.dates, calendar: calendar, locale: locale)
         return result
+    }
+
+    /// The passages that hold the words of the question.
+    private func appendMatches(
+        _ query: AskQuery, scope: AskScope, excluding conversationID: String?, time: AskTimeFormat, now: Date,
+        calendar: Calendar, to result: inout Result, items: inout Set<Item>
+    ) async throws {
+        let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
+        items.formUnion(indexed)
+        guard query.snapshot == nil else { return }
+        var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+            .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
+        if query.range != nil {
+            for kind: SearchScope in [.note, .meeting] {
+                let covered = try await store.completeRetrievalSources(
+                    kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
+                hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+            }
+        }
+        try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+    }
+
+    /// The passages nearest in meaning, closest first.
+    private func near(
+        _ vector: [Float], query: AskQuery, scope: AskScope, space: EmbeddingSpace, remembered: MemoryMessages
+    ) async throws -> [SemanticHit] {
+        let request =
+            indexedQuery(query, scope: scope) ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
+        return try await store.semanticPassages(
+            near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
+            limit: Self.searchLimit
+        ).filter { !remembered.isRequest($0.id) }
     }
 
     private func search(
@@ -364,6 +395,35 @@ nonisolated struct AskRetriever: Sendable {
         for pair in asked { take(pair, limit: passageLimit - 1) }
         tokens += Self.cost(closest)
         for pair in zip(others.passages, others.sources) { take(pair, limit: passageLimit) }
+    }
+
+    /// Gives the best passages of the day that the question names every second place, up to half of them, within the same
+    /// limits. They do not stand at the end, because a prompt that is too long is cut there.
+    private func share(with day: Result, in result: inout Result) {
+        var entries = zip(result.passages, result.sources).enumerated().map { index, pair in
+            (order: Double(index), passage: pair.0, source: pair.1)
+        }
+        for (index, pair) in zip(day.passages, day.sources).prefix(passageLimit / 2).enumerated() {
+            let order = Double(index) + 0.5
+            if let same = entries.firstIndex(where: {
+                Item(source: $0.source) == Item(source: pair.1)
+                    && PassageFusion.isSamePassage($0.passage.text, pair.0.text)
+            }) {
+                entries[same].order = min(entries[same].order, order)
+            } else {
+                entries.append((order, pair.0, pair.1))
+            }
+        }
+        var tokens = max(result.passages.reduce(0) { $0 + Self.cost($1) }, indexedTokens)
+        result.labels.merge(day.labels) { .highest([$0, $1]) }
+        (result.passages, result.sources) = ([], [])
+        for var entry in entries.sorted(by: { $0.order < $1.order })
+        where result.passages.count < passageLimit && Self.cost(entry.passage) <= tokens {
+            tokens -= Self.cost(entry.passage)
+            entry.source.number = result.passages.count + 1
+            result.passages.append(entry.passage)
+            result.sources.append(entry.source)
+        }
     }
 
     /// When a passage was written or said, as the prompt names it.
