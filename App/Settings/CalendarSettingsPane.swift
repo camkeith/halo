@@ -99,8 +99,11 @@ struct CalendarSettingsPane: View {
     }
 
     private func timeRow(_ label: String, _ key: WritableKeyPath<CalendarSettings, Int>) -> some View {
-        LabeledContent(label) {
+        LabeledContent {
             WallClockTimeField(label, minutes: binding(key)).fixedSize()
+        } label: {
+            // A grouped form lines up the tops, so the label is as tall as the field.
+            Text(label).frame(minHeight: DatePickerLayout.timeRowHeight)
         }
     }
 
