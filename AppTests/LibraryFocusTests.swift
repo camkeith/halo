@@ -54,15 +54,15 @@ import Testing
         if window.firstResponder !== previous { Issue.record("\(responderReport(window))") }
     }
 
-    /// Command-K again while the closed palette still fades: a new, empty palette with the keyboard. SwiftUI used to bring
-    /// the old one back, which had already asked for the keyboard once, so typing went nowhere.
+    /// Command-K again at once, and again while the closed palette still fades: a new, empty palette with the keyboard.
+    /// SwiftUI used to keep the old one, which had already asked for the keyboard once, so typing went nowhere.
     @Test func paletteOpenedAgainAtOnceTakesTheKeyboard() async throws {
         let (controller, model) = makeController()
         defer { controller.window.close() }
         try await settle(controller)
         let window = controller.window
         let list = try #require(collectionTable(in: window))
-        for _ in 0..<4 {
+        for round in 0..<4 {
             #expect(window.makeFirstResponder(list))
             controller.showCommandPalette(nil)
             try await waitUntil { overlayFieldIsEditing(window) }
@@ -71,6 +71,8 @@ import Testing
             try await waitUntil { editedField(window)?.stringValue == "g" }
             window.sendEvent(Key.escape.event(in: window))
             try await waitUntil { model.state.overlay == nil }
+            // The fade takes 140 ms.
+            if !round.isMultiple(of: 2) { try await Task.sleep(for: .milliseconds(50)) }
         }
     }
 
