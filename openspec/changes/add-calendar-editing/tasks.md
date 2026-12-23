@@ -30,7 +30,8 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - whether a new event gets a default alert;
   - whether an event's identifier changes when its calendar changes;
   - whether a changed occurrence keeps its series' `calendarItemIdentifier` and external identifier (D8's series removal matches on them);
-  - whether each kind of event the editor makes can be found, undone, deleted and made again through `CalendarStore`, and whether a repeat that ends on a day has its event on that day (design L15, L18).
+  - whether each kind of event the editor makes can be found, undone, deleted and made again through `CalendarStore`, and whether a repeat that ends on a day has its event on that day (design L15, L18);
+  - whether the later part of a series moved with "All Future Events" can be found, changed and deleted, and its first day too (case (i) in design.md).
 
   Verify: a person runs it (P1) and the builder records the answers in `design.md` under "Probe results". If the exception is lost, the first-occurrence case in D10 becomes "can't be undone". Building does not wait for the answers. Without them slice 1 merges switched off: one constant, `CalendarEditing.isAvailable = false`, hides New Event, Delete and the Settings switch, and the Privacy Policy and Terms keep the old sentences. The answers, the constant and the legal text then go in together.
 
@@ -74,7 +75,7 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - Save is disabled while the end is before the start, with the line "The event ends before it starts."
   - Field style follows the composer rule: no outlines, soft rounded hover fill, the graphite focus ring only for keyboard focus.
 
-  State: built as a sheet (design L7) with `CalendarEventEditorModel`; `CalendarEventEditorTests` covers the model. Return, Command-Return and Escape are tested; the row order has no test.
+  State: built as a sheet (design L7) with `CalendarEventEditorModel`; `CalendarEventEditorTests` covers the model. Return, Command-Return, Escape and Tab in the title are tested; the row order has no test, because SwiftUI shows its accessibility tree only to a trusted client.
 
   Verify: `CalendarEventEditorTests`: row order, Ends follows Starts, the label for iCloud, Google and local accounts, the disabled Save, Return saves and Escape cancels, an invalid URL keeps the text and shows "That link doesn't look right."
 - [ ] 1.11 Open it through `CalendarPopoverController`: add `showEditor(beside:model:)` next to the event popover, with the outside click and keyboard rules from D5 and the nested date popover rule (add-date-picker D6). `CalendarSection.editor` owns the model; `dismissGridPopovers()` hides the popover and keeps it. Draw the draft block with the key from D6 through `pending`. Verify: `CalendarEditorPopoverTests`: an outside click with no changes closes, with changes does not, Tab moves through the text fields, covering the window and uncovering it brings the editor back with its text, a sheet that is cancelled brings it back, leaving Calendar and returning brings it back, closing the window ends it, Escape in the date popover closes only that, the draft block appears and disappears with the editor, focus returns to the grid.
@@ -164,18 +165,18 @@ Useful alone: most events can be added without touching a date field.
 
   State: built; the rows are bound and the items exist only when `CalendarEditing.isAvailable`.
 
-  State: built; `CalendarSectionEditingTests` covers one write for four presses, VoiceOver and presses that cancel out.
+  State: built; `CalendarSectionEditingTests` covers one write for four presses, VoiceOver and presses that cancel out, `CalendarUndoOrderTests` Undo, Redo and Delete before the save.
 
   State: built; no test of its own.
 
-  State: built; the model and Return are tested, Tab is not.
+  State: built; the model, Return and Tab are tested.
 
 ## Checks a person must do
 
 Use a signed build and a throwaway iCloud calendar named "Halo Sync Test". Never test on real events. Delete the calendar afterwards.
 
-- [ ] P1 (slice 1, before editing is switched on) Run the probe of 1.1: `open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloCalendarWriteProbe /tmp/halo-calendar-probe.json`.
-- [ ] P2 (slice 1) Add, delete, undo and redo in Halo. Apple's Calendar on the Mac and on an iPhone show the same. Delete and quit at once: the event is gone in Calendar.
+- [ ] P1 (slice 1, before editing is switched on) Run the probe of 1.1 with "Halo Sync Test" in an account you use, not "On My Mac": `open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloCalendarWriteProbe /tmp/halo-calendar-probe.json`.
+- [ ] P2 (slice 1) Add, delete, undo and redo in Halo. Apple's Calendar on the Mac and on an iPhone show the same. Delete and quit at once: the event is gone in Calendar. An all-day event that repeats every day until a day has its last event on that day on the iPhone too.
 - [ ] P3 (slice 1) A Mac that granted Calendar to an older Halo is not asked by macOS again, and Halo shows its own sheet before the first change.
 - [ ] P4 (slice 2) Edit one occurrence, then all future ones, of a weekly event; compare with Calendar. Edit the same event on the iPhone while Halo's editor is open: Halo reports it.
 - [ ] P5 (slice 2) With test addresses the owner supplies only: change and delete an event with a guest on iCloud and on Google. Record whether the guest was told.

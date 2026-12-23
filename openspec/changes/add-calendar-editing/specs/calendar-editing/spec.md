@@ -97,6 +97,14 @@ Every change except a split series SHALL be undoable from its toast and from Edi
 - **WHEN** the person drags an event an hour later, undoes and redoes
 - **THEN** the event is at the old time and then at the new time, with one menu step each
 
+#### Scenario: Undo right after a change
+- **WHEN** the person adds "Lunch", presses ⌃⌥↓ and chooses Undo before the move is saved, or while it is
+- **THEN** the event is where it was before the press, and "Lunch" is still in the calendar
+
+#### Scenario: Undo an added series that Halo shortened
+- **WHEN** the person adds a daily event, deletes All Future Events from its third day and then chooses Undo
+- **THEN** the first two days go too, and nothing says that another app changed the event
+
 ### Requirement: Protected events
 Events on read-only calendars, birthdays, holidays, Siri suggestions, invitations and Halo's own items SHALL offer no Edit, Delete, drag or resize.
 
@@ -137,6 +145,10 @@ Halo SHALL show the date and time it read in a new event's title and SHALL apply
 - **WHEN** the person types "Prep for Monday" and presses Tab
 - **THEN** nothing was offered and the title is unchanged
 
+#### Scenario: A day and a time joined by a dash
+- **WHEN** the person types "Dentist Jan 5 - 2pm"
+- **THEN** Halo offers January 5, 2:00 PM to 3:00 PM
+
 ### Requirement: Keyboard and VoiceOver
 Delete, ⌘D and ⌃⌥ arrows SHALL delete, duplicate and nudge the selected event. Nudges in quick succession SHALL be one write and one Undo step. While VoiceOver runs, the ⌃⌥ chords SHALL do nothing and each changeable block SHALL offer Edit, Delete and the moves as actions.
 
@@ -147,6 +159,10 @@ Delete, ⌘D and ⌃⌥ arrows SHALL delete, duplicate and nudge the selected ev
 #### Scenario: Another event
 - **WHEN** the person nudges one event, selects another and presses ⌃⌥↓ at once
 - **THEN** each event moves 15 minutes
+
+#### Scenario: New event after a nudge
+- **WHEN** the person nudges a repeating event and presses ⌥⇧⌘N at once
+- **THEN** the question about the repeating event comes first, and the new event opens after the answer
 
 ### Requirement: Event text stays out of the library, toasts and logs
 Halo SHALL NOT store event details it writes in its library, and SHALL NOT put titles, places, notes, links or names in a toast or a log line.

@@ -285,8 +285,14 @@ same constant. No drag on the grid (slice 3) is built.
 **L17. Arrow presses belong to one event.** A press goes to the selected event, or for VoiceOver to the block it is on.
 When presses on another event still wait, they are saved first, with their question. Delete drops the waiting presses
 of its event and deletes it where the calendar has it. A delete chosen while a write on that event is under way follows
-that write, so the write cannot draw the event again or put its toast over the delete's. Edit and Duplicate save the
-waiting presses first, because the editor compares with what it opened on; Cancel in that question opens nothing.
+that write, so the write cannot draw the event again or put its toast over the delete's. New Event, Edit, Duplicate and
+Delete save the waiting presses of any event first, with their question, which would otherwise come up over the editor.
+Edit and Duplicate compare with what they opened on, so Cancel in a question about the same event opens nothing.
+
+The presses have their own step in Edit > Undo from the first one that moves the event. Until they are saved, Undo takes
+the block back, writes nothing and leaves nothing to redo. The save goes on with the same step, so it keeps its place
+among the others; presses that end without a change take it out. The first press also ends the toast on screen, whose
+Undo belongs to the change before it.
 
 **L18. A repeat ends at the last second of the day that was picked.** EventKit takes the end as the moment after which
 nothing repeats, so midnight at the start of that day would leave the day out. For an all-day or floating event the end
@@ -300,6 +306,11 @@ delete's step before the next event would otherwise leave an empty one in the me
 undo also takes the earlier steps on that event, or on the rest of the series removed with it: they have nothing left to
 act on.
 
+Every change has its step from the moment it is drawn, not from the moment it is written. Command-Z during a write takes
+back that change and not the one before it: the inverse is written right after it, and no toast offers Undo a second time.
+When the account refuses the write, the step goes, and an Undo or Redo of it that was already pressed writes nothing. A
+delete that waits keeps its event hidden also when an earlier write on it ends.
+
 **L21. What a typed title offers.** An "am" or "pm" at the end of a range counts for its start too, unless the other half
 of the day is nearer: "6-7am" starts at 6 AM, "11-1pm" at 11 AM. Nothing is offered when the title still needs the date:
 after "for", "to", "until", "by", "every" and the like, as in "Prep for Monday" or "Trip Dec 20 to Dec 24". Spans of days
@@ -310,11 +321,21 @@ alone names no day, so "Lunch with May" is a title.
 **L22. Known gap: an event made again has no map place and no alert Halo cannot describe.** `CalendarEventDraft` carries
 neither, so Undo after a delete was written (L11) loses both. Undo inside the 10 seconds loses nothing.
 
+**L23. The end of a repeat is not compared before a delete.** "All Future Events" from a later day ends the events before
+it. Undo of the added series, or a delete of one of its first days that still waits, would then say that the event
+changed in another app. Any other change of the repeat still stops the delete.
+
 ## Probe results
 
 Not yet run. `-HaloCalendarWriteProbe <absolute file>` is built (1.1) and `CalendarEditing.isAvailable` stays false
 until a person has run it on a throwaway calendar named "Halo Sync Test" (P1). The answers belong here, under the
-letters of task 1.1, with (h) from L15.
+letters of task 1.1, with (h) from L15 and (i): "All Future Events" from the second of four days, where the later part has
+to be found and changed again, and the first day deleted. (i) should read `occurrences` "4 of 4",
+`laterReadsBackDifferently` "none", `leftOfLater` and `leftAfterDelete` 0. `laterIsANewItem` is not a condition.
+
+What the code cannot answer is how a server reads what was saved, first of all the end of an all-day repeat, stored as
+11:59:59 PM local time (L18). So the throwaway calendar belongs to an account the lead uses, such as iCloud, not to
+"On My Mac", and P2 looks at an all-day event that repeats until a day on another device.
 
 ## The legal text, ready to apply with the constant (L1)
 
