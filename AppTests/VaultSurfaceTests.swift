@@ -148,6 +148,36 @@ import Testing
         await store.close()
     }
 
+    /// New Folder's own sheet can still be leaving when Halo asks for the key. The key's sheet waits for it; it used to
+    /// give up, and the folder was never made.
+    @Test func theRecoverySheetWaitsForTheSheetThatLeaves() async throws {
+        let fixture = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = LocalStore(root: fixture.library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
+        try await store.open()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let leaving = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        leaving.isReleasedWhenClosed = false
+        Task { _ = await window.beginSheet(leaving) }
+        try await waitUntil { window.attachedSheet === leaving }
+        let recovery = VaultRecovery(store: store)
+        let verified = Task { await recovery.verify(in: window, locked: false) }
+        try await Task.sleep(for: .milliseconds(150))
+        window.endSheet(leaving)
+        try await waitUntil { window.attachedSheet?.title == "Verify Recovery Key" }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        let answer = await verified.value
+        #expect(!answer)
+        await store.close()
+    }
+
     /// Cancelling a review drops the whole batch, writes nothing, and leaves the section ready to import again.
     @Test func cancellingAReviewLeavesNoSourceAndCanStartAgain() async throws {
         let fixture = try Self.scratch()
@@ -229,6 +259,40 @@ import Testing
         await settled.value
         #expect(coordinator.preview?.mayDuplicate == false)
         await store.close()
+    }
+
+    /// The buttons of the first Home offer open what they name. The question still counted as the window's sheet while its
+    /// answer ran, so these two opened nothing, and the offer never comes back.
+    @Test(arguments: ["Import Markdown Notes…", "Bring in Apple Notes…"])
+    func homesOfferOpensWhatItNames(title: String) async throws {
+        let fixture = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = LocalStore(root: fixture.library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
+        let app = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        app.configureLibrary(
+            service: NoReplies(), tier: .essentials, defaults: LibraryTestStore.defaults(), makeStore: { store })
+        await app.openStore()
+        let home = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        home.representedObject = LibrarySection.home.rawValue
+        app.showLibrarySection(home)
+        let window = try #require(app.mainWindowController?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+        try await waitUntil {
+            if window.attachedSheet == nil, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+            return window.attachedSheet != nil
+        }
+        let offer = try #require(window.attachedSheet)
+        try #require(Self.buttons(in: offer.contentView).first { $0.title == title }).performClick(nil)
+        try await waitUntil { window.attachedSheet.map { $0 !== offer } == true }
+        let next = try #require(window.attachedSheet)
+        #expect(next.frame.width >= 200 && next.frame.height >= 100, "\(next.frame)")
+        #expect((next is NSOpenPanel) == (title == "Import Markdown Notes…"))
+        if let panel = next as? NSOpenPanel { panel.cancel(nil) } else { window.endSheet(next, returnCode: .cancel) }
+        try await waitUntil { window.attachedSheet == nil }
     }
 
     /// D5 and O1: the first Home offer can be skipped and does not come back, and the next Notes write asks for the

@@ -19,6 +19,8 @@ enum TermsAssentPresenter {
         sheet.titleVisibility = .hidden
         sheet.titlebarAppearsTransparent = true
         sheet.isReleasedWhenClosed = false
+        // AppKit refuses to quit while a sheet is open, without asking the app, so Quit did nothing.
+        sheet.preventsApplicationTerminationWhenModal = false
         let root = TermsAssentSheet(openTerms: openTerms, openPrivacy: openPrivacy, agree: agree, quit: quit)
         let host = NSHostingController(rootView: root)
         host.sizingOptions = []

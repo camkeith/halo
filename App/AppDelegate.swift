@@ -637,7 +637,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         offer.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         offer.beginSheetModal(for: window) { answer in
             let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            if actions.indices.contains(index) { actions[index]() }
+            guard actions.indices.contains(index) else { return }
+            // AppKit still counts the question as the window's sheet here, and these actions open the next one.
+            Task { @MainActor in actions[index]() }
         }
     }
 

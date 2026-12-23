@@ -241,9 +241,45 @@ import Testing
         #expect(try diskPaths(temp: FileManager.default.temporaryDirectory, store: fixture.root) == before)
     }
 
-    private static func png() -> Data {
+    /// The file fills the window under its row of buttons, and the window stays on the screen, however large a photo is.
+    @Test(arguments: ["pdf", "text", "photo", "icon"]) func aFileFillsItsWindow(kind: String) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let window = NSWindow(
+            contentRect: NSRect(x: 300, y: 250, width: 900, height: 600), styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let card = NSButton(title: "Card", target: nil, action: nil)
+        window.contentView?.addSubview(card)
+        window.makeKeyAndOrderFront(nil)
+        let preview = AttachmentPreviewController(store: fixture.store)
+        defer { preview.close() }
+        let (data, code): (Data, String) =
+            switch kind {
+            case "pdf": (Self.pdf(pages: 1), "pdf")
+            case "photo": (Self.png(width: 4032, height: 3024), "image")
+            case "icon": (Self.png(width: 64, height: 48), "image")
+            default: (Data("Jon asked for the pricing slide first.".utf8), "text")
+            }
+        preview.show([.init(source: .memory(data), name: "File", kind: code)], at: 0, from: card)
+        try await waitUntil("the preview") { preview.showing != .none && window.childWindows?.isEmpty == false }
+        let panel = try #require(window.childWindows?.first)
+        let content = try #require(panel.contentView)
+        content.layoutSubtreeIfNeeded()
+        let file = try #require(
+            content.subviews.first {
+                !$0.isHidden && ($0 is PDFView || $0 is NSImageView || $0 is NSScrollView)
+            })
+        #expect(file.frame.width >= 500 && file.frame.height >= 500, "\(kind) \(file.frame)")
+        #expect(content.frame.size.height < 700, "\(kind) \(content.frame)")
+        let screen = try #require(panel.screen).frame
+        #expect(screen.contains(panel.frame), "\(kind) \(panel.frame) on \(screen)")
+    }
+
+    private static func png(width: Int = 8, height: Int = 8) -> Data {
         let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
         return rep?.representation(using: .png, properties: [:]) ?? Data()
     }

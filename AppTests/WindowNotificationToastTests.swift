@@ -7,6 +7,21 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite struct WindowNotificationToastTests {
+    /// In a display's top row the pointer stands at its `maxY`, and no display was found: the notice, the question
+    /// whether to record a call among them, was dropped.
+    @Test func aNoticeFindsItsDisplayFromEveryEdge() throws {
+        for screen in NSScreen.screens {
+            let frame = screen.frame
+            for point in [
+                CGPoint(x: frame.midX, y: frame.maxY), CGPoint(x: frame.minX, y: frame.maxY),
+                CGPoint(x: frame.midX, y: frame.midY), CGPoint(x: frame.maxX - 1, y: frame.minY + 1),
+            ] {
+                #expect(BackgroundNotificationToast.screen(under: point)?.frame == frame, "\(point) on \(frame)")
+            }
+        }
+        #expect(BackgroundNotificationToast.screen(under: CGPoint(x: -90_000, y: -90_000)) != nil)
+    }
+
     @Test(arguments: [101, 202, nil] as [pid_t?])
     func pasteChecksItsRenderedTargetAtDispatch(frontmostAtDispatch: pid_t?) throws {
         let window = MainWindowController.makeWindow()

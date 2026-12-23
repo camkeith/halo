@@ -6,9 +6,14 @@ import SwiftUI
 @MainActor final class BackgroundNotificationToast {
     private var panel: ToastPanel?
 
+    /// The display under the pointer. In the top row the pointer stands at the display's `maxY`, which `CGRect.contains`
+    /// leaves out: a notice that came then was never shown.
+    static func screen(under pointer: CGPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
+    }
+
     @discardableResult func show(_ toast: NotificationToast, id: UUID) -> Bool {
-        let pointer = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) else {
+        guard let screen = Self.screen(under: NSEvent.mouseLocation) else {
             dismiss()
             return false
         }

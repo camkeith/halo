@@ -217,6 +217,13 @@ final class AttachmentPreviewController: NSObject, NSWindowDelegate {
         let content = NSView()
         let controls = NSStackView(views: [previous, position, next, editButton])
         controls.spacing = 12
+        // Else the row of buttons takes the window's height and the file none, and a picture gives the window its own
+        // size in points.
+        controls.setHuggingPriority(.required, for: .vertical)
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            image.setContentCompressionResistancePriority(.fittingSizeCompression, for: axis)
+            image.setContentHuggingPriority(.fittingSizeCompression, for: axis)
+        }
         pdf.autoScales = true
         image.imageScaling = .scaleProportionallyUpOrDown
         status.alignment = .center

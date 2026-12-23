@@ -40,6 +40,8 @@ final class VaultRecovery {
     private func present(in parent: NSWindow, locked: Bool) async -> Bool {
         await refresh()
         if canWriteNotes { return true }
+        // The sheet that led here may still be leaving, and a window shows one sheet at a time.
+        for _ in 0..<80 where parent.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(25)) }
         guard parent.isVisible, parent.attachedSheet == nil, locked || status != .locked else { return false }
 
         let sheet = NSWindow(
