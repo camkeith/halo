@@ -132,10 +132,13 @@
             panel.present(reduceMotion: false, interactive: true)
             #expect(shadow.isVisible && shadow.level == panel.level)
             // The window server's own answer: the property reads `.none` here also for a panel that may be captured.
-            for window in [panel, shadow] {
+            func sharingState(_ window: NSWindow) -> Int? {
                 let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window.windowNumber))
-                let state = (list as? [[String: Any]])?.first?[kCGWindowSharingState as String] as? Int
-                #expect(state == Int(NSWindow.SharingType.none.rawValue))
+                return (list as? [[String: Any]])?.first?[kCGWindowSharingState as String] as? Int
+            }
+            for window in [panel, shadow] {
+                try #require(await eventually { sharingState(window) != nil })
+                #expect(sharingState(window) == Int(NSWindow.SharingType.none.rawValue))
             }
             #expect(NSApp.accessibilityWindows()?.contains { ($0 as? NSWindow) === shadow } == false)
             #expect(shadow.alphaValue == panel.alphaValue)
