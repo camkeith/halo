@@ -79,7 +79,7 @@ import Testing
         #expect(appName.hasPrefix("Stu"))
         #expect(appName.hasSuffix("7"))
         #expect(appName.contains("\u{2026}"))
-        #expect(Self.width(appName, Self.titleFont) <= 90)
+        #expect(Self.width(appName, Self.titleFont) <= 176)
         #expect(deviceName.hasPrefix("MicX"))
         #expect(deviceName.hasSuffix("9"))
         #expect(deviceName.contains("\u{2026}"))
@@ -104,6 +104,20 @@ import Testing
             #expect(Self.width(action.caption, Self.captionFont) <= Self.barColumn)
             #expect(action.caption.contains("\u{2026}"))
             #expect(action.verb == "Paste into \(app)")
+        }
+    }
+
+    /// Everyday names are never cut, in the title or in the caption.
+    @Test(arguments: ["Microsoft Word", "Microsoft Outlook", "Microsoft Teams", "Google Chrome", "Visual Studio Code"])
+    func commonAppNamesAreWhole(app: String) throws {
+        let d1 = NoticeCatalog.d1(app: app)
+        let d5 = NoticeCatalog.d5(app: app)
+        #expect(d1.title == "Couldn't type into \(app).")
+        #expect(d5.title == "Halo can't type into \(app).")
+        #expect(try #require(d1.action).caption == "Paste into \(app)")
+        for notice in [d1, d5] {
+            #expect(Self.width(notice.title, Self.titleFont) <= Self.notchColumn)
+            #expect(FloatingBarFrame.noticeLines(for: notice).title <= 2)
         }
     }
 

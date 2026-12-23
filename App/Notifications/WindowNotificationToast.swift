@@ -16,6 +16,17 @@ import SwiftUI
 
     let toastPresentation = Presentation()
     var appearanceObservation: NSKeyValueObservation?
+    /// The window opens with no text being edited. AppKit gives a window's first focus to its first field, which in a note
+    /// is the title with its text selected, where a stray key would replace it.
+    var opensWithoutEditing = false
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let unfocused = firstResponder === self
+        super.makeKeyAndOrderFront(sender)
+        if opensWithoutEditing, unfocused, (firstResponder as? NSTextView)?.isFieldEditor == true {
+            makeFirstResponder(nil)
+        }
+    }
 
     func contentWithToast<Content: View>(_ content: Content, isSelected: @escaping () -> Bool = { true }) -> some View {
         ToastWindowContent(content: content, presentation: toastPresentation, isSelected: isSelected)

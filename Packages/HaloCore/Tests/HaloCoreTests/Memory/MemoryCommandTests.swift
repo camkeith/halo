@@ -35,13 +35,13 @@ import Testing
     }
 
     @Test(arguments: [
-        ("Can you remember I'm vegetarian?", "I'm vegetarian?"),
+        ("Can you remember I'm vegetarian?", "I'm vegetarian"),
         (
             "I moved to the second floor, maybe keep that in mind. Where is the nearest printer?",
             "I moved to the second floor"
         ),
         ("Don\u{2019}t forget that the keys are with the neighbor.", "the keys are with the neighbor."),
-        ("Could you make a note that Jon prefers mornings?", "Jon prefers mornings?"),
+        ("Could you make a note that Jon prefers mornings??", "Jon prefers mornings"),
         ("Keep in mind that I never eat before noon.", "I never eat before noon."),
         ("For future reference, my locker is number 18.", "my locker is number 18."),
         ("You should know that I changed teams last week.", "I changed teams last week."),

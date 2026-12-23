@@ -220,7 +220,7 @@ import SwiftUI
     // MARK: Access
 
     var showsCalendarAccessPrompt: Bool {
-        model.service.access == .notDetermined && !dismissedAccessPrompt
+        model.service.hasCheckedAccess && model.service.access == .notDetermined && !dismissedAccessPrompt
     }
 
     var offersCalendarAccessRecovery: Bool {
@@ -261,9 +261,14 @@ import SwiftUI
     }
 
     /// The period title; in Day and Week it follows the strip live (D27).
-    var title: String {
-        CalendarHeaderText.title(
-            view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar)
+    var title: String { titles[0] }
+
+    /// The title in each form, the whole one first, for a header with less room.
+    var titles: [String] {
+        CalendarHeaderText.TitleForm.allCases.map {
+            CalendarHeaderText.title(
+                view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar, form: $0)
+        }
     }
 
     /// The events the period shows, for the toolbar subtitle (D3).
@@ -285,7 +290,7 @@ import SwiftUI
     /// Empty until the period has been read, so "No events" is never shown for a calendar Halo has not looked at.
     var subtitle: String {
         let count = periodEventCount
-        guard count > 0 || model.service.hasRead(model.period.interval) else { return "" }
+        guard count > 0 || model.hasReadPeriod else { return "" }
         return CalendarHeaderText.subtitle(count: count, view: model.period.view)
     }
 
@@ -297,6 +302,10 @@ import SwiftUI
     }
 
     var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
+
+    var hiddenShortLabel: String {
+        CalendarHeaderText.hiddenShort(calendars: hiddenCalendarCount, kinds: hiddenKinds)
+    }
 
     /// Keep the opening set of rows while the popover is up. Their check states and the count remain live.
     var hiddenListRows: HiddenListRows?

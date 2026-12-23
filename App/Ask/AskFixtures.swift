@@ -837,7 +837,7 @@
             -> NSWindow
         {
             let origins = [AskInputSpan(0..<(typed ?? text.utf16.count), .typed)]
-            let version = AskVersion(
+            var version = AskVersion(
                 turnID: "fixture", ordinal: 1, text: text, origins: origins, sentAt: .distantPast,
                 lookIn: AskScope(shipped: []))
             let message = AskInput(text, origins: origins)
@@ -849,6 +849,7 @@
                 case .card: AskMemory.needsSave
                 case .refuse: AskMemory.refused
                 }
+            version.reply = AskReply(text: line, state: .done, startedAt: .distantPast)
             let answer =
                 plan.isWholeMessage
                 ? reply([.paragraph([.text(line)])], result: .noModel, line: "No model was used")

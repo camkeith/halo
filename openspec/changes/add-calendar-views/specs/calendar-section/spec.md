@@ -62,6 +62,10 @@ A pinned header SHALL show, in order: the previous chevron, Today and the next c
 - **WHEN** the user steps from September to December in Month
 - **THEN** the chevrons and Today stay at the same position while the title's width changes
 
+#### Scenario: Small window
+- **WHEN** the week of November 29 to December 5, 2026 shows with one calendar hidden in a column too narrow for the whole header
+- **THEN** the hidden button reads "1 hidden", the title "Nov 29 to Dec 5, 2026" or "Nov 29 to Dec 5", and in the smallest window the segments are a menu, while the previous chevron and the views stay inside the column and the tooltips and VoiceOver keep the whole title and label
+
 #### Scenario: Hidden button
 - **WHEN** the user unchecks two calendars
 - **THEN** the header shows "2 calendars hidden", and with none hidden the button is absent

@@ -94,7 +94,7 @@ public struct MemoryForgetSearchingView: View {
         }
         .padding(HaloTokens.Spacing.xl2)
         .frame(width: 480)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .haloSheetBackground()
     }
 }
 
@@ -193,7 +193,7 @@ public struct MemoryForgetSheet: View {
         .interactiveDismissDisabled(isBusy)
         .padding(HaloTokens.Spacing.xl2)
         .frame(width: 480)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .haloSheetBackground()
         .onChange(of: state.problem) { _, problem in
             if let problem { AccessibilityNotification.Announcement(problem).post() }
         }
@@ -273,7 +273,7 @@ public struct MemoryForgetSheet: View {
         }
         .padding(.horizontal, HaloTokens.Spacing.md)
         .padding(.vertical, HaloTokens.Spacing.sm)
-        .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
+        .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
     }
 
     private func text(_ text: String, ink: ColorToken = HaloTokens.Color.ink) -> some View {

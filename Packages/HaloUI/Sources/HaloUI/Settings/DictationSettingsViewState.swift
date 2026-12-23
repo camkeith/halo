@@ -626,7 +626,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let showLatencyTitle = "Show the latency after each dictation"
     public static let showLastDictationTitle = "Show last dictation in the notch"
     public static let showRecentTitle = "Show recent dictations in the notch"
-    public static let showRecentOffLine = "Turn on Keep dictations in Privacy"
+    public static let showRecentOffLine = "Turn on Keep dictations in Privacy."
 
     /// Hide While Presenting's footer: screen sharing can capture the notch (or the bar), and the chord that hides
     /// Halo.

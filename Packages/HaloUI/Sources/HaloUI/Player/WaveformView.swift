@@ -219,6 +219,12 @@ import QuartzCore
         return path
     }
 
+    /// 3 pt after its tick, or earlier where the label would run more than 8 pt past the wave's end.
+    private static func labelX(of label: String, at tick: CGFloat, in width: CGFloat) -> CGFloat {
+        let ink = (label as NSString).size(withAttributes: [.font: PlayerFonts.monoFont]).width
+        return max(0, min(tick + 3, width + 8 - ink))
+    }
+
     private func drawRuler(width: CGFloat) {
         for label in labelLayers { label.removeFromSuperlayer() }
         labelLayers = []
@@ -235,8 +241,8 @@ import QuartzCore
             text.fontSize = 11
             text.contentsScale = scale
             text.alignmentMode = .left
-            let x = min(max(CGFloat(tick.x) + 3, 0), width - 40)
-            text.frame = CGRect(x: x, y: top + 1, width: 44, height: 14)
+            text.frame = CGRect(
+                x: Self.labelX(of: label, at: CGFloat(tick.x), in: width), y: top + 1, width: 56, height: 14)
             contentLayer.addSublayer(text)
             labelLayers.append(text)
         }
@@ -270,7 +276,9 @@ import QuartzCore
         if segments.isEmpty { path.addRect(CGRect(x: 0, y: top, width: width, height: 1)) }
         guard duration > 0 else { return path }
         for tick in source?.rulerTicks(width: Double(width)) ?? [] {
-            let height: CGFloat = tick.isMajor ? 6 : 4
+            // A tick before its label runs beside all of it: at 6 pt it read as an apostrophe before the digits.
+            let isBefore = tick.label.map { Self.labelX(of: $0, at: CGFloat(tick.x), in: width) > CGFloat(tick.x) }
+            let height: CGFloat = isBefore == true ? Self.rulerHeight - 1 : 4
             path.addRect(CGRect(x: CGFloat(tick.x) - 0.5, y: top, width: 1, height: height))
         }
         return path
@@ -621,11 +629,12 @@ final class PlayerSeekElement: NSAccessibilityElement {
         field.textColor = HaloTokens.Color.ink.nsColor
         field.stringValue = text
         field.sizeToFit()
-        let size = CGSize(width: min(field.frame.width + 16, max(width, 120)), height: 22)
+        // 20 pt tall and 2 pt above the wave: it stays inside the 24 pt under the line above.
+        let size = CGSize(width: min(field.frame.width + 16, max(width, 120)), height: 20)
         field.frame = CGRect(
             x: 8, y: (size.height - field.frame.height) / 2, width: size.width - 16, height: field.frame.height)
         let originX = min(max(x - size.width / 2, 0), max(width - size.width, 0))
-        frame = CGRect(x: originX, y: -size.height - 4, width: size.width, height: size.height)
+        frame = CGRect(x: originX, y: -size.height - 2, width: size.width, height: size.height)
         viewDidChangeEffectiveAppearance()
         if isHidden {
             isHidden = false

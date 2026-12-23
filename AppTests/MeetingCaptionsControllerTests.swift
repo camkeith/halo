@@ -245,7 +245,7 @@ import Testing
     }
 
     /// The panel takes no click and no focus, sits under every toast and the notch, and asks not to be captured.
-    @Test func thePanelStaysOutOfTheWay() {
+    @Test func thePanelStaysOutOfTheWay() throws {
         let panel = MeetingCaptionsPanel()
         #expect(panel.ignoresMouseEvents)
         #expect(!panel.canBecomeKey && !panel.canBecomeMain)
@@ -259,6 +259,13 @@ import Testing
         let card = panel.frame.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
         #expect(card.width == MeetingCaptionsFrame.width)
         #expect(card.minY == 92 + 36 + MeetingCaptionsFrame.gap)
+        // The material lies under the card only, not under the room for its shadow.
+        let container = try #require(panel.contentView)
+        container.layoutSubtreeIfNeeded()
+        let material = try #require(container.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+        #expect(
+            material.frame
+                == container.bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin))
         #expect(!panel.isVisible)
     }
 }

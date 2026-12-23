@@ -27,7 +27,7 @@ public enum NoticeCatalog {
 
     private static func pasteInto(_ app: String) -> Action {
         var action = Action(symbol: "text.insert", verb: "Paste into \(app)", effect: .pasteLast, activates: .none)
-        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 11))
+        let name = fittedName(app, width: 160, font: .systemFont(ofSize: 11))
         if name != app { action.shortVerb = "Paste into \(name)" }
         return action
     }
@@ -199,7 +199,7 @@ public enum NoticeCatalog {
 
     /// D1: `copiedInstead(.couldNotType, app)`.
     public static func d1(app: String) -> HaloNotice {
-        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 13, weight: .medium))
+        let name = fittedName(app, width: appNameWidth, font: .systemFont(ofSize: 13, weight: .medium))
         return make(
             .d1, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Couldn't type into \(name).",
             "Copied. Press \u{2318}V to paste.", pasteInto(app), home: .menuLine,
@@ -276,7 +276,7 @@ public enum NoticeCatalog {
 
     /// D5: `copiedInstead(.appNotAllowed, app)`.
     public static func d5(app: String) -> HaloNotice {
-        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 13, weight: .medium))
+        let name = fittedName(app, width: appNameWidth, font: .systemFont(ofSize: 13, weight: .medium))
         return make(
             .d5, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type into \(name).",
             "Copied. Allow it in System Settings.", openPrivacy, home: .diagnostics,
@@ -475,6 +475,10 @@ public enum NoticeCatalog {
     public static func modelKey(_ modelID: String) -> String { "model.\(modelID)" }
 
     private static func gigabytes(_ value: Double) -> String { String(format: "%.1f", value) }
+
+    /// The app's name in a title: with either sentence it fills the notch's 308 pt line, and the bar's card wraps it.
+    /// "Visual Studio Code" takes 117 pt.
+    private static let appNameWidth: CGFloat = 176
 
     /// Give dynamic names their own budget, so the sentence and its punctuation stay visible.
     private static func fittedName(_ name: String, width: CGFloat, font: NSFont) -> String {

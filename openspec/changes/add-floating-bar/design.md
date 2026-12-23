@@ -32,7 +32,7 @@ Entering paused does not change `fill`. The gold fill and the ghost animate thei
 
 ### D8. Placement
 
-Bottom center of the screen that contains the pointer, 12 pt above `visibleFrame.minY`, also kept below `safeAreaInsets.top`. If an avoid rect would cover that frame, the bar moves above it, or to the top of the usable rect. This change passes no avoid rect: `FocusedElement` has no frame, and reading one would be a new accessibility call. The pure function is tested. The panel grows by 16 pt so the shadow (0 6 20 at 18 percent, and 0 1 2 at 12 percent) is not clipped. Show is a 2 pt rise plus a 140 ms fade, unless Reduce Motion, which is opacity only.
+Bottom center of the screen that contains the pointer, 12 pt above `visibleFrame.minY`, also kept below `safeAreaInsets.top`. If an avoid rect would cover that frame, the bar moves above it, or to the top of the usable rect. This change passes no avoid rect: `FocusedElement` has no frame, and reading one would be a new accessibility call. The pure function is tested. The panel is exactly the bar, so a click beside it reaches the app beneath. The shadow (0 6 20 at 18 percent, and 0 1 2 at 12 percent) is drawn by a child panel 28 pt larger on every side, which never takes the mouse: macOS sends clicks on the clear parts of a panel that takes any to that panel (2026-12-22). Show is a 2 pt rise plus a 140 ms fade, unless Reduce Motion, which is opacity only.
 
 ### D9. What this change does not build
 

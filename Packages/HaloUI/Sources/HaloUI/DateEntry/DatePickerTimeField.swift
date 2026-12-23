@@ -109,8 +109,16 @@ struct DatePickerTimeField: View {
                 Spacer(minLength: 0)
             }
             .frame(height: DatePickerLayout.timeRowHeight)
-            InlineError(message: state.timeError, highContrast: state.increaseContrast)
-                .frame(height: DatePickerLayout.timeErrorHeight, alignment: .topLeading)
+            // The time's baseline, not the upper chevron's, which a form lines its label up with.
+            .alignmentGuide(.firstTextBaseline) { row in
+                row[VerticalAlignment.center] + NSFont.systemFont(ofSize: HaloTokens.Typography.body.size).capHeight / 2
+            }
+            // The picker keeps the line free, so an error moves nothing. A field in a settings row takes it only for an
+            // error, or its label would stand above it.
+            if standaloneLabel == nil || state.timeError != nil {
+                InlineError(message: state.timeError, highContrast: state.increaseContrast)
+                    .frame(height: DatePickerLayout.timeErrorHeight, alignment: .topLeading)
+            }
         }
     }
 

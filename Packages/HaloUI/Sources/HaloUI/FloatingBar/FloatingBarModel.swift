@@ -419,8 +419,8 @@ public enum FloatingBarFrame {
     /// Meeting recording and paused (DESIGN.md states table).
     public static let meetingSize = CGSize(width: 312, height: 36)
     public static let edgeMargin = HaloTokens.Spacing.md
-    /// Room so the bar's shadow is not clipped by the panel.
-    public static let shadowMargin: CGFloat = 16
+    /// Room for the bar's whole shadow, which reaches 26 pt down (6 pt lower, 20 pt of blur).
+    public static let shadowMargin: CGFloat = 28
 
     /// The state's size; `pastAnHour` widens a bar that shows the timer (listening and paused), which then reads
     /// h:mm:ss, and `showsLanguage` makes room for the language code.
@@ -492,8 +492,8 @@ public enum FloatingBarFrame {
         return above
     }
 
-    /// The panel frame that holds `bar` plus the shadow margin.
-    public static func panelFrame(around bar: CGRect) -> CGRect {
+    /// The frame that holds the shadow of `bar`. The live bar draws it in a panel of its own, which never takes a click.
+    public static func shadowFrame(around bar: CGRect) -> CGRect {
         bar.insetBy(dx: -shadowMargin, dy: -shadowMargin)
     }
 

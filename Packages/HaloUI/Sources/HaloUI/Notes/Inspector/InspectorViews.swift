@@ -1,3 +1,4 @@
+import AppKit
 import HaloNotes
 import SwiftUI
 
@@ -90,24 +91,17 @@ public struct NoteInspectorView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker(Self.tabPickerLabel, selection: $tab) {
-                ForEach(NoteInspectorTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+            InspectorTabControl(tab: $tab)
+                .padding(.horizontal, HaloTokens.Spacing.lg)
+                .padding(.vertical, HaloTokens.Spacing.md)
+                .background {
+                    // ⌃⌥1 to ⌃⌥4 switch tabs while the inspector holds focus.
+                    ForEach(NoteInspectorTab.allCases) { item in
+                        Button(item.title) { tab = item }
+                            .keyboardShortcut(KeyEquivalent(item.shortcutDigit), modifiers: [.control, .option])
+                            .hidden()
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel(Self.tabPickerLabel)
-            .padding(.horizontal, HaloTokens.Spacing.lg)
-            .padding(.vertical, HaloTokens.Spacing.md)
-            .background {
-                // ⌃⌥1 to ⌃⌥4 switch tabs while the inspector holds focus.
-                ForEach(NoteInspectorTab.allCases) { item in
-                    Button(item.title) { tab = item }
-                        .keyboardShortcut(KeyEquivalent(item.shortcutDigit), modifiers: [.control, .option])
-                        .hidden()
-                }
-            }
             ScrollView {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,6 +121,39 @@ public struct NoteInspectorView: View {
         case .outline: OutlinePanel(state: state.outline, actions: actions)
         case .history: HistoryPanel(state: state.history, clock: clock, actions: actions)
         }
+    }
+}
+
+/// The tabs, at the column's width. SwiftUI's segmented picker sometimes answers with the width its labels ask for (318
+/// pt in a 288 pt column on macOS 27.0, once the tab had changed), which widened the inspector and pushed its margins
+/// out of the column, so this is the same AppKit control with a size of its own.
+private struct InspectorTabControl: NSViewRepresentable {
+    @Binding var tab: NoteInspectorTab
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: NoteInspectorTab.allCases.map(\.title), trackingMode: .selectOne, target: context.coordinator,
+            action: #selector(Coordinator.choose(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setAccessibilityLabel(NoteInspectorView.tabPickerLabel)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.select = { tab = NoteInspectorTab.allCases[$0] }
+        control.selectedSegment = NoteInspectorTab.allCases.firstIndex(of: tab) ?? 0
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        let ideal = nsView.intrinsicContentSize
+        return CGSize(width: min(proposal.width ?? ideal.width, ideal.width), height: ideal.height)
+    }
+
+    final class Coordinator: NSObject {
+        var select: ((Int) -> Void)?
+        @objc func choose(_ control: NSSegmentedControl) { select?(control.selectedSegment) }
     }
 }
 

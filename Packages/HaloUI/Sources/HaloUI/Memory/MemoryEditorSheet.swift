@@ -90,7 +90,7 @@ public struct MemoryEditorSheet: View {
         .interactiveDismissDisabled(isBusy)
         .padding(HaloTokens.Layout.contentInset)
         .frame(width: 520)
-        .background(HaloTokens.Color.ground.color)
+        .haloSheetBackground()
     }
 
     // MARK: The words
@@ -105,7 +105,7 @@ public struct MemoryEditorSheet: View {
             )
             .padding(HaloTokens.Spacing.sm)
             .background(
-                HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.md))
+                HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.md))
             if let kind {
                 Picker("Save as", selection: Binding(get: { kind }, set: { self.kind = $0 })) {
                     ForEach(Kind.allCases, id: \.self) { Text($0.rawValue) }
@@ -163,7 +163,7 @@ public struct MemoryEditorSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(HaloTokens.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
+            .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
         MemorySheetCaption(
             text: "Replace ends the old one and keeps it with its dates. Until you choose, both are true.")
         HStack(spacing: HaloTokens.Spacing.sm) {
@@ -252,7 +252,7 @@ public struct MemoryEndSheet: View {
         .interactiveDismissDisabled(isBusy)
         .padding(HaloTokens.Layout.contentInset)
         .frame(width: 520)
-        .background(HaloTokens.Color.ground.color)
+        .haloSheetBackground()
     }
 
     private func commit() {

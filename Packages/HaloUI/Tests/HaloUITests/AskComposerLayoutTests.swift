@@ -112,6 +112,47 @@ import Testing
         }
     }
 
+    /// Look in rests on the soft fill while Ask searches only part of the library, as Web does while it is on.
+    @Test func aNarrowedLookInRestsOnItsFill() throws {
+        func fill(_ label: String) throws -> (chip: NSColor, card: NSColor) {
+            let host = Host(state: Self.state(lookInLabel: label), width: 680)
+            let frames = controlFrames(host)
+            let chip = try #require(frames["lookIn"])
+            let view = host.view
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsHigh) / view.bounds.height
+            /// 4 pt above the control row's bottom edge at `x`: inside the capsule, clear of its glyph.
+            func color(_ x: CGFloat) throws -> NSColor {
+                try #require(
+                    rep.colorAt(x: Int(x * scale), y: Int((view.bounds.height - chip.minY - 4) * scale)))
+            }
+            return (try color(chip.midX), try color(chip.minX - AskComposerMetrics.controlGap / 2))
+        }
+        func differ(_ a: NSColor, _ b: NSColor) -> Bool {
+            abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent)
+                + abs(a.blueComponent - b.blueComponent) > 0.01
+        }
+        let everything = try fill("Everything")
+        #expect(!differ(everything.chip, everything.card))
+        let narrowed = try fill("Dictations")
+        #expect(differ(narrowed.chip, narrowed.card))
+    }
+
+    /// Increase Contrast outlines each control, so the outlines stand 8 pt apart and 12 pt from the model's name; the
+    /// row still fits the narrowest composer.
+    @Test(arguments: [320, 360, 680] as [CGFloat])
+    func increaseContrastGivesTheOutlinesRoom(width: CGFloat) throws {
+        let plain = controlFrames(Host(state: Self.state(), width: width))
+        let frames = controlFrames(
+            Host(state: Self.state(appearance: AskAppearance(increaseContrast: true)), width: width))
+        let row = frames.values.sorted { $0.minX < $1.minX }
+        #expect(row.count == Self.controls.count)
+        for (left, right) in zip(row, row.dropFirst()) { #expect(right.minX - left.maxX >= 7.5, "\(row)") }
+        #expect(try #require(row.last).maxX <= width - AskComposerMetrics.inset + 0.5, "\(row)")
+        #expect(try #require(frames["model"]).width - #require(plain["model"]).width == 16)
+    }
+
     @Test func narrowWidthsKeepOneEightyPointRowWithNothingClipped() {
         for width: CGFloat in [360, 390, 420, 460] {
             let host = Host(state: Self.state(lookInLabel: "Dictations + Chats"), width: width)

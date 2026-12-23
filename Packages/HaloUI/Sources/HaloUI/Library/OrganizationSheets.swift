@@ -90,7 +90,7 @@ private struct SheetFrame<Content: View>: View {
         }
         .padding(HaloTokens.Spacing.xl)
         .frame(width: 380)
-        .background(HaloTokens.Color.surface.color)
+        .haloSheetBackground()
     }
 }
 

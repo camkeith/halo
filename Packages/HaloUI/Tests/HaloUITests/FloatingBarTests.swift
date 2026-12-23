@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HaloCore
 import QuartzCore
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -217,6 +218,33 @@ import Testing
         #expect(model.notice?.title == "Halo heard nothing.")
         #expect(model.accessibilityLabel.hasPrefix("Halo heard nothing."))
         #expect(model.notice == heardNothing)
+    }
+
+    /// The shadow (DESIGN.md: 0 6 20) fades out inside its panel, so it never ends in a line, and it leaves the bar's
+    /// own place clear.
+    @Test func theShadowPanelHoldsTheWholeShadowAndNoBar() throws {
+        #expect(FloatingBarFrame.shadowMargin >= 6 + 20)
+        let bar = CGRect(x: 0, y: 0, width: 248, height: 36)
+        let frame = FloatingBarFrame.shadowFrame(around: bar)
+        #expect(frame.insetBy(dx: 26, dy: 26).contains(bar))
+        for hovering in [false, true] {
+            let renderer = ImageRenderer(
+                content: FloatingBarShadow(hovering: hovering).frame(width: frame.width, height: frame.height))
+            renderer.scale = 2
+            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            /// The opacity at a point measured from the bar's top left corner, down.
+            func alpha(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+                let margin = FloatingBarFrame.shadowMargin
+                return bitmap.colorAt(x: Int((x + margin) * 2), y: Int((y + margin) * 2))?.alphaComponent ?? 1
+            }
+            for x in [2, 40, 124, 208, 245] as [CGFloat] { #expect(alpha(x, 18) == 0, "\(alpha(x, 18)) at \(x)") }
+            let under = alpha(124, 37)
+            #expect(under > 0.1 && under < 0.5, "\(under)")
+            #expect(alpha(124, 48) < under && alpha(124, 48) > alpha(124, -12), "it falls downward")
+            for (x, y) in [(124, 63.4), (124, -27.4), (-27.4, 18), (275.4, 18)] as [(CGFloat, CGFloat)] {
+                #expect(alpha(x, y) < 0.01, "\(alpha(x, y)) at \(x), \(y)")
+            }
+        }
     }
 
     /// improve-notch-island D16: the long app name is never cut; the card grows instead (at most two lines each).

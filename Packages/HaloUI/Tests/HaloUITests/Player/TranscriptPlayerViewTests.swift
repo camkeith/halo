@@ -177,6 +177,42 @@ import Testing
         #expect(view.waveform.hoverLabel.font?.familyName == spokenFamily && !view.waveform.hoverLabel.isHidden)
     }
 
+    /// A 6 pt tick 3 pt before its label read as an apostrophe ("'0:05"), so a labelled tick runs beside all of it.
+    @Test func aLabelledTickRunsBesideItsWholeLabel() throws {
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 12))
+        let waveform = view.waveform
+        waveform.layoutSubtreeIfNeeded()
+        let path = try #require(waveform.rulerLayer.path)
+        let label = try #require(allLayers(waveform.contentLayer).compactMap { $0 as? CATextLayer }.first)
+        #expect(path.contains(CGPoint(x: 0.25, y: label.frame.maxY - 1)))
+        #expect(!path.contains(CGPoint(x: waveform.bounds.width / 2, y: label.frame.maxY - 1)), "no label there")
+    }
+
+    /// The last label can sit 24 pt from the end. No tick ever crosses a label's digits.
+    @Test(arguments: ["0:35", "1:05:00"]) func noTickCrossesALabel(label: String) throws {
+        let source = FakePlaybackSource()
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 12), source: source)
+        let waveform = view.waveform
+        let at = Double(waveform.bounds.width) - 24
+        source.ticks = [PlayerTick(x: at, isMajor: true, label: label)]
+        view.update(state: TranscriptPlayerState(id: "a", duration: 13))
+        waveform.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        waveform.layoutSubtreeIfNeeded()
+        let text = try #require(allLayers(waveform.contentLayer).compactMap { $0 as? CATextLayer }.last)
+        let path = try #require(waveform.rulerLayer.path)
+        let crosses = path.contains(CGPoint(x: at, y: text.frame.maxY - 1))
+        #expect(crosses == (text.frame.minX > at), "label at \(text.frame.minX), tick at \(at)")
+    }
+
+    /// The read-out stands in the 24 pt between the header and the wave, clear of the header's last line.
+    @Test func theHoverReadOutClearsTheLineAboveIt() {
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 12))
+        view.waveform.showHover(at: CGPoint(x: 100, y: 10))
+        let frame = view.waveform.hoverLabel.frame
+        #expect(frame.maxY <= 0 && frame.minY >= 1 - HaloTokens.Spacing.xl2, "\(frame)")
+    }
+
     @Test func aClickOnABandSeeksToItsStart() {
         var seeks: [Double] = []
         let segments = [PlayerSegment(start: 0, end: 10, title: "A"), PlayerSegment(start: 10, end: 20, title: "B")]

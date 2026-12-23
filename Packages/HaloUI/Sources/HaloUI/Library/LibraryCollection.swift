@@ -44,6 +44,8 @@ public struct ListRow: Equatable, Sendable, Identifiable {
     public let tags: String
     /// A dictation's app, length and marker or fineness ("Mail · 0:12 · Recovered"); empty for other kinds.
     public let details: String
+    /// `details` with the fineness as its number alone ("Notes · 0:07 · 96%"), for a column too narrow for its words.
+    public let shortDetails: String
     public let accessibilityLabel: String
 }
 
@@ -117,6 +119,9 @@ extension LibraryViewState {
         let paths = tagPaths
         return items.map { item in
             let time = LibraryFormat.time(item.createdAt, calendar: calendar)
+            let ledger = Self.dictationLedger(item, showFineness: showFineness)
+            let facts = Self.dictationFacts(item, showFineness: showFineness)
+            let shortFacts = facts.map { $0 == ledger.fineness ? String($0.prefix { $0 != " " }) : $0 }
             return ListRow(
                 id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, hasCopyText: item.hasCopyText, kind: item.kind,
                 title: item.displayTitle,
@@ -124,10 +129,9 @@ extension LibraryViewState {
                 created: LibraryFormat.numericDate(item.createdAt, calendar: calendar) + " " + time,
                 folder: item.folderID.flatMap { folders[$0] } ?? "",
                 tags: item.tagIDs.compactMap { paths[$0] }.sorted().map { "#" + $0 }.joined(separator: " "),
-                details: Self.dictationFacts(item, showFineness: showFineness).joined(separator: " · "),
+                details: facts.joined(separator: " · "), shortDetails: shortFacts.joined(separator: " · "),
                 accessibilityLabel: Self.itemLabel(
-                    item, Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind),
-                    ledger: Self.dictationLedger(item, showFineness: showFineness)))
+                    item, Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind), ledger: ledger))
         }
     }
 

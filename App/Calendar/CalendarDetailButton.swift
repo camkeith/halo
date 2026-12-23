@@ -49,6 +49,8 @@ private struct CalendarDetailNativeButton: NSViewRepresentable {
         button.isDisclosure = isDisclosure
         button.isBordered = isPrimary
         button.bezelColor = isPrimary ? HaloTokens.Color.graphite.nsColor : nil
+        // A borderless title takes the system's secondary color, which reads as disabled (3.95:1 in light).
+        button.contentTintColor = isPrimary || copySymbol != nil ? nil : HaloTokens.Color.ink.nsColor
         button.keyEquivalent = isPrimary ? "\r" : ""
         button.copies = copySymbol != nil
         if let copySymbol {

@@ -320,6 +320,7 @@ struct DictationDetailColumn: View {
             if let detail {
                 DictationDetailView(state: detail, actions: actions)
                     .ignoresSafeArea()
+                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
             } else {
                 DictationNoSelectionView()
             }

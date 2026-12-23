@@ -59,7 +59,7 @@ import Testing
         #expect(confirmation.notice.row == .c1 && confirmation.surface == .floatingBar)
         let confirmationPanel = try fixture.visiblePanel()
         let confirmationSize = FloatingBarFrame.size(for: .notice(confirmation.notice))
-        #expect(confirmationPanel.frame.size == Self.panelSize(for: confirmationSize))
+        #expect(confirmationPanel.frame.size == confirmationSize)
         let deadline = try #require(confirmation.deadline)
         try #require(await eventually { clock.sleepers == 1 })
         clock.advance(by: .seconds(deadline))
@@ -77,7 +77,7 @@ import Testing
         #expect(fixture.notices.queue.visible?.notice == blocker)
         let panel = try fixture.visiblePanel()
         let size = FloatingBarFrame.size(for: .notice(blocker))
-        #expect(panel.frame.size == Self.panelSize(for: size) && !panel.ignoresMouseEvents)
+        #expect(panel.frame.size == size && !panel.ignoresMouseEvents)
 
         if untilRelaunch {
             fixture.setPresenting(true)
@@ -106,8 +106,7 @@ import Testing
             })
         let area = try #require(hosting.trackingAreas.first { $0.userInfo?["floatingNotice"] != nil })
         let owner = try #require(area.owner as? NSResponder)
-        let margin = FloatingBarFrame.shadowMargin
-        #expect(area.rect == hosting.bounds.insetBy(dx: margin, dy: margin))
+        #expect(area.rect == hosting.bounds)
         try #require(await eventually { clock.sleepers == 1 })
         clock.advance(by: .seconds(7.5))
         owner.mouseEntered(with: try hoverEvent(.mouseEntered, panel: panel))
@@ -144,10 +143,6 @@ import Testing
             NSEvent.enterExitEvent(
                 with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
                 context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
-    }
-
-    private static func panelSize(for content: CGSize) -> CGSize {
-        FloatingBarFrame.panelFrame(around: CGRect(origin: .zero, size: content)).size
     }
 
     @Test func floatingCaptureKeepsItsDisplayThroughResizeAndDisplayLoss() throws {
@@ -350,7 +345,7 @@ import Testing
         fixture.host.setStatusItemHidden(true)
         fixture.beginCapture()
         let panel = try fixture.visiblePanel()
-        let markSize = FloatingBarFrame.panelFrame(around: CGRect(x: 0, y: 0, width: 124, height: 36)).size
+        let markSize = CGSize(width: 124, height: 36)
         #expect(panel.frame.size != markSize)
         #expect(!panel.ignoresMouseEvents)
 

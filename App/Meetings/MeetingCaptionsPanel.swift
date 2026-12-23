@@ -177,7 +177,7 @@ import SwiftUI
         hosting = NSHostingView(rootView: MeetingCaptionsView(state: MeetingCaptionsState(), hostMaterial: true))
         let size = CGSize(width: MeetingCaptionsFrame.width, height: 60)
         super.init(
-            contentRect: FloatingBarFrame.panelFrame(around: CGRect(origin: .zero, size: size)),
+            contentRect: FloatingBarFrame.shadowFrame(around: CGRect(origin: .zero, size: size)),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         // AppKit resets the window level when it starts floating.
@@ -192,7 +192,8 @@ import SwiftUI
         animationBehavior = .none
         sharingType = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        contentView = FloatingBarPanel.container(hosting: hosting, size: frame.size)
+        contentView = FloatingBarPanel.container(
+            hosting: hosting, size: frame.size, margin: FloatingBarFrame.shadowMargin)
     }
 
     /// Draws `state` and takes its place. `avoidsToasts` is false only for the snapshots' small stand-in display.
@@ -204,7 +205,7 @@ import SwiftUI
         let card = MeetingCaptionsFrame.frame(
             anchor: place.anchor, visible: place.visible, size: size,
             rightToLeft: hosting.userInterfaceLayoutDirection == .rightToLeft, avoidsToasts: avoidsToasts)
-        setFrame(FloatingBarFrame.panelFrame(around: card), display: true)
+        setFrame(FloatingBarFrame.shadowFrame(around: card), display: true)
     }
 
     func show(_ state: MeetingCaptionsState, at place: MeetingCaptionsController.Place) {

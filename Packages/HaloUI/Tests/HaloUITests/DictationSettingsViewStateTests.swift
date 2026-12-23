@@ -437,7 +437,7 @@ import Testing
         #expect(!fresh.showRecentDictations)
         #expect(fresh.showRecentEnabled)
         #expect(!state { $0.historyOn = false }.showRecentEnabled)
-        #expect(S.showRecentOffLine == "Turn on Keep dictations in Privacy")
+        #expect(S.showRecentOffLine == "Turn on Keep dictations in Privacy.")
         #expect(S.trackpadFeedbackTitle == "Trackpad feedback when the notch opens")
         #expect(S.openNotchTitle == "Open the notch")
         #expect(S.showRecentTitle == "Show recent dictations in the notch")

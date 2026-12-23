@@ -52,6 +52,35 @@ import Testing
         #expect(fixture.button(titled: "Show My Calendar") == nil)
     }
 
+    /// "Day starts at" stands beside its time. A grouped form lines up the tops, and the field is taller than the words.
+    @Test func theWorkingHoursLabelsStandBesideTheirFields() async throws {
+        let fixture = try AccessFixture(authorization: .fullAccess)
+        defer { fixture.close() }
+        let pane = fixture.pane
+        fixture.window.appearance = NSAppearance(named: .aqua)
+        try #require(
+            await eventually {
+                pane.layoutSubtreeIfNeeded()
+                return CalendarSettingsTimeInput.fields(in: pane) != nil
+            })
+        let fields = try #require(CalendarSettingsTimeInput.fields(in: pane))
+        let rep = try #require(pane.bitmapImageRepForCachingDisplay(in: pane.bounds))
+        pane.cacheDisplay(in: pane.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsHigh) / pane.bounds.height
+        for field in [fields.0, fields.1] {
+            let frame = field.convert(field.bounds, to: pane)
+            let middle = pane.isFlipped ? frame.midY : pane.bounds.height - frame.midY
+            // The words' first capital, "D", leading in the card, which starts well before the field.
+            let ink = (Int((middle - 20) * scale)...Int((middle + 20) * scale)).filter { y in
+                (Int(112 * scale)..<Int(132 * scale)).contains { x in
+                    (rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5
+                }
+            }
+            let words = CGFloat((ink.first ?? 0) + (ink.last ?? 0)) / 2 / scale
+            #expect(abs(words - middle) <= 2.5, "words \(words), field \(middle)")
+        }
+    }
+
     @Test func weekNumbersCheckboxRoundTripsTheSetting() throws {
         let fixture = try AccessFixture(authorization: .fullAccess)
         defer { fixture.close() }

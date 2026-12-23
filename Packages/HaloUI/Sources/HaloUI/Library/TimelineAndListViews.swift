@@ -77,7 +77,9 @@ struct HomeHeaderRow: View {
 }
 
 /// Home's one quiet offer to teach Halo the person's words (add-word-calibration D15). Its close button retires it
-/// for good; the session stays in Settings › Dictionary.
+/// for good; the session stays in Settings › Dictionary. Its sentence takes at most two lines, with the whole of it in
+/// the tooltip: the split view measures the column at a very narrow width, where a sentence that wraps without a limit
+/// made the column's minimum height taller than the window and pushed the sidebar's footer off it.
 struct TeachWordsOfferRow: View {
     static let line = "Halo can learn how you say names and work terms."
     static let dismissTitle = "Don't Show Again"
@@ -89,7 +91,9 @@ struct TeachWordsOfferRow: View {
             Text(Self.line)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+                .help(Self.line)
             Button("Teach Halo Your Words", action: actions.teachWords)
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                 .fixedSize()
@@ -642,7 +646,15 @@ struct LibraryTableView: View {
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    cell(row) { descriptionCell(row.details).lineLimit(1).help(row.details) }
+                    cell(row) {
+                        ViewThatFits(in: .horizontal) {
+                            descriptionCell(row.details)
+                            if row.shortDetails != row.details { descriptionCell(row.shortDetails) }
+                        }
+                        .lineLimit(1)
+                        .help(row.details)
+                        .accessibilityLabel(row.details)
+                    }
                 }
                 .width(min: 132, ideal: 160, max: 220)
             }
