@@ -1,0 +1,45 @@
+# Temporary: renders every registered window of one commit for the lead's review. This branch is never merged.
+name: Snapshots
+on:
+  push:
+    branches: ['snapshots/**']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    env:
+      ONLY: "library-rail-teach,library-rail-now,library-shipping-home-list,library-home-list,library-delete,library-alert,library-sheet,library-folder,ask-delete,ask-composer-look,ask-composer-no-model,ask-composer-increase,ask-thread-answer,ask-thread-cards,ask-thread-increase,ask-thread-queued,ask-thread-two,ask-memory-near,ask-memory-undone,ask-memory-not,ask-quit,ask-settings-delete,ask-settings-keep,dictations-detail,dictations-list-delete,dictations-player,dictations-replacements,graph-person-forget,meeting-delete,meeting-redact,meeting-rename,meeting-speakers-sheet,meeting-speakers-redo,meeting-replay-ready,meeting-replay-chapters-hover,memory-edit,memory-end,memory-new,memory-forget,memory-remove,memory-delete,notes-source,notes-reading,notes-inspector,notes-as-of,notes-history,notes-today,notes-title,notes-more,notes-quit,notes-remove,notes-link-popover,notes-insert-picker,notes-dictate,notes-embed,settings-dictionary,settings-snippets,settings-models-search,settings-models-remove,settings-models-discard,settings-privacy-meetings-shorten,settings-calendar,settings-dictation-notch-history,calendar-week-selected,calendar-week-hidden,calendar-week-time-zone,calendar-week-overlap-5,calendar-popover-own,calendar-popover-invited,calendar-popover-hidden,calendar-popover-dictation,calendar-popover-read,calendar-popover-recorded,calendar-popover-increased,calendar-day-overlap-10,calendar-day-dst,calendar-month,calendar-access,floating-bar-meeting-panel,floating-bar-notice,floating-bar-meeting,notch-notice,diagnostics,onboarding-shortcuts"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          version="$(cat .xcode-version)"; [ -d "/Applications/Xcode_$version.app" ] || version=27.2
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+          system_profiler SPDisplaysDataType | grep -iE 'resolution|retina|ui looks' || true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: none
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-
+      - run: make bootstrap
+      - run: make build
+      - run: caffeinate -dimsu make snapshots ${ONLY:+ONLY="$ONLY"} > snapshots-run.log 2>&1 || { tail -40 snapshots-run.log; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: |
+            build/snapshots
+            build/snapshots.log
+            snapshots-run.log
+          retention-days: 3
