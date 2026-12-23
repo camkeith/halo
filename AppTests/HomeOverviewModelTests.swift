@@ -33,6 +33,20 @@ import Testing
         #expect(!model.state.hidesYesterday)
     }
 
+    /// "Hide Until Tomorrow" says tomorrow: opening Halo again the same day does not bring the part back.
+    @Test func hidingSinceYesterdayOutlastsAQuit() {
+        let defaults = LibraryTestStore.defaults()
+        func launch(at date: Date) -> LibraryWindowModel {
+            LibraryWindowModel(
+                store: nil, defaults: defaults, calendar: LibraryFixtures.calendar, currentDate: { date },
+                notificationCenter: NotificationCenter())
+        }
+        #expect(!launch(at: LibraryFixtures.now).state.hidesYesterday)
+        launch(at: LibraryFixtures.now).hideHomeYesterday()
+        #expect(launch(at: LibraryFixtures.now.addingTimeInterval(60)).state.hidesYesterday)
+        #expect(!launch(at: LibraryFixtures.now.addingTimeInterval(86_400)).state.hidesYesterday)
+    }
+
     /// Home keeps today's events live like the Calendar section, and lets them go like it too.
     @Test func homeAloneMakesTheCalendarVisible() {
         let harness = CalendarSectionHarness()
@@ -44,6 +58,19 @@ import Testing
         #expect(!section.sectionShown)
         section.setHomeShown(false)
         #expect(!section.model.service.isVisible)
+    }
+
+    /// SwiftUI can show a new Overview before the old one leaves; the late disappearance never lets the calendar go.
+    @Test func aReplacedOverviewLeavingLateKeepsTheCalendar() {
+        let section = CalendarSectionHarness().section
+        let old = UUID()
+        let replacement = UUID()
+        section.homeAppeared(old)
+        section.homeAppeared(replacement)
+        section.homeDisappeared(old)
+        #expect(section.homeShown)
+        section.homeDisappeared(replacement)
+        #expect(!section.homeShown)
     }
 
     /// The now and next line can open Calendar for the first time: the event it names stays the place it scrolls to,
@@ -60,19 +87,6 @@ import Testing
         section.setHomeShown(false)
         section.setVisible(true)
         defer { section.setVisible(false) }
-    /// SwiftUI can show a new Overview before the old one leaves; the late disappearance never lets the calendar go.
-    @Test func aReplacedOverviewLeavingLateKeepsTheCalendar() {
-        let section = CalendarSectionHarness().section
-        let old = UUID()
-        let replacement = UUID()
-        section.homeAppeared(old)
-        section.homeAppeared(replacement)
-        section.homeDisappeared(old)
-        #expect(section.homeShown)
-        section.homeDisappeared(replacement)
-        #expect(!section.homeShown)
-    }
-
         #expect(section.scrollRequest.minute == 15 * 60 + 30)
         #expect(section.model.scrollAnchor.minute == 15 * 60 + 30)
     }

@@ -124,6 +124,7 @@ final class LibraryWindowModel {
     var memoryStore: LocalStore? { store }
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var erasedWords: Task<Void, Never>?
@@ -185,6 +186,7 @@ final class LibraryWindowModel {
         HomeOverviewIntroduction.run(defaults: defaults)
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
+        self.defaults = defaults
         self.pasteboard = PasteboardWriter(pasteboard: pasteboard, sourceBundleID: Bundle.main.bundleIdentifier ?? "")
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
@@ -203,6 +205,7 @@ final class LibraryWindowModel {
         }
         observeClockAndMotion()
         if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
+        refreshHomeYesterday()
     }
 
     isolated deinit {
@@ -292,20 +295,19 @@ final class LibraryWindowModel {
         state.attention = items.map(\.row)
     }
 
-    /// The civil day Since yesterday was hidden for, if any. It is not stored across launches: hiding answers for
-    /// today, and tomorrow the part comes back on its own (add-home-dashboard D3).
-    @ObservationIgnored private var homeYesterdayHiddenDay: Date?
+    /// When Since yesterday was hidden. Stored, so the part stays hidden for the rest of that day over a quit, and
+    /// comes back on its own the next day (add-home-dashboard D6).
+    static let homeYesterdayHiddenKey = "library.homeYesterdayHidden"
 
     func hideHomeYesterday() {
-        homeYesterdayHiddenDay = state.calendar.startOfDay(for: state.now)
+        defaults.set(state.now, forKey: Self.homeYesterdayHiddenKey)
         state.hidesYesterday = true
     }
 
     private func refreshHomeYesterday() {
-        guard let day = homeYesterdayHiddenDay else { return }
-        let hidden = day == state.calendar.startOfDay(for: state.now)
+        let hiddenAt = defaults.object(forKey: Self.homeYesterdayHiddenKey) as? Date
+        let hidden = hiddenAt.map { state.calendar.isDate($0, inSameDayAs: state.now) } ?? false
         if state.hidesYesterday != hidden { state.hidesYesterday = hidden }
-        if !hidden { homeYesterdayHiddenDay = nil }
     }
 
     private func resyncClock() {
