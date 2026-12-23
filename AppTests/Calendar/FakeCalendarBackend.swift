@@ -289,8 +289,27 @@ extension FakeCalendarBackend: CalendarWriteBackend {
         fields.recurrence = draft.recurrence
         fields.hasRecurrenceRules = draft.recurrence != nil
         if draft.recurrence != nil { fields.occurrenceDate = draft.start }
-        database.add(FakeCalendar.event(fields, notes: draft.notes, alarms: alarms))
+        // One stored occurrence for each day of "daily, after N times"; any other repeat has its first one only.
+        var days = 1
+        if case .rule(let rule)? = draft.recurrence, rule.frequency == .daily, case .count(let count)? = rule.end {
+            days = count
+        }
+        for day in 0..<days {
+            var occurrence = fields
+            func moved(_ date: Date) -> Date { Calendar.current.date(byAdding: .day, value: day, to: date) ?? date }
+            occurrence.start = moved(fields.start)
+            occurrence.end = moved(fields.end)
+            occurrence.occurrenceDate = fields.occurrenceDate.map(moved)
+            database.add(FakeCalendar.event(occurrence, notes: draft.notes, alarms: alarms))
+        }
         return FakeEventRecord(backend: self, fields: fields)
+    }
+
+    /// The earlier part of a series that was split, or lost its later events, now ends before them.
+    private static func end(_ event: inout FakeCalendarDatabase.Event, before date: Date?) {
+        guard let date, case .rule(var rule)? = event.fields.recurrence else { return }
+        rule.end = .date(date.addingTimeInterval(-1))
+        event.fields.recurrence = .rule(rule)
     }
 
     func apply(_ change: CalendarEventChange, to record: any CalendarEventRecord, span: CalendarSpan)
@@ -310,6 +329,11 @@ extension FakeCalendarBackend: CalendarWriteBackend {
                     : (date ?? .distantPast) >= (target.occurrenceDate ?? .distantPast)
             }
             let split = span == .future && chosen.count < same.count
+            if split {
+                for index in same where !chosen.contains(index) {
+                    Self.end(&state.events[index], before: target.occurrenceDate)
+                }
+            }
             for index in chosen {
                 var event = state.events[index]
                 for field in change.changedFields {
@@ -344,8 +368,10 @@ extension FakeCalendarBackend: CalendarWriteBackend {
             }
         }
         if let fake = record as? FakeEventRecord {
-            let id = span == .future ? nil : Optional(fake.fields.itemID)
-            fake.reload(itemID: id ?? fake.fields.itemID, occurrenceDate: fake.fields.occurrenceDate)
+            let split = fake.fields.itemID + "-split"
+            let isSplit =
+                span == .future && stored(split, occurrenceDate: fake.fields.occurrenceDate)?.fields.itemID == split
+            fake.reload(itemID: isSplit ? split : fake.fields.itemID, occurrenceDate: fake.fields.occurrenceDate)
         }
     }
 
@@ -371,6 +397,10 @@ extension FakeCalendarBackend: CalendarWriteBackend {
                 return span == .this
                     ? event.fields.occurrenceDate == target.occurrenceDate
                     : (event.fields.occurrenceDate ?? .distantPast) >= (target.occurrenceDate ?? .distantPast)
+            }
+            guard span == .future else { return }
+            for index in state.events.indices where state.events[index].fields.itemID == target.itemID {
+                Self.end(&state.events[index], before: target.occurrenceDate)
             }
         }
     }

@@ -369,7 +369,8 @@ actor CalendarStore {
         return result(of: record)
     }
 
-    /// Removes the occurrence, unless its title, calendar, time or repeat changed since `expected` was read. With
+    /// Removes the occurrence, unless its title, calendar, time or repeat changed since `expected` was read. Only the
+    /// end of a repeat may differ: changing or deleting "All Future Events" ends the events before them. With
     /// `refusingGuests` (the Undo of an added event) an event that has gained guests stays, because removing it
     /// could tell them.
     func remove(
@@ -378,6 +379,11 @@ actor CalendarStore {
     ) throws(CalendarWriteError) -> CalendarWriteResult {
         let writer = try writeBackend()
         let (record, current) = try writableRecord(occurrence)
+        var expected = expected
+        if case .rule(var rule)? = expected.recurrence, case .rule(let now)? = current.recurrence {
+            rule.end = now.end
+            expected.recurrence = .rule(rule)
+        }
         let compared: Set<CalendarEventChange.Field> = [.title, .calendar, .time, .recurrence]
         guard CalendarEventChange(from: expected, to: current).changedFields.isDisjoint(with: compared),
             !(refusingGuests && record.fields.hasAttendees)

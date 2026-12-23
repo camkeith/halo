@@ -187,6 +187,21 @@ import Testing
         #expect(titles(fixture).isEmpty)
     }
 
+    /// A series may end sooner than it did; any other change of its repeat stops the delete.
+    @Test func removeComparesTheRepeatWithoutItsEnd() async throws {
+        let fixture = fixture(series)
+        let first = try #require(try await occurrences(fixture).first)
+        let expected = CalendarEventDraft(occurrence: first)
+        let end = RecurrenceRuleValue.End.date(FakeCalendar.date(12))
+        fixture.database.update(itemID: "s") {
+            $0.fields.recurrence = .rule(RecurrenceRuleValue(.weekly, interval: 2, end: end))
+        }
+        #expect(await failure { try await fixture.store.remove(first, expected: expected, span: .future) } != nil)
+        fixture.database.update(itemID: "s") { $0.fields.recurrence = .rule(RecurrenceRuleValue(.weekly, end: end)) }
+        _ = try await fixture.store.remove(first, expected: expected, span: .future)
+        #expect(titles(fixture).isEmpty)
+    }
+
     @Test func withoutFullAccessNothingIsWritten() async throws {
         let fixture = fixture([FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 9)))])
         let event = try #require(try await occurrences(fixture).first)

@@ -31,6 +31,19 @@ import Testing
         #expect(database.state.withLock { $0.events.isEmpty })
     }
 
+    @Test func theLaterPartOfASeriesIsMovedFoundAndDeleted() async {
+        let database = FakeCalendarDatabase()
+        let backend = FakeCalendarBackend(database: database)
+        let report = await CalendarWriteProbe.splitReport(
+            CalendarStore(backend: backend), calendarID: "work", now: FakeCalendar.date(9, 11))
+        #expect(
+            report == [
+                "i.occurrences": "4 of 4", "i.laterReadsBackDifferently": "none", "i.laterIsANewItem": "true",
+                "i.leftOfLater": "0", "i.leftAfterDelete": "0",
+            ])
+        #expect(database.state.withLock { $0.events.isEmpty })
+    }
+
     /// What Undo would meet when an account changes what was saved: the report names the field, never its value.
     @Test func aFieldTheAccountChangesIsNamed() async {
         let database = FakeCalendarDatabase()

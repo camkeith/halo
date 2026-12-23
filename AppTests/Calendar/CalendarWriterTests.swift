@@ -674,6 +674,73 @@ final class CalendarWaitGate: Sendable {
         fixture.gate.fire()
     }
 
+    /// "Daily, after 4 times" from 8 December, added through the writer.
+    private func addDaily(_ fixture: CalendarWriterFixture) async throws -> [CalendarOccurrence] {
+        var draft = fixture.draft("Standup")
+        draft.recurrence = CalendarRepeatChoice.daily.recurrence(end: .afterCount(4))
+        await fixture.writer.create(draft)
+        let days = try await fixture.all()
+        try #require(days.count == 4)
+        return days
+    }
+
+    /// Halo itself ended the series sooner, which is no change made in another app.
+    @Test func anAddedSeriesCanBeUndoneAfterItsLaterEventsWereDeleted() async throws {
+        let fixture = CalendarWriterFixture()
+        let days = try await addDaily(fixture)
+        let deleting = Task { await fixture.writer.delete(days[2]) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.futureEvents)
+        _ = await deleting.value
+        await fixture.settle()
+        #expect(fixture.titles.count == 2)
+        #expect(fixture.undo.undoActionName == "Add Event")
+        fixture.undo.undo()
+        await fixture.settle()
+        #expect(fixture.titles.isEmpty)
+        #expect(fixture.seen.toasts.map(\.title) == ["Event added", "Event deleted"])
+        fixture.gate.fire()
+    }
+
+    @Test func aDeleteThatWaitsWhileItsSeriesIsSplitIsWritten() async throws {
+        let fixture = CalendarWriterFixture()
+        let days = try await addDaily(fixture)
+        let deleting = Task { await fixture.writer.delete(days[0]) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.thisEvent)
+        _ = await deleting.value
+        let from = CalendarEventDraft(occurrence: days[2])
+        var to = from
+        to.title = "Retro"
+        let saving = Task { await fixture.writer.save(days[2], from: from, to: to) }
+        try #require(await eventually { fixture.writer.prompt != nil })
+        fixture.writer.answer(.futureEvents)
+        #expect(await saving.value == .saved)
+        await fixture.settle()
+        #expect(fixture.titles == ["Standup", "Retro", "Retro"])
+        #expect(fixture.seen.toasts.map(\.title) == ["Event added", "Event deleted", "Event changed"])
+        fixture.gate.fire()
+    }
+
+    /// The later part of a series that was split is a new item: a second change finds it under its new key.
+    @Test func theLaterPartOfASplitSeriesCanBeChangedAgain() async throws {
+        let fixture = CalendarWriterFixture()
+        let days = try await addDaily(fixture)
+        var event = days[1]
+        for title in ["Retro", "Review"] {
+            let from = CalendarEventDraft(occurrence: event)
+            var to = from
+            to.title = title
+            let saving = Task { await fixture.writer.save(event, from: from, to: to) }
+            try #require(await eventually { fixture.writer.prompt != nil })
+            fixture.writer.answer(.futureEvents)
+            #expect(await saving.value == .saved)
+            event = try #require(fixture.service.pending.entries[event.key]?.value)
+        }
+        #expect(event.key.itemID != days[1].key.itemID)
+        #expect(fixture.titles == ["Standup", "Review", "Review", "Review"])
+    }
+
     @Test func editUndoTakesTheToastWithItSoItsUndoCannotRunAgain() async throws {
         let fixture = CalendarWriterFixture()
         await fixture.writer.create(fixture.draft())

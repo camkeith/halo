@@ -45,6 +45,7 @@
             var report = backend.writeProbe(in: calendars[0])
             let store = CalendarStore(backend: backend)
             report.merge(await storeReport(store, calendarID: calendars[0])) { first, _ in first }
+            report.merge(await splitReport(store, calendarID: calendars[0])) { first, _ in first }
             report["cleanup.eventsLeft"] = "\(backend.removeProbeEvents(from: calendars[0]))"
             return report
         }
@@ -100,6 +101,56 @@
                 } catch {
                     report["h.\(name).error"] = "\(step):\((error as? CalendarWriteError)?.reason.rawValue ?? "read")"
                 }
+            }
+            return report
+        }
+
+        /// (i) "All Future Events" from the second of four days: the later part is found and changed again under the key
+        /// the write gave back, and the first day, whose repeat now ends sooner, can still be deleted.
+        nonisolated static func splitReport(_ store: CalendarStore, calendarID: String, now: Date = Date()) async
+            -> [String: String]
+        {
+            var report: [String: String] = [:]
+            var step = "create"
+            do {
+                guard var draft = drafts(calendarID: calendarID, now: now).first?.1 else { return [:] }
+                let days = { (count: Int, date: Date) in
+                    Calendar.current.date(byAdding: .day, value: count, to: date) ?? date
+                }
+                (draft.start, draft.end) = (days(35, draft.start), days(35, draft.end))
+                draft.recurrence = CalendarRepeatChoice.daily.recurrence(end: .afterCount(4))
+                let first = try await found(store.create(draft))
+                step = "findSecond"
+                let shown = try await store.fetch(around(first, days: 7), hidden: [], depth: .full).occurrences
+                    .filter { $0.key.itemID == first.key.itemID }
+                    .sorted { $0.start < $1.start }
+                report["i.occurrences"] = "\(shown.count) of 4"
+                guard shown.count > 1 else { throw CalendarWriteError.gone }
+                let saved = try await read(shown[1], in: store)
+                var moved = saved
+                (moved.start, moved.end) = (saved.start.addingTimeInterval(3600), saved.end.addingTimeInterval(3600))
+                step = "moveLater"
+                let later = try await found(
+                    store.write(CalendarEventChange(from: saved, to: moved), to: shown[1], span: .future))
+                step = "readLater"
+                // The write gave back the later part's own repeat.
+                moved.recurrence = later.recurrence
+                let readBack = try await read(later, in: store)
+                report["i.laterReadsBackDifferently"] = differing(moved, readBack)
+                report["i.laterIsANewItem"] = "\(later.key.itemID != first.key.itemID)"
+                var changed = readBack
+                changed.title = "\(title) changed"
+                step = "changeLater"
+                let again = try await found(
+                    store.write(CalendarEventChange(from: readBack, to: changed), to: later, span: .future))
+                step = "deleteLater"
+                _ = try await store.remove(again, expected: CalendarEventDraft(occurrence: again), span: .future)
+                report["i.leftOfLater"] = "\(try await series(of: again, in: store))"
+                step = "deleteFirst"
+                _ = try await store.remove(first, expected: CalendarEventDraft(occurrence: first), span: .future)
+                report["i.leftAfterDelete"] = "\(try await series(of: first, in: store))"
+            } catch {
+                report["i.error"] = "\(step):\((error as? CalendarWriteError)?.reason.rawValue ?? "read")"
             }
             return report
         }
