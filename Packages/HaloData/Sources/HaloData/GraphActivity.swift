@@ -41,8 +41,17 @@ enum GraphActivity {
     }
 
     /// Counts a bucket again after its evidence was erased, in the same transaction, so no day outlives its source.
-    static func settle(_ db: Database, _ buckets: Set<Bucket>) throws {
-        for bucket in buckets {
+    /// `emptied` is a kind whose every source is going. Its days are deleted without counting what is left of them.
+    static func settle(_ db: Database, _ buckets: Set<Bucket>, emptied: String? = nil) throws {
+        if let emptied {
+            let nodes = Set(buckets.map(\.node))
+            try db.execute(
+                sql: "DELETE FROM activity_day WHERE source_kind=? AND node_key IN (SELECT value FROM json_each(?))",
+                arguments: [emptied, GraphLifecycle.json(Array(nodes))])
+            // A new refresh can renew what is not erased yet, and its days with it.
+            try mark(db, nodes)
+        }
+        for bucket in buckets where bucket.kind != emptied {
             // The memberships of one day are few, whatever the person's history, so the day comes first.
             let count =
                 try Int.fetchOne(

@@ -216,6 +216,35 @@ import Testing
         await again.close()
     }
 
+    /// Halo lost the calendar, and a new refresh arrives while the old rows are still being erased. What it renews is
+    /// counted again, and Forget part way through leaves no day either.
+    @Test func daysAreRightWhenARefreshOvertakesAnErasure() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        // More memberships than one batch erases.
+        let events = (0..<40).map { c.event("e\($0)", at: 10 + Double($0) * 24, "Jon Reed") }
+        func days() async throws -> Int {
+            while try await c.store.advanceGraphActivityWork(mayProceed: { true }) != .idle {}
+            return try await c.store.read { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM activity_day WHERE node_key=? AND source_kind='calendar'",
+                    arguments: [jon.id]) ?? -1
+            }
+        }
+        try await c.refresh(events)
+        #expect(try await days() == 40)
+        try await c.store.quarantineCalendarGraph(revision: c.grant.revision)
+        #expect(try await c.store.advanceGraphSourceCleanup(mayProceed: { true }))
+        #expect(try await !c.written().isEmpty)
+        try await c.refresh(events)
+        #expect(try await c.rows(jon.id).count == 40)
+        #expect(try await days() == 40)
+        #expect(try await c.store.revokeCalendarGraphAccess(revision: c.grant.revision))
+        #expect(try await days() == 0)
+        #expect(try await c.sound())
+    }
+
     /// No screen draws a stored invitation (the Graph draws them from the refresh itself), so losing the last one moves
     /// nobody the owner pinned, whichever way it goes, and the pin keeps its Undo. A pin on the event goes with the event.
     @Test(arguments: ["refresh", "uninvited", "quarantine", "forget"])

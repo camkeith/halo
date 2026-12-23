@@ -58,7 +58,7 @@ enum GraphLifecycle {
         try retire(
             db,
             members: "SELECT id FROM graph_membership WHERE kind='calendar' AND revision IS NOT ? LIMIT ?",
-            arguments: [generation, limit])
+            arguments: [generation, limit], emptying: generation == nil ? "calendar" : nil)
     }
 
     /// Withdraws single proofs whose source no longer supports them. The rest of the relation stays.
@@ -145,7 +145,8 @@ enum GraphLifecycle {
 
     private static func retire(
         _ db: Database, members query: String, arguments: StatementArguments, endpoint: String? = nil,
-        owner: (id: String, member: String)? = nil, copies: GraphBundleJournal.Copies = .init()
+        owner: (id: String, member: String)? = nil, copies: GraphBundleJournal.Copies = .init(),
+        emptying kind: String? = nil
     ) throws -> Bool {
         let members = try String.fetchAll(db, sql: query, arguments: arguments)
         guard !members.isEmpty || endpoint != nil else { return false }
@@ -299,7 +300,7 @@ enum GraphLifecycle {
         try db.execute(sql: "DELETE FROM entity WHERE id IN (SELECT value FROM json_each(?))", arguments: [entityIDs])
         try db.execute(
             sql: "DELETE FROM graph_node WHERE key IN (SELECT value FROM json_each(?))", arguments: [entityNodes])
-        try GraphActivity.settle(db, buckets)
+        try GraphActivity.settle(db, buckets, emptied: kind)
         try pruneLineages(db, ids: lineages)
         if !relationships.isEmpty {
             try db.execute(
