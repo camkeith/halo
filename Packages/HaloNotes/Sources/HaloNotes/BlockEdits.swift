@@ -809,7 +809,19 @@ extension BlockEdits.Document {
             Piece(
                 range: NSRange(location: end, length: 0), text: text + breaks(2 - existing),
                 caret: 2 * newline + caret)
-        ]
+        ] + numbersBelow(component, at: placement.end)
+    }
+
+    /// New numbers for the list at `start`, below a new numbered item with a blank line between them, which leaves them one
+    /// list to a reader. The new item goes on from `last`, or is 1.
+    func numbersBelow(_ component: Component, at start: Int?, after last: ItemMarker? = nil) -> [Piece] {
+        guard component == .numberedList, let start, let index = blockIndex(holding: start),
+            case .listItem = blocks[index].kind, let first = itemMarker(line(at: start)), first.indentColumns == 0,
+            first.delimiter == last?.delimiter ?? Unit.period
+        else { return [] }
+        return joining(
+            [first] + siblings(ofItemAt: index).after, after: last.flatMap(numberAfter) ?? 1,
+            in: last.map(listNumbers) ?? [])
     }
 
     func isBody(_ component: Component) -> Bool {
@@ -852,8 +864,11 @@ extension BlockEdits.Document {
         }
         let following = gap(after: taken.end)
         let range = NSRange(taken.start, taken.end)
+        // Blank lines around a numbered item leave it in the lists above and below.
+        let last = component == .numberedList ? lastItem(at: 0, before: taken.start) : nil
+        let marker = last.flatMap(numberAfter).map { "\($0)\(last?.delimiter == Unit.closeParen ? ")" : ".") " }
         let (content, caret) =
-            listMarker.map { ($0, ($0 as NSString).length) } ?? markup(component)
+            listMarker.map { ($0, ($0 as NSString).length) } ?? markup(component, listMarker: marker)
         let leadLength = (lead as NSString).length
         if listMarker != nil {
             // Words right below would carry on the new item's own.
@@ -880,6 +895,7 @@ extension BlockEdits.Document {
             ]
         }
         return [Piece(range: range, text: lead + content + breaks(2 - following.breaks), caret: leadLength + caret)]
+            + numbersBelow(component, at: following.next, after: last)
     }
 
     // MARK: Front matter
@@ -1065,23 +1081,23 @@ extension BlockEdits.Document {
     /// The lines nested in `item` moved in by the columns its longer number adds (`9.` to `10.`): left where they were,
     /// they would fall out of the item. The columns go in front, before any tabs of theirs. A nested item that already
     /// reaches the item's words stays, with the lines nested in it, as an item behind a tab does past a number of two
-    /// digits, and so does any line that starts with a tab and reaches them.
+    /// digits, and so does any line that starts with a tab and reaches the words of the item around it.
     func widening(_ item: ItemMarker, by columns: Int) -> [Piece] {
         guard columns > 0 else { return [] }
-        let content = contentWidth(of: item) + columns
-        // Whether the last item right in this one stays, and the column the lines nested in that item sit at.
-        var stays = false
-        var inner = Int.max
+        // The items around the line, innermost last: the column of their words, before and after.
+        var around = [(before: contentWidth(of: item), after: contentWidth(of: item) + columns)]
         return nestedLines(after: item, from: item.line.next).compactMap { nested in
             let own = units.indentation(nested.start, nested.end).columns
-            if own < inner {
-                let child = isThematicBreakLine(nested) || isInsideOpenRun(nested.start) ? nil : itemMarker(nested)
-                stays = child != nil && own >= content
-                inner = child.map(contentWidth) ?? .max
-            }
+            while around.count > 1, own < around[around.count - 1].before { around.removeLast() }
+            let (before, after) = around[around.count - 1]
+            let child = isThematicBreakLine(nested) || isInsideOpenRun(nested.start) ? nil : itemMarker(nested)
             let startsWithTab = units[nested.start] == Unit.tab
-            if stays || (startsWithTab && own >= content) { return nil }
-            return movingIndent(nested, by: columns, keepsTabs: !startsWithTab)
+            let stays = own >= after && (after == before || startsWithTab || (child != nil && around.count == 1))
+            if let child {
+                let content = contentWidth(of: child)
+                around.append((content, content + (stays ? 0 : columns)))
+            }
+            return stays ? nil : movingIndent(nested, by: columns, keepsTabs: !startsWithTab && child == nil)
         }
     }
 }

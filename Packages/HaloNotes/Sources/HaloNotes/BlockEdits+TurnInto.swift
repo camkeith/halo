@@ -754,9 +754,14 @@ extension BlockEdits.Document {
             default: false
             }
         }()
-        // The next number and the step to the one after it, for items right in the item whose content is at `outer`.
-        var count = (next: 1, step: 1)
+        // The numbers above, the next one and the step to the one after it, for items right in the item whose content is
+        // at `outer`.
+        var count: NumbersGoingOn = ([], nil, 1, 1)
         var outer = Int.max
+        // The numbered lists written so far that a list below could go on in, innermost last: their items' column, the
+        // column past which lines are in the last one, and their numbers.
+        var lists: [(columns: Int, content: Int, delimiter: UInt16, numbers: [Int])] = []
+        let below = target == .numberedList ? blockBelow(lastLine) : nil
         var previous: MarkedLine?
         // The line of words directly above, a removed underline or fence between them left out.
         var above: MarkedLine?
@@ -812,16 +817,32 @@ extension BlockEdits.Document {
                 while let last = numbering.last, columns < last.column { numbering.removeLast() }
                 if target == .numberedList, numbering.isEmpty {
                     let around = enclosingColumn(of: mark, known: &enclosing)
-                    if around < outer { count = numbersGoingOn(at: mark.indentColumns, before: changes) }
+                    if around < outer { count = numbersGoingOn(to: mark, before: changes, below: below) }
                     outer = min(outer, around)
                 }
-                let prefix = prefix(for: target, mark, indent: indent, number: numbering.last?.next ?? count.next)
-                if numbering.isEmpty { count.next += count.step } else { numbering[numbering.count - 1].next += 1 }
-                pieces.append(minimal(NSRange(mark.line.start, mark.contentStart), prefix))
+                let isOutermost = numbering.isEmpty
+                let number = numbering.last?.next ?? count.next
+                let delimiter = (isOutermost ? count.delimiter : nil) ?? mark.item?.delimiter ?? Unit.period
+                let prefix = prefix(for: target, mark, indent: indent, number: number, delimiter: delimiter)
+                if isOutermost { count.next += count.step } else { numbering[numbering.count - 1].next += 1 }
+                var words = mark.contentStart
+                if mark.kind == .checklist, target != .checklist {
+                    // Left there, the spaces after a task box would widen the new marker past the item's nested lines.
+                    while words < mark.line.end, Unit.isSpaceOrTab(units[words]) { words += 1 }
+                }
+                pieces.append(minimal(NSRange(mark.line.start, words), prefix))
                 let marker = Array(prefix.utf16)
                 // Past the new marker, without its task box.
                 innerColumn = marker.columns(0, marker.count) - (target == .checklist ? 4 : 0)
                 numbering.append((innerColumn, 1))
+                if target == .numberedList {
+                    while let last = lists.last, last.columns > mark.indentColumns { lists.removeLast() }
+                    if lists.last?.columns != mark.indentColumns {
+                        lists.append((mark.indentColumns, 0, delimiter, isOutermost ? count.above : []))
+                    }
+                    lists[lists.count - 1].content = mark.item.map(contentWidth) ?? innerColumn
+                    lists[lists.count - 1].numbers.append(number)
+                }
                 if let item = mark.item {
                     // Where the lines nested in the item go: past the new marker, to the content of the item around
                     // a body paragraph, and to the line's start under any other kind.
@@ -862,6 +883,12 @@ extension BlockEdits.Document {
         {
             pieces.append(
                 Piece(range: NSRange(location: lastLine.end, length: 0), text: newline, caret: nil, trails: true))
+        }
+        // A numbered list right below goes on from the new items.
+        for list in lists {
+            guard let below, let last = list.numbers.last else { break }
+            let items = self.list(at: list.columns, delimiter: list.delimiter, below: below, past: list.content)
+            pieces += joining(items, after: last, in: list.numbers)
         }
         // Numbered items left at the list's start: a removal renumbers the rest.
         pieces += renumberAfterRemoval(changes: changes, target: target)
@@ -930,7 +957,9 @@ extension BlockEdits.Document {
     }
 
     /// The marker a line takes for `target`, after `indent` where the kind keeps it.
-    func prefix(for target: BlockEdits.Component, _ mark: MarkedLine, indent: String, number: Int) -> String {
+    func prefix(
+        for target: BlockEdits.Component, _ mark: MarkedLine, indent: String, number: Int, delimiter: UInt16
+    ) -> String {
         switch target {
         case .heading(let level): return String(repeating: "#", count: min(6, max(1, level))) + " "
         case .bulletedList:
@@ -939,9 +968,7 @@ extension BlockEdits.Document {
         case .checklist:
             if let item = mark.item, let bullet = item.bullet { return indent + bulletString(bullet) + " [ ] " }
             return indent + "- [ ] "
-        case .numberedList:
-            let delimiter = mark.item?.delimiter == Unit.closeParen ? ")" : "."
-            return indent + "\(number)\(delimiter) "
+        case .numberedList: return indent + "\(number)\(delimiter == Unit.closeParen ? ")" : ".") "
         case .quote, .callout: return "> "
         case .bodyText, .codeBlock, .table, .divider, .embed: return indent
         }
@@ -949,13 +976,31 @@ extension BlockEdits.Document {
 
     func bulletString(_ unit: UInt16) -> String { UnicodeScalar(unit).map { String(Character($0)) } ?? "-" }
 
-    /// The number of a new numbered item at `columns`, and the step to the next one: on from the last item of the list
-    /// above the changed lines that it joins, else from 1. A list that repeats one number goes on repeating it.
-    func numbersGoingOn(at columns: Int, before changes: [Change]) -> (next: Int, step: Int) {
-        guard let start = firstLine(of: changes)?.start, let last = lastItem(at: columns, before: start),
-            let number = last.number, let next = numberAfter(last)
-        else { return (1, 1) }
-        return (next, next == number ? 0 : 1)
+    /// The numbers and the delimiter of the list above the changed lines, if any, then the next number and the step to the
+    /// one after it.
+    typealias NumbersGoingOn = (above: [Int], delimiter: UInt16?, next: Int, step: Int)
+
+    /// How a new numbered item at `mark` counts: on from the last item of the list above the changed lines that it joins,
+    /// with its delimiter, else from 1. A list that repeats one number, here or below, goes on repeating it.
+    func numbersGoingOn(to mark: MarkedLine, before changes: [Change], below: Int?) -> NumbersGoingOn {
+        let last = firstLine(of: changes).flatMap { lastItem(at: mark.indentColumns, before: $0.start) }
+        let above = last.map(listNumbers) ?? []
+        let delimiter = last?.delimiter
+        let items = below.map {
+            list(
+                at: mark.indentColumns, delimiter: delimiter ?? mark.item?.delimiter ?? Unit.period, below: $0,
+                past: mark.item.map(contentWidth) ?? mark.indentColumns + 3)
+        }
+        let new = Self.numberAfter(last?.number ?? 0, in: above, with: items?.compactMap(\.number) ?? [])
+        return (above, delimiter, new.next, new.step)
+    }
+
+    /// The index of the block that ends with `line`, words that only carry it on left out; nil where more of a quote
+    /// follows, which stays between the changed lines and what is below.
+    func blockBelow(_ line: BlockScanner.Line) -> Int? {
+        guard let index = blockIndex(holding: line.start) else { return nil }
+        if line.next < blocks[index].range.end, marked(self.line(at: line.next)).kind != .plain { return nil }
+        return index
     }
 
     /// The replacement of `range` by `text` trimmed to the units that differ, so unchanged marker characters
@@ -981,9 +1026,19 @@ extension BlockEdits.Document {
     /// tab counted to its stop, without a task box. An item with nothing after its marker, or with more than four
     /// columns there (its content is code), takes one column after the marker.
     func contentWidth(of item: ItemMarker) -> Int {
-        let marker = item.indentColumns + (item.numberRange.map { $0.length + 1 } ?? 1)
+        item.markerEnd == item.line.end ? markerColumn(of: item) + 1 : contentOnceTyped(item)
+    }
+
+    /// The same for an empty item once it holds a word at its line's end: the spaces there stay after its marker.
+    func contentOnceTyped(_ item: ItemMarker) -> Int {
+        let marker = markerColumn(of: item)
         let content = units.columns(item.line.start, item.markerEnd)
-        return item.markerEnd == item.line.end || content - marker > 4 ? marker + 1 : content
+        return (1...4).contains(content - marker) ? content : marker + 1
+    }
+
+    /// The column right after `item`'s marker.
+    func markerColumn(of item: ItemMarker) -> Int {
+        item.indentColumns + (item.numberRange.map { $0.length + 1 } ?? 1)
     }
 
     /// The column the content of the innermost item around `mark`'s line starts at, or 0 outside a list. `known` holds
@@ -1054,6 +1109,11 @@ extension BlockEdits.Document {
             current = line(at: current.next)
         }
         return result
+    }
+
+    /// Whether a scanned block starts on `line`.
+    func startsBlock(_ line: BlockScanner.Line) -> Bool {
+        blockIndex(holding: line.start).map { blocks[$0].range.location } == line.start
     }
 
     /// Whether an unmarked line continues the words of the line above it, in the same paragraph, item or quote.

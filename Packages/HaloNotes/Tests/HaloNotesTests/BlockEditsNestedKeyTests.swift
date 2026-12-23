@@ -325,6 +325,12 @@ import Testing
                 "ol", "  li 8. a", "  li 9. n", "  li 10. b", "    li - x", "    li - y", "      li - z", "    li - w",
                 "      li - v",
             ])
+        // An item behind two tabs, or spaces and a tab, goes along with the one it is nested in.
+        for lines in ["\t1.  x\n\t\t1.  y", "    1.  x\n    \t1.  y"] {
+            expect(
+                "return", "8.  a‸\n9.  b\n" + lines, "8.  a\n9. ‸\n10.  b\n     1.  x\n         1.  y", typed: "n",
+                blocks: ["ol", "  li 8.  a", "  li 9. n", "  li 10.  b", "    li 1.  x", "      li 1.  y"])
+        }
         // Code nested in it keeps its own tabs.
         expect(
             "return", "8. a‸\n9. b\n\n   ```\n   \tx\n   ```", "8. a\n9. ‸\n10. b\n\n    ```\n    \tx\n    ```")
