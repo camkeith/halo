@@ -1,0 +1,39 @@
+# Temporary: runs chosen app suites of one commit. This branch is never merged.
+name: App suites
+on:
+  push:
+    branches: ['appsuites/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    env:
+      ONLY: "HaloAppTests/LibraryFocusTests HaloAppTests/ZzPaletteProbe"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          version="$(cat .xcode-version)"; [ -d "/Applications/Xcode_$version.app" ] || version=27.2
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+          system_profiler SPDisplaysDataType | grep -iE 'resolution|retina|ui looks' || true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: none
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-
+      - run: make bootstrap
+      - run: make build-for-testing
+      - run: make test-without-building ONLY="$ONLY"
+        env:
+          TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS: 1
+          TEST_RUNNER_HALO_TIMING_SLACK: 1000
