@@ -653,21 +653,25 @@ struct DictationInsertionQueueTests {
         // A web field takes a paste, and it is slow to show it: Paste Last's restore waits its second.
         rig.ax.setFocus(focus(.web), pid: DictationRig.notes.pid)
         rig.world.update { $0.readable = false }
+        // Both wait in line first: the fake clock lets Paste Last finish at once, before a command could join it.
+        holdTheQueue()
         controller.pasteLast()
-        #expect(await eventually { queue.isBusy && rig.world.snapshot.chordAt != nil })
+        #expect(await eventually { queue.queued == 1 })
         var clipAtTurn: Clip?
         let command = Task { @MainActor in
             await queue.enter(.replace)
             clipAtTurn = rig.world.snapshot.clip
             queue.leave()
         }
-        #expect(await eventually { queue.queued == 1 })
+        #expect(await eventually { queue.queued == 2 })
+        queue.leave()
         #expect(
             await eventually {
                 rig.advance(.milliseconds(100))
                 return controller.pendingPasteCount == 0
             })
         await command.value
+        #expect(rig.world.snapshot.chordAt != nil)
         #expect(clipAtTurn == .restored)
     }
 }
