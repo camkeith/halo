@@ -55,8 +55,14 @@
         private static var calendarWindows: [Entry] {
             typealias C = CalendarSectionSnapshot
             typealias O = CalendarSectionSnapshot.Options
+            /// Photographed once its events are drawn, unless the entry shows a calendar that has none to draw.
             func section(_ name: String, _ options: O = O()) -> Entry {
-                Entry(name: name, make: { C.window(options) })
+                let hasEvents =
+                    options.authorization == .fullAccess && !options.failsFetch && options.stallsFetch == 0
+                    && !options.events.isEmpty
+                return Entry(
+                    name: name, make: { C.window(options) }, afterShow: hasEvents ? C.apply { _ in } : nil,
+                    opensChild: false)
             }
             func popover(
                 _ name: String, _ options: O = O(),
@@ -146,6 +152,35 @@
                 state(
                     "calendar-week-all-day-open", with { $0.events = D.events + D.allDayEvents },
                     apply: C.apply { $0.model.allDayExpanded = true }),
+                // Bars that go on past the days shown: the hours keep their place and each bar shows its name.
+                section(
+                    "calendar-day-all-day-2-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 2)]
+                    }),
+                section(
+                    "calendar-day-all-day-3-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 3)]
+                    }),
+                section(
+                    "calendar-day-all-day-9-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 3, days: 9)]
+                    }),
+                section(
+                    "calendar-week-all-day-past-the-week",
+                    with {
+                        $0.events =
+                            D.events + [
+                                D.longAllDayEvent("Jon out of office", from: 5, days: 2, calendar: "team"),
+                                D.longAllDayEvent("Design conference", from: 7, days: 3, calendar: "work"),
+                                D.longAllDayEvent("Trip to Tahoe", from: 5, days: 9),
+                            ]
+                    }),
                 section(
                     "calendar-week-statuses",
                     with {

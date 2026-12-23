@@ -944,7 +944,8 @@ extension EnvironmentValues {
         #endif
         let content = CalendarOverflowView(
             day: day, rows: rows, span: span, model: model, calendar: calendar, router: router,
-            currentTime: currentTime, showsEventZone: showsEventZone(), openDay: navigate, choose: choose
+            currentTime: currentTime, showsEventZone: showsEventZone(), keyboardNavigation: keyboardNavigation(),
+            openDay: navigate, choose: choose
         ) { [weak self] in
             self?.dismissOverflow()
         }
@@ -1254,6 +1255,7 @@ private struct CalendarOverflowView: View {
     let router: (any CalendarLinkRouter)?
     let currentTime: () -> Date
     let showsEventZone: Bool
+    let keyboardNavigation: Bool
     let openDay: (() -> Void)?
     let choose: (OccurrenceKey) -> Void
     let close: () -> Void
@@ -1279,11 +1281,12 @@ private struct CalendarOverflowView: View {
                 }
                 .buttonStyle(CalendarPlainLinkStyle())
                 .accessibilityLabel("Back to events")
+                .padding([.top, .leading], HaloTokens.Spacing.lg)
                 CalendarEventPopoverView(
                     model: model, source: .week(origin), calendar: calendar, router: router,
-                    currentTime: currentTime, showsEventZone: showsEventZone, focusRootOnOpen: true, close: back)
+                    currentTime: currentTime, showsEventZone: showsEventZone, focusRootOnOpen: true,
+                    outlinesRootFocus: keyboardNavigation, close: back)
             }
-            .padding([.top, .leading, .trailing], HaloTokens.Spacing.lg)
         } else {
             list
                 .padding(HaloTokens.Spacing.lg)
@@ -1294,9 +1297,12 @@ private struct CalendarOverflowView: View {
     private var list: some View {
         let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.wide).month(.wide).day()
+        let events = rows.events.map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+        let timeWidth = CalendarListTime.width(of: events.map(time))
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             Text([day.formatted(dateStyle), span].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
             if let openDay {
                 Button(action: openDay) {
                     Label("Open in Day View", systemImage: "chevron.right")
@@ -1306,15 +1312,16 @@ private struct CalendarOverflowView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                        ForEach(rows.events, id: \.key) { event in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(events, id: \.key) { event in
                             let selected = rows.selection == event.key
                             Button {
                                 choose(event.key)
                             } label: {
-                                row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+                                row(event, timeWidth: timeWidth)
+                                    .padding(HaloTokens.Spacing.xs)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(selected ? HaloTokens.Color.selection.color : .clear)
+                                    .modifier(CalendarRowSelection(isSelected: selected, isFocused: listFocused))
                                     .modifier(CalendarRowHover(reduceMotion: model.reduceMotion, isSelected: selected))
                                     .contentShape(Rectangle())
                             }
@@ -1328,6 +1335,7 @@ private struct CalendarOverflowView: View {
                 }
                 .focusable()
                 .focused($listFocused)
+                .focusEffectDisabled()
                 .task {
                     // The detail's focus target must leave before the list can reclaim focus.
                     await Task.yield()
@@ -1344,18 +1352,48 @@ private struct CalendarOverflowView: View {
 
     private func back() { model.openPopover = nil }
 
-    private func row(_ event: CalendarOccurrence) -> some View {
+    private func time(_ event: CalendarOccurrence) -> String {
+        event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar)
+    }
+
+    private func row(_ event: CalendarOccurrence, timeWidth: CGFloat) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             CalendarSwatchDot(swatch: CalendarBlockContent.swatch(event.color))
-            Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
+            Text(time(event))
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize()
+                .frame(width: timeWidth, alignment: .leading)
             Text(event.title.isEmpty ? "New Event" : event.title)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .lineLimit(2)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A list popover's selected row (D16): the `selection` fill, and a 2 pt `graphite` outline while the list has focus.
+/// It stands in for the system's frame around the whole list, which ran through the rows' text.
+struct CalendarRowSelection: ViewModifier {
+    let isSelected: Bool
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+        content
+            .background(isSelected ? HaloTokens.Color.selection.color : .clear, in: shape)
+            .overlay {
+                if isSelected, isFocused { shape.strokeBorder(HaloTokens.Color.graphite.color, lineWidth: 2) }
+            }
+    }
+}
+
+/// One width for the times of a list popover, the longest one's, so the titles after them line up.
+enum CalendarListTime {
+    static func width(of times: [String]) -> CGFloat {
+        let measure = EventBlockFontMeasure()
+        return times.map { measure.width(of: $0, role: .time) }.max() ?? 0
     }
 }
 
@@ -1529,6 +1567,8 @@ struct CalendarEventPopoverView: View {
     /// Settings › Calendar › Time zone support: the Date row adds the event's own zone's times.
     var showsEventZone = false
     var focusRootOnOpen = false
+    /// Outlines the content while its root has focus: with Keyboard navigation on (D12).
+    var outlinesRootFocus = false
     var onEscape: (() -> Void)? = nil
     /// A popover's fixed width, which the notes preview is cut for; nil measures it (the resizable Day ledger).
     var width: CGFloat? = nil
@@ -1566,10 +1606,7 @@ struct CalendarEventPopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let currentEvent { details(for: currentEvent) }
             } else if let move = movedEvent {
-                let day = move.start.formatted(
-                    Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
-                        .weekday(.abbreviated).month(.abbreviated).day())
-                Text("Moved to \(day), \(time(move.start)).")
+                Text(Self.movedText(to: move.start, calendar: calendar))
                     .foregroundStyle(HaloTokens.Color.ink.color)
             } else if let currentEvent {
                 details(for: currentEvent)
@@ -1605,8 +1642,19 @@ struct CalendarEventPopoverView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(HaloTokens.Spacing.lg)
-        .focusable(focusRootOnOpen)
-        .focused($rootFocused)
+        .background {
+            // The root's own focus, without the system's frame around the content. Behind the content and not around
+            // it, because a view that turns the frame off turns off the focus rings of the buttons inside it too.
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                .strokeBorder(
+                    outlinesRootFocus && rootFocused ? HaloTokens.Color.graphite.color : .clear, lineWidth: 2
+                )
+                .padding(HaloTokens.Spacing.xs)
+                .focusable(focusRootOnOpen)
+                .focused($rootFocused)
+                .focusEffectDisabled()
+                .accessibilityHidden(true)
+        }
         .onAppear { if focusRootOnOpen { rootFocused = true } }
         .onExitCommand(perform: onEscape ?? close)
         .onChange(of: isWeekPopoverOpen) { _, shown in
@@ -1975,12 +2023,14 @@ struct CalendarEventPopoverView: View {
             invitation(for: event)
             let detail = presentedDetail(for: event)
             if let detail {
-                if !detail.invitees.isEmpty {
+                // "From <organizer>" above names the organizer; the list is everyone else.
+                let others = detail.invitees.filter { !$0.isOrganizer }
+                if !others.isEmpty {
                     if popoverState(for: event).invitationLabel == nil {
                         Text("Invitees").foregroundStyle(detailLabelInk)
                     }
                     CalendarEventInvitees(
-                        names: detail.invitees.map(\.displayName), expanded: expandedInvitees == event.key
+                        names: others.map(\.displayName), expanded: expandedInvitees == event.key
                     ) { expandedInvitees = expandedInvitees == event.key ? nil : event.key }
                 }
             } else if event.hasInvitees, model.isReadingEventDetail {
@@ -2111,9 +2161,14 @@ struct CalendarEventPopoverView: View {
         }
     }
 
-    private func time(_ date: Date) -> String {
-        date.formatted(
-            Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+    private func time(_ date: Date) -> String { CalendarTimeText.clockWithDayPeriod(date, calendar: calendar) }
+
+    /// "Moved to Thu, Dec 17, 3:00 PM." (D14).
+    static func movedText(to start: Date, calendar: Calendar) -> String {
+        let day = start.formatted(
+            Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+                .weekday(.abbreviated).month(.abbreviated).day())
+        return "Moved to \(day), \(CalendarTimeText.clockWithDayPeriod(start, calendar: calendar))."
     }
 
     /// The Date row: the display zone's day and times, a floating note, or the event's own zone's times with Time

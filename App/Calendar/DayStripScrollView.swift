@@ -169,6 +169,9 @@ final class DayStripScrollView: NSScrollView {
     var onMoving: ((Bool) -> Void)?
     /// A content fade under Reduce Motion: the container fades the columns once.
     var onFade: (() -> Void)?
+    /// The width a scroll bar that is always shown takes beside the hours, at each layout: a mouse plugged in, or the
+    /// Appearance setting, changes it while the grid is open.
+    var onScrollBarWidth: ((CGFloat) -> Void)?
     /// The clock the spring runs on; tests step it by hand.
     var clock: () -> TimeInterval = { CACurrentMediaTime() }
     var openSelection: (() -> Bool)?
@@ -197,6 +200,17 @@ final class DayStripScrollView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func tile() {
+        super.tile()
+        guard bounds.width > 0 else { return }
+        // The hours follow the grid's width here: SwiftUI sizes them before it resizes this view, so after a zoom of
+        // the window they kept the old width.
+        if let documentView, documentView.frame.width != contentSize.width {
+            documentView.setFrameSize(NSSize(width: contentSize.width, height: documentView.frame.height))
+        }
+        onScrollBarWidth?(bounds.width - contentSize.width)
+    }
 
     // MARK: Input
 

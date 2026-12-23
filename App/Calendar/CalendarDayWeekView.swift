@@ -63,7 +63,7 @@ struct CalendarDayWeekView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let area = max(1, proxy.size.width - TimeGutterView.width)
+            let area = max(1, proxy.size.width - TimeGutterView.width - strip.scrollBarWidth)
             let columnWidth = area / CGFloat(periodColumns)
             let context = gridContext(columnWidth: columnWidth)
             VStack(spacing: 0) {
@@ -162,6 +162,9 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             if !moving, let strip { coordinator.settled(strip: strip) }
         }
         view.onFade = { [weak strip] in strip?.fades += 1 }
+        view.onScrollBarWidth = { [weak strip] width in
+            if let strip, strip.scrollBarWidth != width { strip.scrollBarWidth = width }
+        }
         view.loadedOffsets = { [weak strip] in
             guard let strip else { return nil }
             return coordinator.loadedOffsets(strip: strip)
@@ -274,6 +277,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 view.onOffset = nil
                 view.onMoving = nil
                 view.onFade = nil
+                view.onScrollBarWidth = nil
                 view.loadedOffsets = nil
                 view.openSelection = nil
                 view.gridKeys = nil

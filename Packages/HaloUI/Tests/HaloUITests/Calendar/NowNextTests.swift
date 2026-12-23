@@ -132,10 +132,10 @@ import Testing
         let clear = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 30), days: week(from: 6)))
         #expect(clear.hiddenHours.isEmpty)
     }
-    /// The rule and its time had covered "+2 more" in today's column.
+    /// The rule had struck through "+2 more" in today's column.
     @Test @MainActor func aMoreLabelKeepsClearOfTheNowLine() throws {
         let now = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 18), days: week(from: 6)))
-        #expect(now.mark.contains(now.y) && now.mark.contains(now.y + HaloTokens.Typography.monoMeta.lineHeight))
+        #expect(now.mark == (now.y.rounded() - 1)...(now.y.rounded() + 2))
         let label = CalendarMoreBlockView.labelSpan
         // 1:30 to 2:54 PM at 48 pt an hour: the mark crosses the middle, with more room above it.
         let top: CGFloat = 13.5 * 48

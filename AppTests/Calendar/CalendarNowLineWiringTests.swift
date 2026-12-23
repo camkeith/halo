@@ -29,6 +29,8 @@ import Testing
         let host = NSHostingView(rootView: CalendarSectionView(section: section))
         host.frame = NSRect(x: 0, y: 0, width: 896, height: 500)
         let document = try await hoursDocument(in: host, ready: { section.now == now })
+        // Narrower than 120 pt on a Mac whose scroll bars are always shown.
+        let column = try #require(strip(in: host)).configuration.columnWidth
         let rule = try swatch(HaloTokens.Color.rule)
         let session = UUID()
         let listening = DictationState.listening(.pushToTalk, sessionID: session)
@@ -44,7 +46,7 @@ import Testing
                 await eventually {
                     host.layoutSubtreeIfNeeded()
                     guard let image = try? bitmap(document) else { return false }
-                    let todayEdge = Int(TimeGutterView.width) + 240
+                    let todayEdge = Int(TimeGutterView.width + 2 * column)
                     let y = 11 * 96 + 8
                     let pillHasInk = ((y - 8)...(y + 8)).contains { row in
                         (0..<Int(TimeGutterView.width)).contains { x in matches(ink, in: image, x: x, y: row) }
@@ -74,11 +76,12 @@ import Testing
         let host = NSHostingView(rootView: CalendarSectionView(section: section))
         host.frame = NSRect(x: 0, y: 0, width: 896, height: 500)
         let document = try await hoursDocument(in: host, ready: { section.now == first })
+        let column = try #require(strip(in: host)).configuration.columnWidth
 
         let hourY = 11 * 96
         let before = try bitmap(document)
-        let todayX = TimeGutterView.width + 2 * 120 + 60
-        let otherX = TimeGutterView.width + 60
+        let todayX = TimeGutterView.width + 2.5 * column
+        let otherX = TimeGutterView.width + 0.5 * column
         let firstY = hourY + 8
         let nextY = hourY + 10
         #expect(darkness(before, x: Int(todayX), y: firstY) > darkness(before, x: Int(otherX), y: firstY) + 0.15)

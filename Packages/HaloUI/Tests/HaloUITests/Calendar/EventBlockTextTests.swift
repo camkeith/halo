@@ -1,5 +1,5 @@
-import CoreGraphics
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -237,5 +237,26 @@ import Testing
     @Test func titleSizeFollowsTheHourHeight() {
         let sizes = TimeGridLayout<String>.hourHeights.map { EventBlockFontMeasure.titleSize(forHourHeight: $0) }
         #expect(sizes == [12, 12, 12, 13, 14, 16])
+    }
+
+    /// An all-day bar that goes on past the days in view draws its title in the part of it that is.
+    @Test @MainActor func aBlockDrawsItsTextInItsSpan() throws {
+        func firstInk(_ span: ClosedRange<CGFloat>?) throws -> Int {
+            let block = EventBlockView(
+                content: EventBlockContent(title: "Trip", timeRange: "", startTime: ""), state: EventBlockState(),
+                swatch: CalendarSwatch(
+                    light: BlockRGB(red: 0.7, green: 0.3, blue: 0.9), dark: BlockRGB(red: 0.7, green: 0.3, blue: 0.9)),
+                size: CGSize(width: 300, height: 20), titleSize: 12, increaseContrast: false, textSpan: span)
+            let renderer = ImageRenderer(
+                content: block.background(HaloTokens.Color.ground.color).environment(\.colorScheme, .light))
+            let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            // The title is near black; the fill and the stripe are not.
+            return try #require(
+                (0..<image.pixelsWide).first { x in
+                    (0..<image.pixelsHigh).contains { (image.colorAt(x: x, y: $0)?.greenComponent ?? 1) < 0.25 }
+                })
+        }
+        #expect((7...10).contains(try firstInk(nil)))
+        #expect((107...110).contains(try firstInk(100...300)))
     }
 }

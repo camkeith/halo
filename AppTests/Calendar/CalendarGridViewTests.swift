@@ -295,6 +295,37 @@ import Testing
         #expect(shortRows.heights == [CalendarDayHeaderView.allDayRowHeight])
     }
 
+    /// A bar that began before the first visible day drew its name before the grid's edge, out of view.
+    @Test func anAllDayBarNamesItselfInTheDaysInView() throws {
+        func span(first: Int, days: Int, visible: Int) -> ClosedRange<CGFloat> {
+            CalendarDayHeaderView.textSpan(
+                barX: CGFloat(first) * 100 + 1, width: CGFloat(days) * 100 - 2, columnWidth: 100,
+                viewport: CGFloat(visible) * 100)
+        }
+        // Wholly in view, begun two days before, going on after the last day, and both.
+        #expect(span(first: 1, days: 3, visible: 7) == 0...298)
+        #expect(span(first: -2, days: 5, visible: 7) == 199...498)
+        #expect(span(first: 6, days: 2, visible: 7) == 0...99)
+        #expect(span(first: -1, days: 3, visible: 1) == 99...199)
+        // Leaving on either side, the name keeps the width of one day.
+        #expect(span(first: -3, days: 3, visible: 7) == 200...298)
+        #expect(span(first: 7, days: 2, visible: 7) == 0...98)
+
+        // The row grows for the days in view, not for the hidden ones.
+        var trip = occurrence("trip", day: 5, hour: 0, allDay: true)
+        trip.end = FakeCalendar.date(9)
+        trip.title = "Trip to the lake house with Jon"
+        let grid = CalendarWeekGrid(
+            days: (6...14).map { FakeCalendar.date($0) }, occurrences: [trip], calendar: calendar,
+            settings: CalendarSettings(), dayWidth: 110, allDayOpen: false)
+        let segment = try #require(grid.layout.allDay.segments.first)
+        #expect(segment.firstColumn == 0 && segment.columnCount == 3)
+        let whole = CalendarDayHeaderView.allDayRows(grid: grid, columnWidth: 110)
+        let inView = CalendarDayHeaderView.allDayRows(grid: grid, columnWidth: 110, visible: 2..<9)
+        #expect(whole.total == CalendarDayHeaderView.allDayRowHeight)
+        #expect(inView.total > whole.total)
+    }
+
     @Test func dayAndWeekDrawInAHostingView() async {
         let harness = CalendarModelHarness(events: [
             CalendarModelHarness.event("review", day: 8, hour: 10),
