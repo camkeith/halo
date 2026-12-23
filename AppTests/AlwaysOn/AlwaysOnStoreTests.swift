@@ -50,7 +50,7 @@ import Testing
                 defer { if state.failures > 0 { state.failures -= 1 } }
                 return (state.audio.removeValue(forKey: sessionID) ?? [], state.deaf, state.failures > 0)
             }
-            if fails { throw SpeechServiceError.engineFailed }
+            if fails { throw SpeechServiceError.engineFailed("lost") }
             var segments: [LiveTranscriptSegment] = []
             var start: Int?
             // Tenths of a second, and one past the end to close the last stretch.
@@ -80,19 +80,18 @@ import Testing
         let rig: AlwaysOnRig
         let transcripts: AlwaysOnTranscripts
         let settings: AlwaysOnSettingsModel
-        private(set) var log: [String] = []
-        private let box = MeetingBox<(@Sendable (String) -> Void)?>(nil)
+        private let lines = MeetingBox<[String]>([])
 
         /// `earlier` is the run before this one. With `transcribes` false no transcript is written, as when Halo goes
         /// away first.
         init(_ store: LocalStore, after earlier: Run? = nil, transcribes: Bool = true) {
             self.store = store
             let pass = MeetingPostPass(store: store, speech: speech)
-            let box = box
+            let lines = lines
             let transcripts = AlwaysOnTranscripts(
                 .init(
                     library: store, transcribe: { await pass.finished($0) }, cancel: { pass.cancel($0) },
-                    meetingWaits: { false }, lowPower: { false }, log: { box.value?($0) }))
+                    meetingWaits: { false }, lowPower: { false }, log: { lines.set(lines.value + [$0]) }))
             self.transcripts = transcripts
             let microphone = microphone
             let route = OutputRouteObserver(onChange: { _ in }, latency: { 0 })
@@ -109,10 +108,11 @@ import Testing
             self.rig = rig
             settings = AlwaysOnSettingsModel(settings: rig.settings, controller: { [weak rig] in rig?.controller })
             settings.library = store
-            box.set { line in Task { @MainActor [weak self] in self?.log.append(line) } }
         }
 
         var controller: AlwaysOnController { rig.controller }
+        /// The transcripts' log lines.
+        var log: [String] { lines.value }
 
         /// Turned on, with someone who starts to speak at 4 s and stops at `end`. The conversation begins at 2 s.
         func hear(until end: Double) async {
