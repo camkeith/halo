@@ -115,6 +115,15 @@ enum NoticeMapping {
             typingOff = !HaloEdition.isAppStore && report.scope == .notGranted && !skipped.contains(.typing)
             listenerFailed = report.hotkeyReady && listener == .failed
         }
+
+        /// H1 in the words for what macOS answered, or for never having been asked.
+        var microphoneNotice: HaloNotice? {
+            switch microphone {
+            case .granted: nil
+            case .notDetermined: NoticeCatalog.h1(neverAsked: true)
+            case .denied, .restricted: NoticeCatalog.h1()
+            }
+        }
     }
 
     /// What a health or readiness change posts and which keys it resolves.
@@ -126,8 +135,15 @@ enum NoticeMapping {
     /// Diff the reports eligible for "Halo Needs Attention". Nil means no health notices are eligible.
     static func health(from old: Health?, to new: Health?) -> Diff {
         var diff = Diff()
+        let microphone = new?.microphoneNotice
+        if microphone != old?.microphoneNotice {
+            if let microphone {
+                diff.posts.append(microphone)
+            } else if let old = old?.microphoneNotice {
+                diff.resolved.append(old.key)
+            }
+        }
         let rows: [(Bool?, Bool?, HaloNotice)] = [
-            (new.map { $0.microphone != .granted }, old.map { $0.microphone != .granted }, NoticeCatalog.h1()),
             (new?.hotkeyMissing, old?.hotkeyMissing, NoticeCatalog.h2()),
             (new?.typingOff, old?.typingOff, NoticeCatalog.h3()),
             (new?.listenerFailed, old?.listenerFailed, NoticeCatalog.h4()),

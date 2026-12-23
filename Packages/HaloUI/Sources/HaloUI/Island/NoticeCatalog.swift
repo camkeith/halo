@@ -14,6 +14,9 @@ public enum NoticeCatalog {
     private static let openPrivacy = Action(
         symbol: "arrow.up.forward.app", verb: "Open Privacy & Security", effect: .openPrivacy,
         activates: .systemSettings)
+    /// Where macOS never asked about the microphone: its pane lists Halo only after it did.
+    public static let allowMicrophone = HaloNotice.Action(
+        symbol: "mic", verb: "Allow Microphone", effect: .allowMicrophone, activates: .none)
     private static let openModels = Action(
         symbol: "arrow.down.circle", verb: "Open Models in Settings", effect: .openModels, activates: .halo)
     private static let chooseMicrophone = Action(
@@ -355,11 +358,12 @@ public enum NoticeCatalog {
 
     // MARK: P2, needs attention
 
-    /// H1: Microphone no longer granted.
-    public static func h1() -> HaloNotice {
+    /// H1: Microphone no longer granted, or never asked for (Not Now in setup), which is nothing lost.
+    public static func h1(neverAsked: Bool = false) -> HaloNotice {
         make(
-            .h1, key: "health.microphone", .p2, .error, .symbol("mic.slash"), "Halo lost microphone access.",
-            "Dictation can't start.", openPrivacy, home: .attention)
+            .h1, key: "health.microphone", .p2, neverAsked ? .warning : .error, .symbol("mic.slash"),
+            neverAsked ? "Halo doesn't have microphone access yet." : "Halo lost microphone access.",
+            "Dictation can't start.", neverAsked ? allowMicrophone : openPrivacy, home: .attention)
     }
 
     /// H2: the Fn listener is off where the flow needs it.

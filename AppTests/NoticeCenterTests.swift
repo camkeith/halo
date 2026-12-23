@@ -24,6 +24,7 @@ import Testing
         var effects: NoticeCenter.Effects {
             var effects = NoticeCenter.Effects()
             effects.openPane = { [self] in calls.append("openPane \($0.rawValue)") }
+            effects.allowMicrophone = { [self] in calls.append("allowMicrophone") }
             effects.openModels = { [self] in calls.append("openModels") }
             effects.openDictations = { [self] in calls.append("openDictations \($0 ?? "-")") }
             effects.restartSpeech = { [self] in calls.append("restartSpeech") }
@@ -581,6 +582,7 @@ import Testing
             (NoticeCatalog.d13(app: "Mail"), "pasteLast"),
             (NoticeCatalog.c1(untilRelaunch: false), "showHalo"),
             (NoticeCatalog.h1(), "openPane microphone"),
+            (NoticeCatalog.h1(neverAsked: true), "allowMicrophone"),
             (NoticeCatalog.h2(), "openPane inputMonitoring"),
             (NoticeCatalog.h3(), "openPane typing"),
             (NoticeCatalog.h4(), "quitAndReopen"),
@@ -1163,6 +1165,41 @@ import Testing
         #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime())?.tier == .p2)
         attention.notices.health(clear, needsAttention: true)
         #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+    }
+
+    /// macOS never asked about the microphone: the toast asks instead of naming a pane that does not list Halo.
+    @Test func aMicrophoneNeverAskedForIsNotLost() throws {
+        func health(_ microphone: MicrophoneAccess) -> NoticeMapping.Health {
+            .init(microphone: microphone, hotkeyMissing: false, typingOff: false, listenerFailed: false)
+        }
+        let asked = try #require(NoticeMapping.health(from: nil, to: health(.notDetermined)).posts.first)
+        #expect(asked.row == .h1)
+        #expect(asked.title == "Halo doesn't have microphone access yet.")
+        #expect(asked.action?.verb == "Allow Microphone" && asked.action?.effect == .allowMicrophone)
+        // Refusing replaces it: the button that asked would do nothing now.
+        let refused = NoticeMapping.health(from: health(.notDetermined), to: health(.denied))
+        #expect(refused.posts == [NoticeCatalog.h1()] && refused.resolved.isEmpty)
+        #expect(asked.key == NoticeCatalog.h1().key)
+        let allowed = NoticeMapping.health(from: health(.notDetermined), to: health(.granted))
+        #expect(allowed.posts.isEmpty && allowed.resolved == [asked.key])
+    }
+
+    /// The dictation key without microphone access: B1 leads to the pane once macOS asked, and asks until then.
+    @Test(arguments: [false, true]) func theHotkeyBlockerAsksWhereMacOSNeverDid(neverAsked: Bool) throws {
+        let defaults = NotchRig.scratchDefaults()
+        let log = EffectLog()
+        let center = NoticeCenter(
+            .init(
+                announce: { _ in }, idleSeconds: { 0 }, defaults: defaults,
+                microphoneNeverAsked: { neverAsked }, effects: log.effects))
+        let blocker = NoticeCatalog.b1()
+        center.post(blocker)
+        defer { center.resolve(key: blocker.key) }
+        let shown = try #require(center.queue.visible?.notice)
+        #expect(shown.row == .b1 && shown.title == blocker.title)
+        #expect(shown.action?.verb == (neverAsked ? "Allow Microphone" : "Open Privacy & Security"))
+        center.act(on: shown)
+        #expect(log.calls == [neverAsked ? "allowMicrophone" : "openPane microphone"])
     }
 
     @Test(arguments: [NoticeCatalog.h1(), NoticeCatalog.h2(), NoticeCatalog.h3(), NoticeCatalog.h4()])

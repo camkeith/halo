@@ -2645,6 +2645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = wiring.controller
         var effects = NoticeCenter.Effects()
         effects.openPane = { $0.open() }
+        effects.allowMicrophone = { [weak self] in self?.allowMicrophone() }
         effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
         effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
         effects.openToday = { [weak self] in self?.openDictatedToday() }
@@ -2679,6 +2680,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
         deps.liveModelReadiness = { [weak self] id in self?.resourceCoordinator?.readiness[id] }
+        deps.microphoneNeverAsked = { [weak self] in self?.healthMonitor?.report.microphone == .notDetermined }
         // T1 names the bound Show Halo Controls chord; it waits while that shortcut is unbound (D16).
         deps.tipChord = { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.showHaloControls)) }
         deps.effects = effects
@@ -2907,8 +2909,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyAttentionFix(_ fix: AttentionItem.Fix) {
         switch fix {
         case .openPane(let pane): pane.open()
+        case .allowMicrophone: allowMicrophone()
         case .openModels: showSettings(tab: "Models")
         case .quitAndReopen: Relaunch.quitAndReopen()
+        }
+    }
+
+    /// Allow Microphone in the row and the toast. The health check follows, so both change with the answer.
+    private func allowMicrophone() {
+        Task { [weak self] in
+            _ = await PermissionRequests.microphone()
+            self?.healthMonitor?.refresh()
         }
     }
 

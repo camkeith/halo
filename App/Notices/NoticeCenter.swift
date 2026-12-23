@@ -45,6 +45,8 @@ import QuartzCore
     struct Effects {
         /// Privacy & Security at a pane; System Settings comes forward.
         var openPane: @MainActor (SystemSettingsPane) -> Void = { _ in }
+        /// macOS asks for the microphone; nothing comes forward but its question.
+        var allowMicrophone: @MainActor () -> Void = {}
         /// Settings › Models; activates Halo.
         var openModels: @MainActor () -> Void = {}
         /// Dictations, on that dictation when given; activates Halo.
@@ -84,6 +86,8 @@ import QuartzCore
         var tipChord: @MainActor () -> String? = { nil }
         /// At action time the coordinator may already have moved on from the observed readiness snapshot.
         var liveModelReadiness: (@MainActor (ModelSpec.ID) -> ModelReadiness?)?
+        /// macOS never asked about the microphone, so B1 asks: the pane it opens otherwise does not list Halo yet.
+        var microphoneNeverAsked: @MainActor () -> Bool = { false }
         var effects = Effects()
     }
 
@@ -137,6 +141,8 @@ import QuartzCore
     /// Posts one notice. `redraw` false when the notch renderer posts from inside its own frame and draws next.
     func post(_ notice: HaloNotice, redraw: Bool = true, surface: NoticeQueue.Surface? = nil) {
         refreshWindows()
+        var notice = notice
+        if notice.row == .b1, deps.microphoneNeverAsked() { notice.action = NoticeCatalog.allowMicrophone }
         queue.post(notice, at: deps.clock(), surface: surface ?? selectSurface?())
         if redraw { changed() } else { sync() }
     }
@@ -464,6 +470,7 @@ import QuartzCore
         guard let action = notice.action else { return }
         switch action.effect {
         case .openPrivacy: deps.effects.openPane(Self.pane(for: notice.row))
+        case .allowMicrophone: deps.effects.allowMicrophone()
         case .openModels: deps.effects.openModels()
         case .chooseMicrophone: deps.effects.chooseMicrophone()
         case .restartSpeech: deps.effects.restartSpeech()

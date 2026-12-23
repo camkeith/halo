@@ -161,6 +161,26 @@ import Testing
         #expect(items[0].row.status == .problem && items[0].row.actionTitle == items[0].fixTitle)
     }
 
+    /// Not Now on the microphone in setup: macOS never asked, so nothing was lost, and its pane does not list Halo.
+    @Test("a microphone macOS never asked about is asked for") func aMicrophoneNeverAskedForIsAskedFor() {
+        let items = attentionItems(
+            report: Self.report(microphone: .notDetermined), readiness: Self.ready, skipped: [.microphone],
+            downloadConsent: true)
+        #expect(items.map(\.cause) == [.microphone])
+        #expect(items.first?.title == "Halo doesn't have microphone access yet.")
+        #expect(items.first?.fix == .allowMicrophone)
+        #expect(items.first?.fixTitle == "Allow Microphone")
+    }
+
+    @Test("a refused microphone leads to its pane", arguments: [MicrophoneAccess.denied, .restricted])
+    func aRefusedMicrophoneLeadsToItsPane(access: MicrophoneAccess) {
+        let items = attentionItems(
+            report: Self.report(microphone: access), readiness: Self.ready, skipped: [], downloadConsent: true)
+        #expect(items == [.microphone])
+        #expect(items.first?.fix == .openPane(.microphone))
+        #expect(items.first?.title == "Halo lost microphone access.")
+    }
+
     @Test("a refused listener asks to reopen Halo") func theListenerRowReopens() {
         let items = attentionItems(
             report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true, listener: .failed)

@@ -16,6 +16,7 @@ struct AttentionItem: Equatable, Sendable, Identifiable {
     /// the cause's own notice, so the button never leads somewhere else than the toast's.
     enum Fix: Equatable, Sendable {
         case openPane(SystemSettingsPane)
+        case allowMicrophone
         case openModels
         case quitAndReopen
     }
@@ -48,6 +49,9 @@ struct AttentionItem: Equatable, Sendable, Identifiable {
         case .openPrivacy:
             fix = .openPane(NoticeCenter.pane(for: notice.row))
             fixTitle = notice.action?.verb ?? Self.openModelsTitle
+        case .allowMicrophone:
+            fix = .allowMicrophone
+            fixTitle = notice.action?.verb ?? Self.openModelsTitle
         case .quitAndReopen:
             fix = .quitAndReopen
             fixTitle = notice.action?.verb ?? Self.openModelsTitle
@@ -75,6 +79,8 @@ struct AttentionItem: Equatable, Sendable, Identifiable {
         NoticeCatalog.b4(modelName: "", percent: nil).action?.verb ?? "Open Models in Settings"
 
     static let microphone = AttentionItem(.microphone, NoticeCatalog.h1())
+    /// Not Now in setup: macOS never asked, so nothing was lost, and its pane does not list Halo yet.
+    static let microphoneNeverAsked = AttentionItem(.microphone, NoticeCatalog.h1(neverAsked: true))
     static let typing = AttentionItem(.typing, NoticeCatalog.h3())
     static let hotkey = AttentionItem(.hotkey, NoticeCatalog.h2())
     static let listener = AttentionItem(.listener, NoticeCatalog.h4())
@@ -131,7 +137,11 @@ func attentionItems(
     modelName: (ModelSpec.ID) -> String = { id in ModelRegistry.all.first { $0.id == id }?.displayName ?? id }
 ) -> [AttentionItem] {
     var items: [AttentionItem] = []
-    if report.microphone != .granted { items.append(.microphone) }
+    switch report.microphone {
+    case .granted: break
+    case .notDetermined: items.append(.microphoneNeverAsked)
+    case .denied, .restricted: items.append(.microphone)
+    }
     // In the store edition pasting is optional, and Input Monitoring is always its own step.
     if !HaloEdition.isAppStore && report.scope == .notGranted && !skipped.contains(.typing) { items.append(.typing) }
     // The hotkey step is in the flow on 27.3, and before 27.3 only when typing is not fully granted (D4).

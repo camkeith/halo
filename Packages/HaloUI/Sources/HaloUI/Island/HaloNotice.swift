@@ -45,6 +45,8 @@ public struct HaloNotice: Sendable, Equatable {
         public enum Effect: Sendable, Equatable {
             /// Privacy & Security at the pane for the running regime.
             case openPrivacy
+            /// Ask macOS for the microphone, where it never asked.
+            case allowMicrophone
             case openModels
             /// The microphone menu.
             case chooseMicrophone
