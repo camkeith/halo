@@ -93,9 +93,12 @@ import Testing
                 mode: .palette,
                 context: PaletteContext(registry: registry, section: .home, mode: .list, hasLastTranscript: true),
                 catalog: OverlayCatalog(snapshot: .empty, registry: registry))
+            // The global rows are HaloPlatform's defaults, which the shortcut sheet and the recorder never read from here;
+            // Always-on's two are withheld there until the app offers it (D16).
+            let shortcuts = LibraryShortcuts.table(registry: registry).filter { $0.status != .global }
             let text =
                 palette.rows.map(\.title) + KindSelection.options(registry: registry).map(\.title)
-                + LibraryShortcuts.table(registry: registry).map(\.meaning)
+                + shortcuts.map(\.meaning)
                 + LibrarySection.allCases.filter { registry.shipped.contains($0) }
                 .map { EmptyStateCopy.section($0, registry: registry, keyName: "Fn").sentence }
                 + [EmptyStateCopy.unavailable(registry: registry).sentence]
