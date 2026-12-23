@@ -46,15 +46,17 @@ import Testing
     /// The model may cite the request, the answer or both.
     private static func owners(of task: String, citing words: String, in turns: [MeetingSummaryTurn]) throws -> [String]
     {
+        let ref = try #require(turns.firstIndex { $0.text.contains(words) }) + 1
+        return try [[ref], [ref, min(ref + 1, turns.count)]].map { try owner(of: task, citing: $0, in: turns) }
+    }
+
+    private static func owner(of task: String, citing refs: [Int], in turns: [MeetingSummaryTurn]) throws -> String {
         let check = MeetingSummaryCheck(
             turns: turns, startedAt: .distantPast, isEnglish: true, calendar: .init(identifier: .gregorian))
-        let ref = try #require(turns.firstIndex { $0.text.contains(words) }) + 1
-        return try [[ref], [ref, min(ref + 1, turns.count)]].map { refs in
-            let reply = try #require(
-                MeetingSummaryReply(
-                    "{\"kind\":\"action\",\"text\":\"\(task)\",\"owner\":null,\"due\":null,\"refs\":\(refs)}"))
-            return check.lines(reply).kept.first.map { $0.owner ?? "nobody" } ?? "dropped"
-        }
+        let reply = try #require(
+            MeetingSummaryReply(
+                "{\"kind\":\"action\",\"text\":\"\(task)\",\"owner\":null,\"due\":null,\"refs\":\(refs)}"))
+        return check.lines(reply).kept.first.map { $0.owner ?? "nobody" } ?? "dropped"
     }
 
     private func check(_ row: Row, _ speakers: [MeetingSpeakerNames.Speaker] = everyone) throws {
@@ -124,9 +126,42 @@ import Testing
         Row("\(ask) / Jon: Sorry, I can't.", "dropped"), Row("\(ask) / Jon: I'm buried this week.", "dropped"),
         Row("\(will) / Jon: Sorry, I can't.", "dropped"), Row("\(will) / Jon: I'm buried this week.", "nobody"),
         Row("\(ask) / S3: Actually, never mind. / Jon: Okay.", "dropped"),
+        // The one who asked takes it back, and the line after an unplaced one may be anybody's.
+        Row("Cameron: Jon, could you draft the harbor budget? / Cameron: I'm on it. / Jon: Okay.", "nobody"),
+        Row("?: Jon, could you draft the harbor budget? / ?: It is for finance. / Jon: Sure.", "nobody"),
         Row("\(open) / Cameron: Sorry, I can't.", "nobody"), Row("\(open) / Me: Sorry, I can't.", "dropped"),
     ])
     func whoSpeaksOfThemselves(row: Row) throws { try check(row) }
+
+    /// The model may cite the promise alone. The request before it still says whom the task was asked of.
+    @Test(arguments: [
+        (
+            "Draft the harbor budget",
+            "\(ask) / S3: It is for finance. / S3: They want it. / S3: It is urgent. / S3: Friday."
+        ),
+        (
+            "Draft the harbor budget",
+            "S3: Jon, could you draft the budget? / S3: It is for finance. / S3: They want it."
+        ),
+        ("Draft the harbor budget for the spring fair", "S3: Jon, could you draft the budget?"),
+        (
+            "Draft the harbor budget for the spring fair",
+            "S3: Could you draft the budget? / S3: It is for finance. / S3: They want it. / S3: It is urgent."
+        ),
+    ])
+    func aPromiseAnswersAnEarlierRequest(task: String, request: String) throws {
+        for voice in ["Cameron", "S2"] {
+            let turns = Self.turns(
+                "\(request) / \(voice): Sure, I'll draft the harbor budget for the spring fair tonight.", Self.everyone)
+            #expect(try Self.owner(of: task, citing: [turns.count], in: turns) == "nobody", "\(voice)")
+        }
+    }
+
+    /// Halo knows S2's voice from Jon's, so the name in "Jon, could you?" is not theirs.
+    @Test func aVoiceWithoutANameIsNotThePersonAsked() throws {
+        let turns = Self.turns("S3: Jon, could you do that? / S2: Sure, I'll draft the harbor budget.", Self.everyone)
+        #expect(try Self.owner(of: "Draft the harbor budget", citing: [turns.count], in: turns) == "nobody")
+    }
 
     // MARK: The audits
 

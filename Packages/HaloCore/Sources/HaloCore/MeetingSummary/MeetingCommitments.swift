@@ -180,10 +180,10 @@ struct MeetingCommitments: Sendable {
     func trace(_ work: Work, near cited: [Int], wide: Bool = false) -> (commitment: Commitment?, isRefused: Bool) {
         guard let first = cited.min() else { return (nil, false) }
         var isRefused = false
-        // Told apart, a promise may answer a request that stands some lines before it.
-        let near = Set(cited.flatMap { ($0 - (isToldApart ? 4 : 1))...($0 + 3) })
+        let near = Set(cited.flatMap { ($0 - 1)...($0 + 3) })
         var found: Commitment?
         var claims = Claims()
+        // Told apart, a promise may answer a request that stands some lines before it.
         for index in max(0, first - (isToldApart ? 12 : 1))..<turns.count {
             let isNear = near.contains(index)
             guard isNear || (!work.things.isEmpty && work.things.isSubset(of: content[index])) else { continue }
@@ -268,12 +268,24 @@ struct MeetingCommitments: Sendable {
         switch act.kind {
         case .request(of: let name?), .assignment(to: let name):
             // "Jon, could you draft it and Cameron, could you book the venue?" The venue is no matter of Jon's.
-            let body = MeetingSummaryWords.content(act.body.map { sentence.words[$0].text }.joined(separator: " "))
-            if match.namesVerb || !body.isDisjoint(with: work.things) { claims.people.append(.person(name)) }
+            if match.namesVerb || names(work, act, sentence) { claims.people.append(.person(name)) }
             return askedByName(name, act, sentence, place: place, at: index, match)
         case .promise:
             guard var result = settle(act, sentence, place: place, at: index, match, work) else { return nil }
             claims.people.append(speaker)
+            // "Jon, could you draft the budget?" just before asks for "the harbor budget" too.
+            let turn = (0...index).last { $0 == 0 || turns[$0 - 1].party != speaker } ?? index
+            for line in max(0, turn - 4)..<turn {
+                for sentence in talk[line] {
+                    for act in sentence.acts where names(work, act, sentence) {
+                        switch act.kind {
+                        case .request(of: let name?), .assignment(to: let name): claims.people.append(.person(name))
+                        case .request(of: nil), .need: claims.askers.append(turns[line].party)
+                        case .promise, .plan, .offer: break
+                        }
+                    }
+                }
+            }
             let isAnswer = claims.askers.contains { $0 != speaker }
             let isTakenBack = lines(from: index).dropFirst().prefix(3).contains {
                 MeetingAnswer(turns[$0].text) == .refuses
@@ -294,6 +306,12 @@ struct MeetingCommitments: Sendable {
             if result?.party != .me { result?.party = nil }
             return result
         }
+    }
+
+    /// The words of this act name a thing the work is about.
+    private func names(_ work: Work, _ act: MeetingTalk.Act, _ sentence: MeetingTalk) -> Bool {
+        let body = act.body.map { sentence.words[$0].text }.joined(separator: " ")
+        return !MeetingSummaryWords.content(body).isDisjoint(with: work.things)
     }
 
     /// "Jon, could you draft it?" and "Jon will draft it": his if the next voice after the asker's turn is his own and says
