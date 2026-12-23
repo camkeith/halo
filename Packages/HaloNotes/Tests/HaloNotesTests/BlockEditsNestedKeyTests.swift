@@ -185,6 +185,10 @@ import Testing
         expect(
             "shift-tab", "9. a\n    1. b‸\n    2. c\n\n   more", "9. a\n10. b‸\n    1. c\n\n    more",
             blocks: ["ol", "  li 9. a", "  li 10. b", "    li 1. c"])
+        // A fence moves whole, whatever its lines look like.
+        let fence = "9. a\n10. b‸\n\n    ```\n    x\n        - y\n    ```"
+        expect("shift-tab", "9. a\n   1. b‸\n\n   ```\n   x\n       - y\n   ```", fence)
+        #expect(BlockEditsNestedVerbatimTests.verbatim(Marked.parse(fence).text) == ["code:x\n    - y\n"])
     }
 
     /// Tab puts an item at the end of the list it joins: its number goes on from the last item there, whatever that
@@ -315,11 +319,11 @@ import Testing
         expect("return", "98. a‸\n99. b\n\t- x", "98. a\n99. ‸\n100. b\n     - x")
         // Items beside each other stay so, one indented with a tab and one with spaces, with what is nested in them.
         expect(
-            "return", "8. a‸\n9. b\n\t- x\n    - y\n      - z\n   - w",
-            "8. a\n9. ‸\n10. b\n\t- x\n    - y\n      - z\n    - w",
-            typed: "n",
+            "return", "8. a‸\n9. b\n\t- x\n    - y\n      - z\n   - w\n     - v",
+            "8. a\n9. ‸\n10. b\n\t- x\n    - y\n      - z\n    - w\n      - v", typed: "n",
             blocks: [
                 "ol", "  li 8. a", "  li 9. n", "  li 10. b", "    li - x", "    li - y", "      li - z", "    li - w",
+                "      li - v",
             ])
         // Code nested in it keeps its own tabs.
         expect(

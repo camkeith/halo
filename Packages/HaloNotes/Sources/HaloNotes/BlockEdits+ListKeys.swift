@@ -508,9 +508,7 @@ extension BlockEdits.Document {
         // The parent's later lines now follow the item, so they nest in it.
         var later: [(line: BlockScanner.Line, shift: Int)] = []
         if let last = moved.last, let next = nextLine(after: last, at: contentWidth(of: parent)) {
-            let nested = lastItem(at: contentWidth(of: item), before: next.start).flatMap {
-                $0.indentColumns >= contentWidth(of: item) ? $0 : nil
-            }
+            let nested = lastItem(at: contentWidth(of: item), before: next.start)
             let under = linesComingUnder(item, of: parent, from: next, after: nested, by: delta + longer)
             later = under.moved
             numbers += numberingLaterItems(under.items, from: next, under: item, after: nested)
