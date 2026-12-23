@@ -173,7 +173,7 @@ import Testing
         fixture.section.deleteEvent(key)
         for _ in 0..<20 { await Task.yield() }
         release.signal()
-        await saving.value
+        _ = await saving.value
         try #require(await eventually { fixture.section.writer.hasWaitingDeletes })
         #expect(toasts == ["Event moved", "Event deleted"])
         #expect(fixture.section.model.service.applyingPending(to: [:], in: CalendarModelHarness.week).isEmpty)
@@ -224,7 +224,7 @@ import Testing
         try #require(await eventually { fixture.section.writer.prompt == .guests(deleting: false) })
         #expect(start("b", in: fixture) == FakeCalendar.date(9, 14))
         fixture.section.writer.answer(.confirm)
-        await second.value
+        _ = await second.value
         #expect(start("b", in: fixture) == FakeCalendar.date(9, 14, 15))
     }
 
