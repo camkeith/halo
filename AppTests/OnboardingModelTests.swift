@@ -657,6 +657,23 @@ import Testing
         #expect(await eventually { installer.log == ["start \(ultra)", "end \(ultra)"] })
     }
 
+    /// Either button on Welcome is the agreement to the Terms, so each one writes the record, and nothing before it does
+    /// (update-legal-terms 6.1).
+    @Test(arguments: [true, false]) func eitherWelcomeButtonRecordsTheTerms(getStarted: Bool) throws {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let defaults = harness.progress.defaults
+        var told = 0
+        harness.model.onTermsAccepted = { told += 1 }
+        #expect(TermsAssent(defaults: defaults).needsAcceptance)
+        let before = Date()
+        if getStarted { harness.model.actions.primary() } else { harness.model.actions.secondary() }
+        let assent = TermsAssent(defaults: defaults)
+        #expect(assent.version == TermsAssent.currentVersion)
+        #expect(try #require(assent.acceptedAt) >= before)
+        #expect(told == 1)
+    }
+
     @Test func getStartedInstallsUltraThenS1Mini() async {
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }

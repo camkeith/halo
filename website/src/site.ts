@@ -10,7 +10,9 @@ export const channel = 'dmg' as Channel;
 export const repository = 'https://github.com/camkeith/halo';
 export const licensing = 'https://github.com/camkeith/halo/blob/develop/LICENSING.md';
 
-// Where each live channel's button goes; empty until that build is public.
+// Where each live channel's button goes; empty until that build is public. The page describes 0.1.0, which is not
+// public yet: once it is, the lead changes these three lines together (`shasum -a 256` of the published disk
+// image), runs `make site-check`, and only then deploys (docs/releasing.md).
 export const dmgUrl = 'https://github.com/camkeith/halo/releases/download/v0.0.2/Halo-0.0.2.dmg';
 export const dmgVersion = '0.0.2';
 export const dmgSha256 = 'ded0c344c427e32fd7f7e2def62b2859919a50fba5cef945b0aa158f91081a9c';
@@ -67,8 +69,8 @@ export const next = {
   graph: false, // Graph: ships in 0.0.2
   meaning: false, // Search by meaning: ships in 0.0.2
   summaries: false, // Meeting summaries: ships in 0.0.2
-  speakers: true, // telling speakers apart on a call: planned
-  tools: true, // an agent that edits and uses tools, with Undo: planned
+  speakers: false, // Telling speakers apart: ships in 0.1.0
+  tools: true, // Ask changing notes and using tools, with Undo: partly built, off (AgentOffer.isEnabled)
 };
 
 // The language model the page names, in the hallmarks of Ask and of a meeting's summary: the app's default for

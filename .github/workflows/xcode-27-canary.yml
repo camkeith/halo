@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Check the disk image of this published release instead (for example v0.0.2)
+        description: Check the disk image of this published release instead (for example v0.1.0)
         default: ''
 
 permissions:

@@ -68,7 +68,7 @@ To download Parakeet v2, the optional English fallback (464 MB), in a Debug buil
 open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloInstallModel parakeet-tdt-v2-coreml
 ```
 
-The same argument installs the meeting models, `silero-vad-coreml` (the voice detector, 1.1 MB) and `localvqe-coreml` (the echo remover, 19.6 MB).
+The same argument installs the meeting models, `silero-vad-coreml` (the voice detector, 1.1 MB), `localvqe-coreml` (the echo remover, 19.6 MB) and `speaker-diarization-coreml` (the speaker model, 22 MB).
 
 To try the language model service in a Debug build (Release builds have none of these arguments), install a tier default through Halo's store, then send it a prompt. Each run logs ids, milliseconds, rates and byte counts only (category `llm`); the prompt and the reply go only to the output file:
 
@@ -217,7 +217,7 @@ Halo measures speech recognition accuracy before and after cleanup on AMI meetin
 
 Halo's website is a static Astro site in `website/`: one page that lets visitors try dictation, the notch, Quick Ask and the floating bar, look around the app's window and calendar, see what works with Wi-Fi off and what uses the internet, ask a question about one project, and read the accuracy figure, the price and answers to common questions, a Privacy Policy and Terms of Service rendered from [docs/legal/privacy.md](legal/privacy.md) and [docs/legal/terms.md](legal/terms.md), and a 404 page. It makes no third-party requests, sets no cookies and runs no analytics: fonts are self-hosted, and its colors, type and motion come from `website/src/styles/tokens.css`, which `make design` generates from `Design/System/tokens.json`. It is served from a private S3 bucket through Amazon CloudFront (Terraform in `infra/website/`), with no access logs. Until Halo has its own domain, the address is the CloudFront URL printed by `terraform output` (`distribution_domain`).
 
-The page's button follows one setting, `channel` in `website/src/site.ts`: `soon` (today, links to this repository), `dmg`, `testflight` or `appstore`. Features a standard build does not have yet are labelled "Coming next" from one switch each in `next`, in the same file. To announce a public build, set that channel's address and the channel, then run `make site-check`, which fails when the address is missing or wrong.
+The page's button follows one setting, `channel` in `website/src/site.ts`: `soon` (links to this repository), `dmg` (today), `testflight` or `appstore`. Features a standard build does not have yet are labelled "Coming next" from one switch each in `next`, in the same file. To announce a public build, set that channel's address and the channel, then run `make site-check`, which fails when the address is missing or wrong.
 
 It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `website/package-lock.json` pins.
 

@@ -13,7 +13,7 @@ Five slices. Each merges and is useful alone.
 1. **Lines follow the audio.** While a meeting plays, spoken lines are ink and later lines ink-2. The page scrolls with the playback, stops when you scroll, and offers Jump to Playing. A click on a line's time plays from it.
 2. **Words follow the audio.** Inside the line being spoken, words darken one by one and the current word sits on the soft fill used in Dictations. A click on a word plays from it. Word times are worked out on the Mac while you listen and are never stored.
 3. **Chapters from the summary.** The summary's topics already cite the moments they came from. Those moments become chapters on the timeline, with a Chapters list and the current chapter's title above the transcript. Decisions and the action items you added stand on the bar as small ink ticks.
-4. **Chapters without a summary.** On a Mac with no language model, long meetings get chapters at long pauses and changes of speaker, titled with the first words said.
+4. **Chapters without a summary.** On a Mac with no language model, long meetings get chapters at long pauses and where the talk passes between Me and the other side, titled with the first words said.
 5. **Rename a chapter.** It renames the topic in the summary too, with Undo.
 
 ## Out of scope

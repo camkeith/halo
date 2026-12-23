@@ -162,7 +162,7 @@ Halo SHALL draw a small ink tick at the first cited moment of each decision and 
 - **THEN** its tick appears on the timeline, and Undo removes it
 
 ### Requirement: Chapters without a summary
-For a meeting of at least 5 minutes whose summary gives no chapters, Halo SHALL make chapters at long pauses and changes of speaker, titled with the first words said, in the typeface used for people's words.
+For a meeting of at least 5 minutes whose summary gives no chapters, Halo SHALL make chapters at long pauses and where the talk passes between Me and the other side, titled with the first words said, in the typeface used for people's words.
 
 #### Scenario: A Mac with no language model
 - **WHEN** a 40 minute meeting is opened on a Mac with no language model

@@ -251,7 +251,7 @@ The Privacy Policy SHALL list what Halo never keeps or sends, and SHALL say Halo
 
 #### Scenario: Never-kept list
 - **WHEN** What Halo never collects is read
-- **THEN** it lists keystrokes in other apps (password fields included; what the user types in Halo's own notes and Ask is saved as that note or chat), the screen, window titles, page addresses and other apps' text (except as Context read allows), location, contacts, reminders, calendars (except the title, identifier and date of the event a recorded meeting happened during or that started within 10 minutes of it), the Mac's hardware identifier, advertising identifiers or a fingerprint, analytics and crash reports
+- **THEN** it lists keystrokes in other apps (password fields included; what the user types in Halo's own notes and Ask is saved as that note or chat), the screen, window titles, page addresses and other apps' text (except as Context read allows), location, contacts, reminders, calendars (except the title, identifier and date of the event a recorded meeting happened during or that started within 10 minutes of it, the Calendar History the user connects, and, in preferences, the name and identifiers of each hidden calendar), the Mac's hardware identifier, advertising identifiers or a fingerprint, analytics and crash reports
 
 #### Scenario: No fingerprinting
 - **WHEN** the Privacy Policy is searched for "fingerprint"
@@ -259,7 +259,7 @@ The Privacy Policy SHALL list what Halo never keeps or sends, and SHALL say Halo
 
 #### Scenario: Every device fact listed
 - **WHEN** Facts Halo reads about your Mac is compared with the code on `develop`
-- **THEN** it lists every device fact Halo reads (the hardware identifier, the model and display geometry, the chip name, free disk space, the macOS version, the keyboard layout and input method, Reduce Motion and Increase Contrast, Low Power Mode, the power source during a speed check, the lid state, whether a menu is open on screen and, at the notch, whether the frontmost app's window is full screen and the size of its windows, memory size and processor cores, the free memory (for the Models fit line and while a language model loads or runs), while a language model runs the graphics processor's working set, memory pressure and thermal state, the connected microphones, which apps use the microphone and the speakers, the installed speech languages and voices, the preferred languages (to read text in an Ask image), whether FileVault is on, whether sound plays through speakers or headphones (when an app starts or stops using audio and while a meeting records), and the Globe key, Secure Input and clipboard privacy states), says that only the chosen microphone, the call app's name and the times a meeting played through speakers (kept with that meeting), a language model's measured speed and the language model service's last exit reason are saved in the library or preferences and that the logs, which stay on the Mac, hold only codes derived from some facts, that the macOS version is the only one that leaves the Mac, in the standard request details of a model download, an approved Ask web search or a loaded note image (the last two also listing the preferred languages and region), names the codes Copy Report holds, and names the codes the logs contain
+- **THEN** it lists every device fact Halo reads (the hardware identifier, the model and display geometry, the chip name, free disk space, the macOS version, the keyboard layout and input method, Reduce Motion and Increase Contrast, Low Power Mode, the power source, the time since the keyboard, mouse or trackpad was last used, the lid state, whether a menu is open on screen and, at the notch and at each app switch, space change, wake, unlock and display change, whether the frontmost app's window is full screen and the size and position of the windows on screen, memory size and processor cores, the free memory (for the Models fit line and while a language model loads or runs), while a language model runs the graphics processor's working set, memory pressure and thermal state, the connected microphones, which apps use the microphone and the speakers, the installed speech languages and voices, the preferred languages (to read text in an Ask image), whether FileVault is on, whether sound plays through speakers or headphones (when an app starts or stops using audio and while a meeting records), and the Globe key, Secure Input and clipboard privacy states), says that only the chosen microphone, the call app's name and the times a meeting played through speakers (kept with that meeting), a language model's measured speed and the language model service's last exit reason are saved in the library or preferences and that the logs, which stay on the Mac, hold only codes and numbers derived from some facts, that the macOS version is the only one that leaves the Mac, in the standard request details of a model download, an approved Ask web search or a loaded note image (the last two also listing the preferred languages and region), names the codes Copy Report holds, and names the codes the logs contain
 
 ### Requirement: Terms of Service: reads of other apps' text
 The Terms SHALL say under Your Mac and your data that Halo reads text in the app being dictated into, on the Mac only, and keeps it only as the Privacy Policy describes.
@@ -273,7 +273,7 @@ The Privacy Policy SHALL name the reads Halo makes outside a dictation: the notc
 
 #### Scenario: Reads outside a dictation
 - **WHEN** the Privacy Policy's Permissions Halo asks for and Context read paragraphs are read
-- **THEN** the Accessibility purpose names the full-screen check at the notch and the accessibility role read when a Chrome-based or Electron app becomes active, and a Where Halo appears paragraph says that at the notch Halo follows the pointer and checks the layers and positions of windows on screen (never names or contents), that it notices which app is in front when apps switch, and that it keeps none of this
+- **THEN** the Accessibility purpose names the full-screen check at the notch and at each app switch, space change, wake, unlock and display change, and the accessibility role read when a Chrome-based or Electron app becomes active, and a Where Halo appears paragraph says that at the notch Halo follows the pointer and checks the layers and positions of windows on screen (never names or contents), that it makes the same check at those changes, that it notices which app is in front when apps switch, and that it keeps none of this
 
 ### Requirement: Privacy Policy: clipboard copy while typing
 Clipboard SHALL say that before each paste Halo copies the whole clipboard into memory, concealed items included, puts it back and drops it without writing, logging or sending it.
@@ -318,11 +318,11 @@ The Privacy Policy SHALL include a retention list, a people-you-record section, 
 - **THEN** it explains that the user holds their own data, names the laws above, says there is no sale or sharing, says who decides about information on others kept for work, and covers Global Privacy Control
 
 ### Requirement: Privacy Policy: library tied to this Mac
-Backups SHALL say that in this build a copy of the library opens only on the Mac that created it, with the same login keychain.
+Backups SHALL say that the login keychain opens the library on this Mac, and that only the recovery key, with a copy of the library and its recovery file, opens that copy on another Mac.
 
 #### Scenario: Backups to another Mac
 - **WHEN** the Backups paragraph is read
-- **THEN** it says the library's key is tied to the Mac that created it, so a restored, migrated or copied library does not open on another Mac and this build has no recovery-key screen to unlock it
+- **THEN** it says the login keychain opens the library on this Mac, that the recovery key and a copy of the library with its recovery file can restore the copy on a compatible Mac, and to keep the recovery key apart from the Mac and its backups
 
 ### Requirement: Privacy Policy: contact data
 The Privacy Policy SHALL have a When you contact us section that says GitHub issues are public, including notice, opt-out and license request issues, and gives the purpose, lawful basis and retention of what we receive privately, and that we are in the United States, so contact messages are handled there, in bold-led items (What we see, How we use it and why, How long we keep it, Who we disclose it to).
@@ -404,7 +404,7 @@ This website section SHALL say that AWS processes request data for us as our ser
 - **THEN** it says "as our service provider", names the Standard Contractual Clauses and the EU-U.S. Data Privacy Framework, and does not contain "for any purposes of its own"
 
 ### Requirement: Terms of Service: background recording
-What Halo is SHALL list background recording among the features not in this build and say that the Always-on pane only stores how long background audio would be kept. Recording and consent SHALL have an "If you use features that record in the background" paragraph that puts the duty to record only where everyone it can hear may lawfully be recorded on the user, and forbids secret recording.
+What Halo is SHALL list background recording and a memory of what you tell Halo to remember among the features not in this build. Neither document SHALL say that this build has an Always-on pane, because it has none. Recording and consent SHALL have an "If you use features that record in the background" paragraph that puts the duty to record only where everyone it can hear may lawfully be recorded on the user, and forbids secret recording.
 
 #### Scenario: Always-on covered
 - **WHEN** What Halo is and Recording and consent are read
@@ -418,11 +418,11 @@ Every `privacy.md#x` and `terms.md#x` link in the bundled documents SHALL name a
 - **THEN** the Terms window scrolls to the Disputes and arbitration heading, and `LegalDocumentTests` finds a heading for every section link in both bundled documents
 
 ### Requirement: Settings names the components the Terms point to
-Settings › About SHALL credit every third-party component that Halo.app and its services link, with the license LICENSING.md gives it, because the Terms say About names them; mlx-swift SHALL be shown under the MIT license. The Always-on pane SHALL NOT state how long transcripts are kept, and SHALL say this build does not record in the background.
+Settings › About SHALL credit every third-party component that Halo.app and its services link, with the license LICENSING.md gives it, because the Terms say About names them; mlx-swift SHALL be shown under the MIT license. Settings SHALL have no Always-on pane while this build does not record in the background.
 
-#### Scenario: About and Always-on match the documents
-- **WHEN** Settings › About and Settings › Always-on are opened
-- **THEN** About lists GRDB, SQLCipher (BSD 3-Clause), swift-crypto, EventSource and Swift Numerics, and shows mlx-swift as MIT, and Always-on says "This build does not record in the background."
+#### Scenario: About matches the documents
+- **WHEN** Settings › About is opened
+- **THEN** About lists GRDB, SQLCipher (BSD 3-Clause), swift-crypto, EventSource and Swift Numerics, and shows mlx-swift as MIT, and Settings lists no Always-on pane
 
 ### Requirement: Privacy Policy: personalization in this build
 The Privacy Policy SHALL describe the personalization that `develop` ships as current: the dictionary, snippets, learned spellings and suggestions, the replacements recorded with each dictation and the corrected text, the change record kept for Undo, the Learning switches, word boosting, Teach Halo and the Add to Halo Dictionary Service, and the clipboard reads for snippets and Teach Halo.

@@ -2,7 +2,8 @@
 // 1. fails the build with "<file>:<line>: unsupported: <construct>" on anything outside the plain
 //    subset the app can also show (headings ## and ###, paragraphs, flat lists, bold, inline code,
 //    and links to privacy.md, terms.md or the repository);
-// 2. rewrites privacy.md and terms.md link targets to /privacy/ and /terms/, keeping the fragment;
+// 2. rewrites privacy.md and terms.md link targets to /privacy/ and /terms/, keeping the fragment, and a link to
+//    a section of the same document to the fragment alone;
 // 3. moves the "# " title and the "Effective date: YYYY-MM-DD" line into the page frontmatter
 //    (title, effectiveDate) and removes them from the body.
 import { repository } from '../site';
@@ -60,7 +61,7 @@ function isRepositoryUrl(url: string): boolean {
   return url === repository || (url.startsWith(repository) && ['/', '?', '#'].includes(url.charAt(repository.length)));
 }
 
-function check(node: MdNode, parent: MdNode | undefined): void {
+function check(node: MdNode, parent: MdNode | undefined, own: string): void {
   if (!ALLOWED.has(node.type)) throw new Unsupported(node, NAMES[node.type] ?? node.type);
   if (node.type === 'heading' && (node.depth ?? 0) > 3) throw new Unsupported(node, 'heading below ###');
   if (node.type === 'heading' && node.depth === 1) throw new Unsupported(node, "second '# ' title");
@@ -69,10 +70,10 @@ function check(node: MdNode, parent: MdNode | undefined): void {
   if (node.type === 'link') {
     const url = node.url ?? '';
     const legal = LEGAL_LINK.exec(url);
-    if (legal) node.url = `/${legal[1]}/${legal[2] ?? ''}`;
+    if (legal) node.url = legal[1] === own && legal[2] ? legal[2] : `/${legal[1]}/${legal[2] ?? ''}`;
     else if (!isRepositoryUrl(url)) throw new Unsupported(node, `link target ${url}`);
   }
-  for (const child of node.children ?? []) check(child, node);
+  for (const child of node.children ?? []) check(child, node, own);
 }
 
 export function legalMarkdown() {
@@ -81,6 +82,7 @@ export function legalMarkdown() {
     const at = path.lastIndexOf('/docs/legal/');
     if (at < 0) return;
     const name = path.slice(at + 1);
+    const own = path.slice(at + '/docs/legal/'.length, -'.md'.length);
     const body = tree.children ?? [];
     try {
       const [title, date] = body;
@@ -91,9 +93,9 @@ export function legalMarkdown() {
       if (!date || !effective || date.children?.length !== 1) {
         throw new Unsupported(date ?? title, "the line after the title must be 'Effective date: YYYY-MM-DD'");
       }
-      for (const child of title.children ?? []) check(child, title);
+      for (const child of title.children ?? []) check(child, title, own);
       body.splice(0, 2);
-      for (const node of body) check(node, tree);
+      for (const node of body) check(node, tree, own);
       const astro = (file.data.astro ??= {});
       astro.frontmatter = { ...astro.frontmatter, title: text(title), effectiveDate: effective[1] };
     } catch (error) {
