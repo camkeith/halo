@@ -12,15 +12,28 @@ nonisolated enum AskWebHTTPTransport {
         case responseTooLarge
     }
 
-    // URLSession uses a serial delegate queue. Only delegate callbacks touch the body.
-    final class ReceiveResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-        private let result: AsyncThrowingStream<Data, Error>.Continuation
-        private var body: Data?
+    /// One answer as it arrives. `body` ends with the answer, and it throws once it is larger than the limit.
+    struct Answer: Sendable {
+        let response: HTTPURLResponse
+        let body: AsyncThrowingStream<Data, any Error>
 
-        init(_ result: AsyncThrowingStream<Data, Error>.Continuation) {
-            self.result = result
+        var status: Int { response.statusCode }
+    }
+
+    // URLSession uses a serial delegate queue. Only delegate callbacks touch the size.
+    final class ReceiveResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        let answers: AsyncThrowingStream<Answer, any Error>
+        private let answer: AsyncThrowingStream<Answer, any Error>.Continuation
+        private let body = AsyncThrowingStream<Data, any Error>.makeStream()
+        private let maximumBytes: Int
+        private var size = 0
+
+        init(maximumBytes: Int) {
+            self.maximumBytes = maximumBytes
+            (answers, answer) = AsyncThrowingStream.makeStream()
         }
 
+        /// A redirect is never followed, so nothing sent with the request reaches another host.
         func urlSession(
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest
@@ -32,47 +45,30 @@ nonisolated enum AskWebHTTPTransport {
             _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
             completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
         ) {
-            let failure: Failure?
-            if let http = response as? HTTPURLResponse {
-                if !(200..<300).contains(http.statusCode) {
-                    failure = .rejected(status: http.statusCode)
-                } else if response.expectedContentLength > maximumBodyBytes {
-                    failure = .responseTooLarge
-                } else {
-                    failure = nil
-                }
-            } else {
-                failure = .invalidResponse
+            guard let http = response as? HTTPURLResponse else {
+                answer.finish(throwing: Failure.invalidResponse)
+                return completionHandler(.cancel)
             }
-            if let failure {
-                result.finish(throwing: failure)
-                completionHandler(.cancel)
-            } else {
-                body = Data()
-                completionHandler(.allow)
-            }
+            let isTooLarge = response.expectedContentLength > maximumBytes
+            if isTooLarge { body.continuation.finish(throwing: Failure.responseTooLarge) }
+            answer.yield(Answer(response: http, body: body.stream))
+            answer.finish()
+            completionHandler(isTooLarge ? .cancel : .allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            guard let size = body?.count else { return }
-            guard data.count <= maximumBodyBytes - size else {
-                body = nil
-                result.finish(throwing: Failure.responseTooLarge)
+            guard data.count <= maximumBytes - size else {
+                body.continuation.finish(throwing: Failure.responseTooLarge)
                 dataTask.cancel()
                 return
             }
-            body?.append(data)
+            size += data.count
+            body.continuation.yield(data)
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            if let error {
-                result.finish(throwing: error)
-            } else if let body {
-                result.yield(body)
-                result.finish()
-            } else {
-                result.finish(throwing: Failure.invalidResponse)
-            }
+            answer.finish(throwing: error ?? Failure.invalidResponse)
+            body.continuation.finish(throwing: error)
         }
     }
 
@@ -89,23 +85,38 @@ nonisolated enum AskWebHTTPTransport {
         return configuration
     }
 
-    static func body(
-        for request: URLRequest, configuration: URLSessionConfiguration = configuration(), start: Start
-    ) async throws -> Data {
+    /// Sends one request and hands its answer to `read` as it arrives. The request ends when this call does.
+    static func answer<Value>(
+        to request: URLRequest, configuration: URLSessionConfiguration = configuration(),
+        maximumBytes: Int = maximumBodyBytes, start: Start, read: (Answer) async throws -> Value
+    ) async throws -> Value {
         try Task.checkCancellation()
-        let (bodies, result) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let session = URLSession(
-            configuration: configuration, delegate: ReceiveResponse(result), delegateQueue: nil)
+        let receiver = ReceiveResponse(maximumBytes: maximumBytes)
+        let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         let task = session.dataTask(with: request)
         guard start({ if !Task.isCancelled { task.resume() } }) else { throw CancellationError() }
         try Task.checkCancellation()
 
-        var iterator = bodies.makeAsyncIterator()
-        let body = try await iterator.next()
+        var iterator = receiver.answers.makeAsyncIterator()
+        let answer = try await iterator.next()
         try Task.checkCancellation()
-        guard let body else { throw Failure.invalidResponse }
-        return body
+        guard let answer else { throw Failure.invalidResponse }
+        let value = try await read(answer)
+        try Task.checkCancellation()
+        return value
+    }
+
+    /// The whole body of an answer that succeeded.
+    static func body(
+        for request: URLRequest, configuration: URLSessionConfiguration = configuration(), start: Start
+    ) async throws -> Data {
+        try await answer(to: request, configuration: configuration, start: start) { answer in
+            guard (200..<300).contains(answer.status) else { throw Failure.rejected(status: answer.status) }
+            var body = Data()
+            for try await data in answer.body { body += data }
+            return body
+        }
     }
 }
