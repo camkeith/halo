@@ -363,8 +363,9 @@ private struct Parser {
     mutating func visitTableText(_ table: Markdown.Table) {
         guard let range = table.range else { return }
         let start = range.lowerBound
-        // The header is above the delimiter row, which is above the first row or the last line of the table.
-        let headerLine = (table.body.child(at: 0)?.range?.lowerBound.line ?? range.upperBound.line + 1) - 2
+        // The header is above the delimiter row and the rows of the body, one line each. A row itself can have no
+        // range: cmark counts its columns from the table's start, so a short row ends before it starts.
+        let headerLine = range.upperBound.line - table.body.childCount - 1
         if headerLine > start.line {
             // cmark gives the text above the header no position, and the header the position of that text.
             var line = LinePrefix(readLines.bytes(ofLine: headerLine), line: headerLine)
@@ -379,17 +380,16 @@ private struct Parser {
             headersUnderText.append((headerLine, line.text.offset, prefix))
             return
         }
-        visitCells(of: table.head, tableStart: start, textStart: start.column - 1)
-        for row in table.body.rows {
-            guard let line = row.range?.lowerBound.line else { continue }
+        visitCells(of: table.head, line: headerLine, tableStart: start, textStart: start.column - 1)
+        for (index, row) in table.body.children.enumerated() {
+            let line = headerLine + 2 + index
             var prefix = LinePrefix(readLines.bytes(ofLine: line), line: line)
             for container in containers { _ = prefix.enter(container) }
-            visitCells(of: row, tableStart: start, textStart: prefix.text.offset)
+            visitCells(of: row, line: line, tableStart: start, textStart: prefix.text.offset)
         }
     }
 
-    mutating func visitCells(of row: Markup, tableStart: SourceLocation, textStart: Int) {
-        guard let number = row.range?.lowerBound.line else { return }
+    mutating func visitCells(of row: Markup, line number: Int, tableStart: SourceLocation, textStart: Int) {
         let bytes = Array(readLines.bytes(ofLine: number))
         for cell in row.children {
             guard let start = cell.range?.lowerBound else { continue }

@@ -22,6 +22,7 @@ import Testing
         "text [b](Small.md)\n| a \\| [b](Small.md) |\n|---|\n  | [b](<Small.md>) |\n",
         "- item\n    [`]`](Small.md) `[b](x)` ![b](Small.md)\n",
         "- - - - a\n[b](Small.md)",
+        "- [ ] | [b](Small.md) | `[[Old]]` |\n  |---|---|\n  |1|\n  | 2 | b |\n  | [b](Small.md) | c |\n",
     ]
 
     @Test(arguments: notes) func importRewritesOnlyTheDestination(_ note: String) {
@@ -64,6 +65,7 @@ import Testing
     /// A misplaced code span made the text in it look like a link, and hid a link beside it.
     @Test(arguments: [
         "- item\n    `[[Old]]` [[Old]] `x`[[Old#H|o]]\n", "> a\n`[[Old]]` [[Old]]\n", "- a\\\n\t`[[Old]]` ![[Old]]\n",
+        "- [ ] | [b](Small.md) | `[[Old]]` |\n  |---|---|\n  |1|\n  | 2 | b |\n  | 3 | c |\n",
     ])
     func renameChangesLinksAndNotCode(_ note: String) {
         let change = LinkRewriter.renaming(from: "Old", to: "New name", in: note)

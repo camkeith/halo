@@ -168,6 +168,25 @@ import Testing
         Case(
             name: "table beside a list", note: "| a |\n|---|\n- item\n    [b](Small.md)\n",
             links: [small]),
+        // swift-markdown gives a row that ends left of the table's start column no range.
+        Case(
+            name: "table in a task with a short first row",
+            note: "- [ ] | [b](Small.md) | `[[Old]]` |\n  |---|---|\n  |1|\n  | 2 | b |\n  | 3 | c |\n",
+            links: [small], code: ["`[[Old]]`"]),
+        Case(
+            name: "code block under a table with a short row",
+            note: "- [ ] | a | b |\n  |---|---|\n  |1|\n      [b](Small.md)\n", links: []),
+        Case(
+            name: "short rows in an indented table",
+            note: "   | `[[a]]` |\n|---|\n||\nc\n| [b](Small.md) |\n\n    [b](Small.md)\n", links: [small],
+            code: ["`[[a]]`"]),
+        Case(
+            name: "short rows in an ordered item after a byte order mark",
+            note: "\u{FEFF}10. [ ] | a |\n    |---|\n    |1|\n    | [b](Small.md) |\n", links: [small]),
+        Case(
+            name: "reference link in a short row",
+            note: "- [ ] | a |\n  |---|\n  [r]\n  | [b](Small.md) |\n\n[r]: x.md\n",
+            links: [["[r]", "[r]"], small]),
     ]
 
     @Test(arguments: cases) func linksAreAtTheirOwnText(_ test: Case) {
