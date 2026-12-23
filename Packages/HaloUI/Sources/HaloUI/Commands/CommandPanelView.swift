@@ -44,7 +44,10 @@ public struct CommandPanelView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Its whole height, whatever the window has: the window follows this height, so a header cut to fit a lower
+            // window would make the two chase each other without end.
             header
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
             ScrollView {
                 result
