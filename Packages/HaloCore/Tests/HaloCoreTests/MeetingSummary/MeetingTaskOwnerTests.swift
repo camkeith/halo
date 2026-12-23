@@ -365,6 +365,66 @@ import Testing
     ])
     func theirOwnWorkStaysTheirs(row: Split) throws { try check(row) }
 
+    /// Audit 6, third round: both tasks in one sentence, the kept one first.
+    @Test(
+        arguments: [
+            .florist(
+                "Cameron: I'll call the baker and you call the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker, you call the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker and you can call the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker and Jon can call the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker while Jon calls the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker and somebody else calls the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll take the cake and you take the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll take the cake, Jon takes the florist. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll handle the cake, the florist is yours. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker and leave the florist to you. / Jon: Okay.", "nobody"),
+            .florist(
+                "Cameron: I'll call the baker, not the florist. / Jon: Okay.", "nobody"),
+            .report(
+                "Cameron: I'll send the garden report and you send the harbor report. / Jon: Sure.", "nobody"),
+            .report(
+                "Cameron: I'll send the garden report and Jon can send the harbor report. / Jon: Sure.", "nobody"),
+            .report(
+                "Cameron: I'll take the garden report, the harbor report I'll leave to Jon. / Jon: Okay.", "nobody"),
+            .report(
+                "Cameron: I'll send the garden report instead of the harbor report. / Jon: Okay.", "nobody"),
+            .report(
+                "Cameron: I'll send the garden report as soon as you send the harbor report. / Jon: Okay.", "nobody"),
+            .report(
+                "Cameron: I'll do the numbers for the harbor report. / Cameron: You send it on Friday. / Jon: Sure.",
+                "nobody"),
+            .march(
+                "Cameron: I'll review the April budget and you review the March budget. / Jon: Sure.", "nobody"),
+        ] as [Split])
+    func oneSentenceHandsOutTheOther(row: Split) throws { try check(row) }
+
+    @Test(
+        arguments: [
+            .florist(
+                "Cameron: I'll call the florist and you call the baker. / Jon: Okay.", "Cameron"),
+            .florist(
+                "Cameron: I'll take care of the cake and the florist. / Jon: Okay.", "Cameron"),
+            .florist(
+                "Cameron: I'll call the baker and the florist, and you book the venue. / Jon: Okay.", "Cameron"),
+            .report(
+                "Cameron: I'll call the baker and then send Jon the harbor report. / Jon: Okay.", "Cameron"),
+            .report(
+                "Cameron: I'll send you the harbor report tomorrow. / Jon: Okay.", "Cameron"),
+            .march(
+                "Cameron: I'll review the April budget and the March budget. / Jon: Sure.", "Cameron"),
+        ] as [Split])
+    func oneSentenceKeepsBoth(row: Split) throws { try check(row) }
+
     /// A bare yes counts for the request alone: not once the one who asked went on to a question, a name or a correction.
     @Test(arguments: [
         Row("\(ask) / S3: Or should Cameron do it? / Jon: Yes.", "nobody"),

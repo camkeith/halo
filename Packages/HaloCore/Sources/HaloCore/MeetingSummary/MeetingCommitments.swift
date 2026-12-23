@@ -381,6 +381,11 @@ struct MeetingCommitments: Sendable {
         _ act: MeetingTalk.Act, _ sentence: MeetingTalk, place: Int, at index: Int, _ work: Work
     ) -> Bool {
         let deed = Deed(act, sentence, work)
+        // "I'll call the baker and you call the florist": the florist is not in what they take on.
+        let taken = takesOn(act, sentence, deed, work)
+        guard deed.said.intersection(work.things).isSubset(of: Self.content(taken)),
+            Self.dates(Array(deed.object)).intersection(work.dates).isSubset(of: Self.dates(taken))
+        else { return false }
         if deed.namesVerb {
             if givesAway(deed.before) { return false }
             // "I'll draft the harbor budget."
@@ -408,6 +413,48 @@ struct MeetingCommitments: Sendable {
             if !said.isEmpty, !words.contains(where: { Self.pronouns.contains($0.plain) }) { return false }
         }
         return false
+    }
+
+    /// What a promise itself names: the words after its verb, and what a list adds to them ("the baker and the florist").
+    /// It ends where somebody or something else begins ("you call", "Jon can", "the florist is yours").
+    private func takesOn(_ act: MeetingTalk.Act, _ sentence: MeetingTalk, _ deed: Deed, _ work: Work) -> [MeetingTalk
+        .Word]
+    {
+        let object = deed.object
+        let start = object.prefix { !$0.endsClause && !Self.joins.contains($0.plain) }
+        var end =
+            start.endIndex < object.endIndex && object[start.endIndex].endsClause ? start.endIndex + 1 : start.endIndex
+        var part = object[object.startIndex..<end]
+        // "The garden report instead of the harbor one".
+        part = part.prefix { !["instead", "except", "without", "as"].contains($0.plain) }
+        // "The numbers for the harbor report" are not the report.
+        if let place = part.firstIndex(where: { ["for", "in", "on", "about", "to"].contains($0.plain) }) {
+            let named = Self.content(part[..<place])
+            if !named.isEmpty, named.isDisjoint(with: work.things.union([work.verb])) { part = part[..<place] }
+        }
+        var result = Array(part)
+        while end < object.endIndex {
+            let rest = object[end...].drop { ["and", "or", "then", "also", "after", "before"].contains($0.plain) }
+            let next = rest.prefix { !$0.endsClause && !Self.joins.contains($0.plain) }
+            let stop =
+                next.endIndex < object.endIndex && object[next.endIndex].endsClause ? next.endIndex + 1 : next.endIndex
+            let words = object[rest.startIndex..<stop]
+            guard let first = words.first, stop > end,
+                ["the", "a", "an", "my", "our", "both", "all"].contains(first.plain)
+                    || !Self.content([first]).isDisjoint(with: work.things),
+                !words.contains(where: { word in
+                    isPerson(word.text) || Self.generic.contains(word.plain) || Self.helpers.contains(word.plain)
+                        || MeetingSummaryWords.root(word.plain) == work.verb
+                        || ["he", "she", "they", "we", "is", "are", "goes", "go", "has", "needs", "yours"]
+                            .contains(word.plain)
+                })
+            else { break }
+            // "The harbor report I'll leave to Jon."
+            if stop == act.body.upperBound, stop < sentence.words.count, !sentence.words[stop - 1].endsClause { break }
+            result += words
+            end = stop
+        }
+        return result
     }
 
     private func asks(for work: Work, _ sentence: MeetingTalk) -> Bool {
