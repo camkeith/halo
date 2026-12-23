@@ -77,11 +77,14 @@ import Testing
         rig.host.post(notice)
 
         let content = try #require(rig.canvas.commits.last?.content)
-        #expect(content.shape == .notice(width: 320))
-        guard case .notice(let rendered) = content.body else {
+        guard case .notice(let rendered) = content.body, case .notice(let width) = content.shape else {
             Issue.record("The mapped notice did not reach the canvas")
             return
         }
+        // The notice grows with a long name, up to its widest, and the sentence fits beside its icon and margins.
+        let title = (rendered.title as NSString)
+            .size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width
+        #expect(width > 320 && width <= HaloTokens.Island.expandedMaxWidth && title <= width - 92)
         #expect(rendered.title.hasPrefix("Couldn't type into Stu"))
         #expect(rendered.title.contains("\u{2026}"))
         #expect(rendered.title.hasSuffix("7."))
