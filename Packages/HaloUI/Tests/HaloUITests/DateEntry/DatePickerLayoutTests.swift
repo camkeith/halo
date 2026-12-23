@@ -508,4 +508,38 @@ import Testing
         let field = NSHostingView(rootView: WallClockTimeField("Day starts at", minutes: .constant(480)))
         #expect(field.fittingSize.height == DatePickerLayout.timeRowHeight)
     }
+
+    /// The row's label and the time share one baseline: the ink of both starts and ends on the same rows.
+    @MainActor @Test func aSettingsRowsLabelStandsOnTheTimesBaseline() throws {
+        let row = HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("8:00").haloTextStyle(HaloTokens.Typography.body).foregroundStyle(.black).frame(width: 60)
+            WallClockTimeField("Day starts at", minutes: .constant(480)).fixedSize()
+        }
+        .padding(8).background(.white)
+        let host = NSHostingView(rootView: row)
+        host.appearance = NSAppearance(named: .aqua)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+        func inkRows(_ x: ClosedRange<CGFloat>, _ y: ClosedRange<CGFloat>) -> (first: Int, last: Int) {
+            let rows = (Int(y.lowerBound * scale)...Int(y.upperBound * scale)).filter { y in
+                (Int(x.lowerBound * scale)...Int(x.upperBound * scale)).contains { x in
+                    (rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5
+                }
+            }
+            return (rows.first ?? 0, rows.last ?? 0)
+        }
+        let height = host.bounds.height
+        let label = inkRows(10...66, 0...height - 1)
+        // Inside the field's border.
+        let time = inkRows(74...158, height / 2 - 9...height / 2 + 9)
+        #expect(label.last > 0 && abs(label.last - time.last) <= 2, "label \(label), time \(time), scale \(scale)")
+    }
 }

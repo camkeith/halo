@@ -98,7 +98,8 @@ struct DatePickerTimeField: View {
                         .accessibilityHidden(true)
                 }
                 field
-                steppers
+                // The row's first baseline is the time's, not the upper chevron's.
+                steppers.alignmentGuide(.firstTextBaseline) { $0[.lastTextBaseline] }
                 if let zone {
                     Text(zone)
                         .haloTextStyle(HaloTokens.Typography.callout)
