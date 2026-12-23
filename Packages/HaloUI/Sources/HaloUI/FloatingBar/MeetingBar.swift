@@ -59,8 +59,8 @@ public enum MeetingNoticeAction: String, Sendable, Equatable {
     case copyMessage = "Copy Message"
 }
 
-/// A meeting notice on the floating bar (add-meeting-capture D5, D12, D15): its text, buttons and how long it
-/// stays. The bar draws them; the meeting coordinator decides when each one shows.
+/// A meeting notice (add-meeting-capture D5, D12, D15): its text, buttons and how long it stays. Every one is a
+/// toast the notice center draws (add-notch-meetings D10); the meeting coordinator decides when each one shows.
 public enum MeetingNotice: Sendable, Equatable {
     /// A call app started using the microphone.
     case offer(appName: String)
@@ -125,7 +125,8 @@ public enum MeetingNotice: Sendable, Equatable {
         case .microphoneUnavailable:
             "Microphone unavailable."
         case .presentingHint(let chord):
-            chord.map { "Presenting? \($0) hides this bar." } ?? "Presenting? Hide this bar from the Halo menu."
+            chord.map { "Presenting? \($0) hides Halo while you share." }
+                ?? "Presenting? Choose Hide While Presenting in Halo's menu."
         }
     }
 
@@ -146,24 +147,9 @@ public enum MeetingNotice: Sendable, Equatable {
         }
     }
 
-    /// The consent reminder leads with the recording dot and "Recording" (the only gold on a notice); the rest lead
-    /// with a status glyph.
-    public var showsRecordingDot: Bool { if case .consentReminder = self { true } else { false } }
-
-    /// What VoiceOver reads for the notice on the bar; the reminder says the recording state its dot shows.
-    public var accessibilityLabel: String { showsRecordingDot ? "Recording. \(message)" : message }
-
-    public var status: HealthStatus {
-        switch self {
-        case .offer, .consentReminder, .recovered, .presentingHint: .info
-        case .stopped(.diskFull, _), .othersUnavailable, .diskLow: .attention
-        case .stopped(.saveFailed, _), .othersSilent, .diskTooLow, .microphoneUnavailable: .problem
-        case .stopped: .info
-        }
-    }
-
-    /// How long the notice stays on the bar: the offer 20 s and the reminder 6 s (D12, D15); a stop with Resume for
-    /// as long as Resume is offered (2 minutes); the rest long enough to read and reach their button.
+    /// How long the notice's condition lasts: the offer 20 s and the reminder 6 s (D12, D15); a stop with Resume for
+    /// as long as Resume is offered (2 minutes, though its toast closes sooner); the rest long enough to read and
+    /// reach their button.
     public var duration: TimeInterval {
         switch self {
         case .offer: 20

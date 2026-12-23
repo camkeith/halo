@@ -40,9 +40,12 @@ actor MeetingSession: MeetingSessionHandling {
     private var ringStart = 0
     /// The first sample of the next window's center.
     private var center = 0
+    /// The first sample after the last window that failed: everything from here to `center` was transcribed.
+    private var transcribedFrom = 0
     private var gated = false
     private var confirmed: [LiveTranscriptSegment] = []
-    private var volatile = ""
+    /// The words after `center`, not confirmed yet, on the session timeline.
+    private var tentative: [TimedWord] = []
     private var decodeDuration: Duration = .zero
 
     private var total: Int { ringStart + ring.count }
@@ -82,7 +85,11 @@ actor MeetingSession: MeetingSessionHandling {
             await decodeWindow(end: center + Self.centerSamples + Self.contextSamples, last: false)
         }
         defer { confirmed = [] }
-        return LiveTranscriptUpdate(confirmed: confirmed, volatile: volatile, speech: flags)
+        let perMillisecond = SpeechAudioFormat.sampleRate / 1_000
+        return LiveTranscriptUpdate(
+            confirmed: confirmed, volatile: tentative.map(\.text).joined(separator: " "), speech: flags,
+            transcribed: transcribedFrom / perMillisecond..<center / perMillisecond,
+            volatileStartMilliseconds: tentative.first?.startMilliseconds)
     }
 
     func setGate(_ on: Bool) async {
@@ -111,7 +118,7 @@ actor MeetingSession: MeetingSessionHandling {
             audioMilliseconds: total * 1_000 / SpeechAudioFormat.sampleRate,
             decodeMilliseconds: Int(decodeDuration / .milliseconds(1)))
         confirmed = []
-        volatile = ""
+        tentative = []
         return .transcribed(transcript)
     }
 
@@ -150,10 +157,13 @@ actor MeetingSession: MeetingSessionHandling {
                 $0.startMilliseconds >= centerStartMs && $0.startMilliseconds < centerEndMs
             }
             confirmed += MeetingSegmenter.segments(centerWords, gated: wasGated)
-            volatile = placed.filter { $0.startMilliseconds >= centerEndMs }.map(\.text).joined(separator: " ")
+            tentative = placed.filter { $0.startMilliseconds >= centerEndMs }
         } catch {
             HaloLog.speech.error(
                 "meetingLive decode failed error=\(String(describing: type(of: error)), privacy: .public)")
+            // Nothing here is known, and no later window confirms the tentative words that start here.
+            transcribedFrom = centerEnd
+            tentative = []
         }
         decodeDuration += clock.now - began
         center = centerEnd

@@ -2,9 +2,10 @@ import AppKit
 import HaloUI
 
 /// VoiceOver announcements for meetings (add-meeting-capture D15). The bar is a non-activating panel, so every
-/// meeting state change and the call offer are announced here; every other notice is a toast that the notice center
-/// announces once, at the priority `announcement(for:)` gives (#116); live captions never are (the meeting view's "Read latest caption"
-/// rotor action reads them on demand). `post` is the seam: live it posts `announcementRequested`, tests record.
+/// meeting state change is announced here; every notice, the call offer included, is a toast that the notice center
+/// announces once, at the priority `announcement(for:)` gives (#116, add-notch-meetings D10); live captions never are
+/// (the meeting view's "Read latest caption" rotor action reads them on demand). `post` is the seam: live it posts
+/// `announcementRequested`, tests record.
 struct MeetingAnnouncer {
     enum Priority: Sendable, Equatable {
         case high
@@ -38,12 +39,9 @@ struct MeetingAnnouncer {
         post(DictationsCopy.copied, .medium)
     }
 
-    @MainActor func announce(_ notice: MeetingNotice) {
-        let (text, priority) = Self.announcement(for: notice)
-        post(text, priority)
-    }
-
-    /// What VoiceOver says for a notice: stops and the silent call audio are high priority, the rest medium.
+    /// What VoiceOver says for a notice: stops and the silent call audio are high priority, the rest medium. The
+    /// notice center speaks every meeting notice from its toast, so nothing here posts one (add-notch-meetings D10);
+    /// `MeetingToasts` reads this to pick each toast's role and the offer's own sentence.
     static func announcement(for notice: MeetingNotice) -> (String, Priority) {
         switch notice {
         case .stopped:

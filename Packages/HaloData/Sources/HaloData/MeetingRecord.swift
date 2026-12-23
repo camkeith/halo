@@ -173,16 +173,31 @@ public struct MeetingRecord: Equatable, Sendable {
     public var hasAudio: Bool { recordings.contains { $0.frameCount > 0 } }
 }
 
+/// A moment the person marked while the meeting recorded (add-notch-meetings D14).
+public struct MeetingMark: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let meetingID: String
+    /// On the meeting timeline.
+    public let atMs: Int
+    public let createdAt: Date
+}
+
 /// Meeting metadata and captions from one database snapshot. Audio still requires a checked frame read.
 public struct MeetingPlaybackSnapshot: Equatable, Sendable {
     public let record: MeetingRecord
     public let segments: [MeetingSegment]
     /// The speakers the final pass told apart, by track and ordinal.
     public let speakers: [MeetingSpeakerRecord]
+    /// In time order.
+    public let marks: [MeetingMark]
 
-    public init(record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord] = []) {
+    public init(
+        record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord] = [],
+        marks: [MeetingMark] = []
+    ) {
         self.record = record
         self.segments = segments
         self.speakers = speakers
+        self.marks = marks
     }
 }

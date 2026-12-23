@@ -109,7 +109,6 @@ import Observation
     func stop() {
         guard case .running = state, let job else { return }
         let written = CommandBlocks.shown(CommandPrompt.restore(envelope.preview ?? ""))
-        // A `let`, so the detached check below may take it.
         let shown = plainText ? CommandPlainText.make(written, source: job.source) : written
         end()
         HaloLog.app.notice("command done outcome=stopped")
@@ -123,19 +122,18 @@ import Observation
         isChecking = true
         let run = run
         task = Task { [weak self] in
-            let (warnings, withheld) = await Task.detached(priority: .userInitiated) {
-                (CommandGuard.warnings(job, text: shown), CommandGuard.withholds(job, text: shown))
-            }.value
+            let outcome = await Self.checkStopped(job, shown)
             guard let self, self.run == run else { return }
             isChecking = false
+            switch outcome {
             // A stop is no way around a withheld result: the same rule as the finished reply's.
-            if withheld {
-                result.warnings = []
-                state = .withheld(result)
-                return
+            case .withheld: state = .withheld(result)
+            case .review(_, let warnings):
+                result.warnings = warnings
+                state = .stopped(result)
+            // It took too long to check, so nothing vouches for it.
+            case .rejected, .unchanged: fail(.unusable)
             }
-            result.warnings = warnings
-            state = .stopped(result)
         }
     }
 
@@ -188,36 +186,39 @@ import Observation
         }
     }
 
-    private enum Checked: Sendable {
+    enum Checked: Sendable, Equatable {
         case review(Result)
         case withheld(Result)
         case unchanged, unusable
     }
 
-    /// Checks and compares off the main actor: a long note has many names to look up.
-    private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult, plainText: Bool) async -> Checked {
-        await Task.detached(priority: .userInitiated) {
-            switch CommandGuard.check(
-                job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
-            {
-            case .rejected: return .unusable
-            case .withheld(var text):
-                if plainText { text = CommandPlainText.make(text, source: job.source) }
-                let blocks = CommandBlocks.split(text, finished: true)
-                return .withheld(Result(text: text, blocks: blocks, difference: nil, warnings: []))
-            case .unchanged: return .unchanged
-            case .review(var text, let warnings):
-                if plainText { text = CommandPlainText.make(text, source: job.source) }
-                // A change that only took Markdown marks away changes nothing in the other app.
-                if plainText, text == job.source { return .unchanged }
-                return .review(
-                    Result(
-                        text: text, blocks: CommandBlocks.split(text, finished: true),
-                        difference: job.kind == .change
-                            ? CommandDiff.make(original: job.source, proposed: text) : nil,
-                        warnings: warnings))
-            }
-        }.value
+    /// Checks and compares off the main actor: a long note has many names to look up. It stays in the command's own
+    /// task, so whatever ends the command ends the check (build note 102).
+    @concurrent static func check(_ job: CommandJob, _ reply: LLMResult, plainText: Bool = false) async -> Checked {
+        switch CommandGuard.check(
+            job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
+        {
+        case .rejected: return .unusable
+        case .withheld(var text):
+            if plainText { text = CommandPlainText.make(text, source: job.source) }
+            let blocks = CommandBlocks.split(text, finished: true)
+            return .withheld(Result(text: text, blocks: blocks, difference: nil, warnings: []))
+        case .unchanged: return .unchanged
+        case .review(var text, let warnings):
+            if plainText { text = CommandPlainText.make(text, source: job.source) }
+            // A change that only took Markdown marks away changes nothing in the other app.
+            if plainText, text == job.source { return .unchanged }
+            return .review(
+                Result(
+                    text: text, blocks: CommandBlocks.split(text, finished: true),
+                    difference: job.kind == .change
+                        ? CommandDiff.make(original: job.source, proposed: text) : nil,
+                    warnings: warnings))
+        }
+    }
+
+    @concurrent static func checkStopped(_ job: CommandJob, _ text: String) async -> CommandGuard.Outcome {
+        CommandGuard.checkStopped(job, text: text)
     }
 
     private func finish(_ outcome: Checked) {

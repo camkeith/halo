@@ -84,6 +84,9 @@ enum MeetingSummaryModel: Equatable {
     private(set) var activities: [String: Activity] = [:]
     private(set) var failures: [String: Failure] = [:]
 
+    /// A summary Halo started by itself is stored; one the person asked for calls only its own `completed`
+    /// (add-notch-meetings D11).
+    @ObservationIgnored var onWritten: (@MainActor (String) -> Void)?
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private var current: (id: String, task: Task<Void, Never>)?
@@ -214,7 +217,7 @@ enum MeetingSummaryModel: Equatable {
             HaloLog.app.notice(
                 "meeting summary ms=\(ms, privacy: .public) lines=\(lines, privacy: .public) dropped=\(dropped, privacy: .public)"
             )
-            job.completed?(changeSet)
+            if let completed = job.completed { completed(changeSet) } else { onWritten?(job.id) }
         } catch ModelRequest.Failure.unsuitableModel {
             // The main model changed while the summary waited. The page says why.
             HaloLog.app.notice("meeting summary skipped code=unsuitableModel")

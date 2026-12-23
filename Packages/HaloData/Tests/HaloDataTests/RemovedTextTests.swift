@@ -561,6 +561,7 @@ import Testing
         "activity_day": (["node_key"], "the key of a graph node"),
         "entity": (["node_key"], "the key of a graph node"),
         "semantic_passage": (["embedding"], "numbers from a passage or a dictation; nothing puts them in a prompt"),
+        "item_title": (["title"], "a title from a dictation's own words; Ask never reads it"),
     ]
 
     /// Ids, codes, times, numbers, hashes and keys. `noOtherColumnHoldsWords` looks into each.
@@ -610,6 +611,7 @@ import Testing
         entity_alias: id entity_id kind scope confirmed lineage_id
         entity_email: id entity_id lineage_id member_id source_kind taint confirmed grounding
         export_receipt: export_id phase kind proof
+        item_title: kind item_id removed model_id created_at
         folder: id parent_id created_at
         graph_alias_revision: change_id logical_revision alias_id entity_id lineage_id active
         graph_dependency: lineage_id member_id
@@ -636,10 +638,13 @@ import Testing
         graph_work: kind source_id revision generation cursor block_id priority
         learn_candidate: id count first_seen_at last_seen_at dismissed
         learned_source: object_kind object_id dictation_id forgotten_at
+        mcp_server: id kind created_at connected_at
+        mcp_tool: server_id digest
         meeting: id created_at started_at ended_at state calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
           retrieval_revision compares_voices
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
+        meeting_mark: id meeting_id at_ms created_at
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
         meeting_span: id meeting_id track start_ms end_ms reason
@@ -892,6 +897,11 @@ import Testing
         try await store.setCorrectedText(id: dictation, text: "\(word) corrected")
         try await store.retryDictation(id: dictation, fields: fields("\(word) again"))
         _ = try await store.undoReplacement(dictationID: dictation, ordinal: 0, at: start)
+        // After the last change to the words: a changed word takes the title with it.
+        let source = try #require(try await store.titleSource(kind: .dictation, id: dictation))
+        #expect(
+            try await store.saveItemTitle(
+                "\(word) title", for: .dictation, id: dictation, source: source, model: "test-model", at: start))
         _ = try await store.addWord(term: "\(word) term", aliases: ["\(word) spoken"], at: start)
         _ = try await store.addSnippet(trigger: "\(word) sign", expansion: "\(word) regards", at: start)
         _ = try await store.recordCandidate(
@@ -903,6 +913,9 @@ import Testing
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)
         try await store.addSpan(meetingID: meeting, MeetingSpan(track: .me, startMs: 0, endMs: 50, reason: .rebuild))
+        // The meeting is finished, so its mark comes back the way Undo puts one back.
+        #expect(
+            try await store.restoreMeetingMark(MeetingMark(id: "mark", meetingID: meeting, atMs: 20, createdAt: start)))
         let other = try await f.meeting("\(word) secret")
         try await store.replaceSegments(
             meetingID: other, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
@@ -996,6 +1009,16 @@ import Testing
             interval: DateInterval(start: grant.interval.start.addingTimeInterval(60), duration: 60), timeZone: nil,
             inviteeNames: ["\(word) guest"])
         try await store.stageCalendarGraph([event], page: page, refresh: refresh) { true }
+        // A connected tool.
+        try await store.addMCPServer(
+            MCPServerRecord(
+                id: "mcp", name: word, kind: .http, address: "https://\(word).example/mcp", arguments: [word],
+                createdAt: start),
+            tools: [
+                MCPToolRecord(
+                    serverID: "mcp", name: "\(word)_tool", description: word, schema: #"{"title":"\#(word)"}"#,
+                    digest: "d")
+            ])
         // An export.
         _ = try await store.prepareVaultExport(
             VaultExportReceipt(

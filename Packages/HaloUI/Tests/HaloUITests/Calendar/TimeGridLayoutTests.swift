@@ -321,6 +321,29 @@ import Testing
         #expect(more.label == "+6 more")
     }
 
+    /// The now line struck through "+6 more" under a list block's rows, where the label had only its own row.
+    @Test @MainActor func theMoreRowMakesRoomBesideTheNowLine() throws {
+        let items = (0..<8).map { item("e\($0)", at(7, 13), at(7, 14, 30)) }
+        let more = try #require(layout(items, width: 100).days[0].more.first)
+        #expect(more.rows.count == 2 && more.label == "+6 more")
+        let row = more.rowFrame(2)
+        // 2 PM crosses the label's row: 48 pt down a block that starts at 1 PM.
+        let mark: ClosedRange<CGFloat> = 47...50
+        #expect(mark.lowerBound > row.minY && mark.upperBound < row.maxY)
+        let frame = more.labelFrame(nowMark: mark)
+        #expect(frame.minY == row.minY && frame.maxY == more.frame.height)
+        let label = CalendarMoreBlockView.labelSpan(
+            height: frame.height, nowMark: (mark.lowerBound - frame.minY)...(mark.upperBound - frame.minY))
+        #expect(label == (mark.upperBound - frame.minY)..<frame.height)
+        // Elsewhere the label keeps its row, and without rows it has the whole block.
+        #expect(more.labelFrame(nowMark: 10...13) == row)
+        #expect(more.labelFrame(nowMark: nil) == row)
+        let short = layout(
+            [item("a", at(7, 10), at(7, 10, 15)), item("b", at(7, 10), at(7, 10, 15))], width: 100)
+        let bare = try #require(short.days[0].more.first)
+        #expect(bare.labelFrame(nowMark: 5...8) == CGRect(origin: .zero, size: bare.frame.size))
+    }
+
     @Test func blockTooShortForTwoRowsIsOneMore() throws {
         // Two 15 minute events draw one 22 pt block, which holds one row: never one event over "+1 more".
         let short = layout(

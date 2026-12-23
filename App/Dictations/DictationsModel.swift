@@ -30,6 +30,11 @@ protocol DictationsStore: Sendable {
     func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult?
     func trashAllDictations(at time: Date) async throws -> DictationTrashResult?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
+    /// The short titles Halo wrote (add-notes-ai D17).
+    func writtenTitles(kind: ItemTitleKind, ids: [String]) async throws -> [String: String]
+    func titleSource(kind: ItemTitleKind, id: String) async throws -> String?
+    func removeItemTitle(kind: ItemTitleKind, id: String) async throws -> String?
+    func restoreItemTitle(_ title: String, for kind: ItemTitleKind, id: String, source: String) async throws -> Bool
 }
 
 /// What Settings › Privacy › Delete All Dictations, Move to Trash did (add-trash-everywhere D8).
@@ -44,6 +49,14 @@ enum DictationsTrashOutcome: Equatable {
 extension LocalStore: DictationsStore {}
 
 extension DictationsStore {
+    /// Stores without titles (test fakes) show none.
+    func writtenTitles(kind: ItemTitleKind, ids: [String]) async throws -> [String: String] { [:] }
+    func titleSource(kind: ItemTitleKind, id: String) async throws -> String? { nil }
+    func removeItemTitle(kind: ItemTitleKind, id: String) async throws -> String? { nil }
+    func restoreItemTitle(_ title: String, for kind: ItemTitleKind, id: String, source: String) async throws -> Bool {
+        false
+    }
+
     func historyPublication(id: String) async -> (@Sendable () async throws -> Bool)? { nil }
 
     /// Stores without a zeroable reader (test fakes) copy the samples once.
@@ -64,6 +77,8 @@ extension DictationsStore {
         var chord: @MainActor (Bool) -> String? = { _ in "Fn" }
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
+        /// Settings › General › Write short titles (add-notes-ai D19).
+        var writesTitles: @MainActor () -> Bool = { false }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
         var dictationsDeleted: @MainActor (Set<String>) -> Void = { _ in }
         /// The last transcript's AI edit was undone (true) or redone, so the notch's More menu offers the other
@@ -277,6 +292,8 @@ extension DictationsStore {
                 options[key] = await engineOptions(language: summary.language, engine: summary.engine)
             }
         }
+        let titles = (try? await store.writtenTitles(kind: .dictation, ids: all.map(\.id))) ?? [:]
+        for index in all.indices { all[index].writtenTitle = titles[all[index].id] }
         guard generation == loadGeneration else { return }
         summaries = all
         // A retention sweep may have removed audio: its word times go with it (add-transcript-player D6).
@@ -302,7 +319,7 @@ extension DictationsStore {
             return
         }
         let generation = loadGeneration
-        let summary: DictationSummary?
+        var summary: DictationSummary?
         do {
             summary = try await store.dictationSummary(id: id)
         } catch {
@@ -316,6 +333,7 @@ extension DictationsStore {
         if let summary, summary.state == .done, summary.hasAudio {
             await refreshRetryOptions(language: summary.language, engine: summary.engine)
         }
+        summary?.writtenTitle = await writtenTitle(of: id, store: store)
         guard generation == loadGeneration, reloadsInFlight == 0 else {
             await reload()
             return
@@ -329,6 +347,10 @@ extension DictationsStore {
         }
         if selection.map({ id in !summaries.contains { $0.id == id } }) ?? true { selection = summaries.first?.id }
         await loadRecord()
+    }
+
+    private func writtenTitle(of id: String, store: any DictationsStore) async -> String? {
+        (try? await store.writtenTitles(kind: .dictation, ids: [id]))?[id]
     }
 
     private func fineness(of id: String, store: any DictationsStore) async -> DictationFineness? {
@@ -426,6 +448,7 @@ extension DictationsStore {
             correctOpened: { [weak self] in self?.pendingCorrect = nil })
         actions.player = playerActions
         actions.playbackSource = { [weak self] in self?.player }
+        actions.removeWrittenTitle = { [weak self] id in Task { await self?.removeWrittenTitle(id: id) } }
         return actions
     }
 
@@ -459,7 +482,8 @@ extension DictationsStore {
             retryEngines: done && summary.hasAudio ? engines(language: summary.language, engine: summary.engine) : [],
             // A corrected dictation shows its corrected text: Undo AI Edit has nothing to change there (D23).
             aiEditUndone: summary.cleanedDiffers && !summary.corrected ? summary.aiEditUndone : nil,
-            transcribing: isRunning(summary.id), fieldGroupID: summary.fieldGroupID)
+            transcribing: isRunning(summary.id), fieldGroupID: summary.fieldGroupID,
+            writtenTitle: done ? summary.writtenTitle : nil)
     }
 
     private func detailInput(_ record: DictationRecord) -> DictationDetailInput {
@@ -487,7 +511,7 @@ extension DictationsStore {
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
             confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id,
-            player: playerState(record))
+            player: playerState(record), writtenTitle: record.writtenTitle)
     }
 
     /// The player row for a record with readable audio (add-transcript-player D7, D11).
@@ -1125,6 +1149,46 @@ extension DictationsStore {
         registerSwap(id: id, actionName: "Restore Previous Transcript")
     }
 
+    // MARK: Titles (add-notes-ai D17)
+
+    /// Remove Halo's Title: the row shows its words again and Halo writes no other title for it. Edit › Undo puts
+    /// the title back while the words are still the ones it was written from.
+    func removeWrittenTitle(id: String) async {
+        guard let removed = await takeTitle(id: id) else { return }
+        registerUndo(
+            actionName: DictationsCopy.removeWrittenTitle,
+            undo: { model in await model.restoreTitle(removed.title, id: id, source: removed.source) },
+            redo: { model in _ = await model.takeTitle(id: id) })
+    }
+
+    private func takeTitle(id: String) async -> (title: String, source: String)? {
+        guard let store else { return nil }
+        do {
+            guard let source = try await store.titleSource(kind: .dictation, id: id),
+                let title = try await store.removeItemTitle(kind: .dictation, id: id)
+            else { return nil }
+            await history?.post(.changed(id: id))
+            await refresh(id: id)
+            return (title, source)
+        } catch {
+            HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private func restoreTitle(_ title: String, id: String, source: String) async {
+        // With the setting off no title Halo wrote may show, so the removal stands (add-notes-ai D19).
+        guard let store, environment.writesTitles() else { return }
+        do {
+            _ = try await store.restoreItemTitle(title, for: .dictation, id: id, source: source)
+        } catch {
+            HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return
+        }
+        await history?.post(.changed(id: id))
+        await refresh(id: id)
+    }
+
     // MARK: Replacements and corrections (add-personalization D10, D11)
 
     /// Undoes one replacement in the kept text: the original words come back there, a tombstone stops the pair
@@ -1343,12 +1407,13 @@ extension DictationsStore {
             preparePlayer(nil)
             return
         }
-        let found: DictationRecord?
+        var found: DictationRecord?
         do {
             found = try await store.dictation(id: selection)
         } catch {
             return
         }
+        found?.writtenTitle = await writtenTitle(of: selection, store: store)
         guard selection == self.selection else { return }
         let fineness: DictationFineness? =
             if let found, found.state == .done {

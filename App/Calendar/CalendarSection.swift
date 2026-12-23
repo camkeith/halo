@@ -621,9 +621,10 @@ import SwiftUI
     /// The now and next line (U5) is independent of the period. Wait for a successful read of today.
     var nowNext: NowNext<OccurrenceKey>? {
         guard let today = model.service.todayOccurrences else { return nil }
+        // A canceled meeting is struck through in the grid, so it is neither on now nor next.
         let events =
             today
-            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .filter { $0.status != .canceled && (settings.showDeclined || $0.ownStatus != .declined) }
             .map { occurrence in
                 NowNextEvent(
                     key: occurrence.key, title: occurrence.title.isEmpty ? "New Event" : occurrence.title,

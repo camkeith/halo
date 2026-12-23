@@ -22,6 +22,18 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 - **THEN** the note imports with those addresses unchanged, never fetched and not counted as unresolved links
 - **AND** a link around an image and text binds the picture and the destination to their own targets
 
+#### Scenario: A link on a later line of a paragraph
+- **GIVEN** a note whose paragraph goes on in a line with another indent, a tab or no marker, as the second line of a task, list item, quote or callout can
+- **WHEN** Halo imports the note, exports it or renames the note it links to
+- **THEN** only the destinations of its links change, and every other byte stays as it was
+- **AND** a link whose place Halo cannot confirm stays as written and is counted among the unresolved links of the review, or in the sentence after the export
+
+#### Scenario: Links recorded by an older version
+- **GIVEN** a note that Halo 0.0.2 indexed with some links at the wrong place, not saved since
+- **WHEN** the owner exports an Obsidian vault
+- **THEN** every link of that note stays as written, none opens another note than before, and the sentence after the export counts those recorded for an exported note or attachment
+- **AND** a link to nothing, to a note in Trash or without a reviewed target does not keep the other links of a note from being rewritten
+
 #### Scenario: Apple Notes attachments and unsupported content
 - **GIVEN** an Apple Notes Markdown export beside its attachment folder, alongside supported note properties, unknown YAML and Obsidian plugin content
 - **WHEN** the owner imports the selected folder

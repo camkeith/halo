@@ -137,6 +137,16 @@ final class FixtureMic: MeetingMicSource {
     var starts: Int { state.withLock { $0.starts } }
 }
 
+/// An Others source whose one recording the test sends itself.
+private final class SenderSource: SystemAudioSource {
+    private let sender: SystemAudioRecording.Sender
+
+    init(_ sender: SystemAudioRecording.Sender) { self.sender = sender }
+
+    func start() throws -> SystemAudioRecording { sender.recording }
+    func stop() { sender.finish() }
+}
+
 @MainActor @Suite struct MeetingRecorderTests {
     static let appleSilicon = MachTimebase(numer: 125, denom: 3)
 
@@ -499,6 +509,91 @@ final class FixtureMic: MeetingMicSource {
         #expect(me.allSatisfy { $0 == 0.5 })
         #expect(state.samples[.others]?.count == 128_000)
         #expect(rig.gaps.contains(MeetingGap(track: .others, start: 80_000, end: 128_000, reason: .othersUnavailable)))
+    }
+
+    enum Hole: CaseIterable {
+        case none, clockDrift, lostMoment, idleTap, tooLate, rebuilt, stalled, rebuiltThenIdle, lostAndBack
+    }
+
+    /// Where the call may have spoken unheard (add-notch-meetings D13), over 20 s of a call. The seconds already saved
+    /// as silence count when the tap was broken, and not when it was idle because nothing played.
+    @Test(arguments: Hole.allCases) func theRecorderSaysWhereTheCallIsMissing(hole: Hole) async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SystemAudioRecording.Sender()
+        let source = SenderSource(system)
+        let rig = Rig(mic: mic, system: source, base: base)
+        try rig.recorder.start()
+        func sample(_ second: Double) -> Int { Int((second * 16_000).rounded()) }
+        /// The call plays from `start` to `end`.
+        func play(_ start: Double, _ end: Double, on sender: SystemAudioRecording.Sender) async {
+            sender.chunks.yield(
+                TimedChunk(
+                    samples: [Float](repeating: 0.1, count: sample(end) - sample(start)), hostTime: rig.at(start),
+                    discontinuity: true))
+            #expect(await rig.placed(sample(end), on: [.others]))
+        }
+        /// The app saves every second up to `second`.
+        func save(_ second: Double) {
+            rig.setNow(second)
+            rig.recorder.process(through: rig.at(second))
+        }
+        func post(_ event: SystemAudioEvent, on sender: SystemAudioRecording.Sender, at second: Double) async {
+            rig.setNow(second)
+            let before = rig.events.value.count
+            sender.events.yield(event)
+            #expect(await eventually { rig.events.value.count > before })
+        }
+        await play(0, 8, on: system)
+        var missing: [Range<Double>] = []
+        switch hole {
+        case .none: await play(8, 9, on: system)
+        case .clockDrift: await play(8.015, 9, on: system)
+        case .lostMoment:
+            await play(8.025, 9, on: system)
+            missing = [8..<8.025]
+        case .idleTap:
+            save(15)
+            await play(15.25, 16, on: system)
+            missing = [15..<15.25]
+        case .tooLate:
+            // The app saved up to 9 s before the audio of 8 to 9.5 s arrived.
+            save(9)
+            await play(8, 9.5, on: system)
+            missing = [8..<9]
+        case .rebuilt:
+            await post(.rebuilt(.output), on: system, at: 8.5)
+            save(9)
+            await play(9.5, 10, on: system)
+            missing = [8..<8.5, 8.5..<9.5]
+        case .stalled:
+            save(11)
+            await post(.rebuilt(.stalled), on: system, at: 12)
+            save(12)
+            await play(12.5, 13, on: system)
+            missing = [8..<12, 12..<12.5]
+        case .rebuiltThenIdle:
+            // The tap was idle for a minute before the change, so only what a stall can hide counts.
+            save(68)
+            await post(.rebuilt(.output), on: system, at: 68)
+            save(70)
+            await play(70.5, 71, on: system)
+            missing = [63..<68, 70..<70.5]
+        case .lostAndBack:
+            save(11)
+            await post(.unavailable, on: system, at: 12)
+            #expect(!rig.recorder.othersRecording)
+            save(14)
+            let again = SystemAudioRecording.Sender()
+            rig.recorder.startOthers(SenderSource(again))
+            save(15)
+            await play(15.5, 16, on: again)
+            missing = [8..<12, 12..<14, 14..<15.5]
+        }
+        #expect(
+            rig.events.value.compactMap { if case .othersMissing(let range) = $0 { range } else { nil } }
+                == missing.map { sample($0.lowerBound)..<sample($0.upperBound) })
+        await rig.recorder.stop()
     }
 
     @Test func othersStartedLateHaveAnUnavailableSpanBeforeThem() async throws {

@@ -65,6 +65,8 @@ enum HaloInline {
 
     /// `[[target#anchor|display]]` or `![[...]]` at `offset`.
     static func wikilink<T: UTF16Text>(_ text: T, at offset: Int, limit: Int) -> Link? {
+        // An empty property value has no first unit to look at.
+        guard offset < limit else { return nil }
         let isEmbed = text[offset] == Unit.bang
         let open = isEmbed ? offset + 1 : offset
         guard open + 1 < limit, text[open] == Unit.openBracket, text[open + 1] == Unit.openBracket else { return nil }

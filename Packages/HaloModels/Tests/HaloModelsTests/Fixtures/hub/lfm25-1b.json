@@ -1,0 +1,53 @@
+{
+  "id": "lmstudio-community/LFM2.5-1.2B-Instruct-MLX-4bit",
+  "private": false,
+  "gated": false,
+  "sha": "273d9c018a22efd2fca5f1d7fd73a79d3833cd8d",
+  "cardData": {
+    "license": "other",
+    "license_name": "lfm1.0",
+    "license_link": "LICENSE"
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "size": 1519
+    },
+    {
+      "rfilename": "README.md",
+      "size": 2363
+    },
+    {
+      "rfilename": "chat_template.jinja",
+      "size": 3695
+    },
+    {
+      "rfilename": "config.json",
+      "size": 1572
+    },
+    {
+      "rfilename": "generation_config.json",
+      "size": 132
+    },
+    {
+      "rfilename": "model.safetensors",
+      "size": 658540248,
+      "lfs": {
+        "sha256": "b9dc31e3598f06a4152cee41ee377f9e56a9c719f2deb7441f4d267930082361",
+        "size": 658540248
+      }
+    },
+    {
+      "rfilename": "model.safetensors.index.json",
+      "size": 23414
+    },
+    {
+      "rfilename": "tokenizer.json",
+      "size": 4733383
+    },
+    {
+      "rfilename": "tokenizer_config.json",
+      "size": 4564
+    }
+  ]
+}

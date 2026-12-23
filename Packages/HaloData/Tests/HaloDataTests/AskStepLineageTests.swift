@@ -88,6 +88,132 @@ import Testing
         }
     }
 
+    /// A finished answer that cited one line of a meeting, with a card to move that meeting to Trash.
+    private func cardToTrashACitedMeeting(_ store: LocalStore) async throws -> (
+        meeting: String, reply: String, card: AskStepWrite
+    ) {
+        let meeting = try await finishedMeeting(store, at: askEpoch, state: .processing)
+        try await store.replaceSegments(
+            meetingID: meeting, track: .others,
+            with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "lineagegrebe agreed")],
+            engine: "parakeetUltra", ms: 10)
+        try await store.setMeetingState(id: meeting, .done)
+        let (_, reply) = try await readingReply(store, "lineagegrebe", meetings: true)
+        let bound = try #require(try await store.askRetrievalCitation(replyID: reply, number: 1)).source
+        try await store.registerAskMeetingInputs(replyID: reply, sources: [bound], previousReplies: [])
+        try await store.finishReply(
+            id: reply, state: .done, text: "Shall I move it? [1]", modelID: nil, durationMs: 1, sources: [bound],
+            at: askEpoch)
+        let card = AskStepWrite(replyID: reply, tool: "move_to_trash")
+        try await store.saveStep(
+            card, state: .proposed, itemKind: "meeting", itemID: meeting, arguments: "{}", at: askEpoch)
+        return (meeting, reply, card)
+    }
+
+    /// The meeting's chunks go with the move, and the answer's citation of them; the card still finishes (task 2.10).
+    @Test(.timeLimit(.minutes(2))) func aCardCanTrashAMeetingItsOwnAnswerCited() async throws {
+        try await withAskStore { store, _ in
+            let (meeting, reply, card) = try await cardToTrashACitedMeeting(store)
+            try await store.beginStep(card, at: askEpoch)
+            try await LocalStore.recordingStep(card) { try await store.trashMeeting(id: meeting, at: askEpoch + 60) }
+            #expect(try await store.endStep(id: card.id) == .applied)
+            #expect(try await replyState(store, reply).erased == false)
+            #expect(try await store.undoStep(id: card.id, at: askEpoch + 70).map(\.state) == [.undone])
+            #expect(try await store.meeting(id: meeting)?.trashedAt == nil)
+            try await store.deleteMeetingNow(id: meeting)
+            #expect(try await replyState(store, reply).erased)
+        }
+    }
+
+    /// Do It on one card leaves the others of its answer waiting. They still close when the meeting is erased.
+    @Test(.timeLimit(.minutes(2))) func trashingACitedMeetingFromACardLeavesTheOtherCardsWaiting() async throws {
+        try await withAskStore { store, _ in
+            let (meeting, reply, card) = try await cardToTrashACitedMeeting(store)
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let other = AskStepWrite(replyID: reply, tool: "edit_note")
+            try await store.saveStep(
+                other, state: .proposed, itemKind: "note", itemID: note, arguments: #"{"text":"lineagegrebe"}"#,
+                at: askEpoch)
+            try await store.beginStep(card, at: askEpoch)
+            try await LocalStore.recordingStep(card) { try await store.trashMeeting(id: meeting, at: askEpoch + 60) }
+            #expect(try await store.endStep(id: card.id) == .applied)
+            let waiting = try #require(try await store.askStep(id: other.id))
+            #expect(waiting.state == .proposed && waiting.arguments != nil)
+            try await store.deleteMeetingNow(id: meeting)
+            let closed = try #require(try await store.askStep(id: other.id))
+            #expect(closed.state == .declined && closed.arguments == nil)
+        }
+    }
+
+    enum Interruption: CaseIterable, Sendable { case ownerTrash, redact, purge }
+
+    /// What the owner does to the cited meeting closes the card: Trash while it waits, and an erasure also while it runs.
+    @Test(.timeLimit(.minutes(2)), arguments: Interruption.allCases)
+    func whatTheOwnerDoesToACitedMeetingClosesTheCard(_ interruption: Interruption) async throws {
+        try await withAskStore { store, _ in
+            let (meeting, _, card) = try await cardToTrashACitedMeeting(store)
+            if interruption != .ownerTrash { try await store.beginStep(card, at: askEpoch) }
+            switch interruption {
+            case .ownerTrash: try await store.trashMeeting(id: meeting, at: askEpoch + 60)
+            case .redact:
+                let segment = try #require(try await store.meetingSegments(id: meeting).first)
+                try await store.redactMeetingSegment(meetingID: meeting, segmentID: segment.id)
+            case .purge: try await store.deleteMeetingNow(id: meeting)
+            }
+            let closed = try #require(try await store.askStep(id: card.id))
+            #expect(closed.state == .declined && closed.arguments == nil)
+        }
+    }
+
+    enum LostChunk: CaseIterable, Sendable { case sameInstant, template }
+
+    /// A note's chunk that goes while its version stays takes the only record of the reading with it, so the answer
+    /// ends rather than outlive a later Delete Now (task 2.11).
+    @Test(.timeLimit(.minutes(2)), arguments: LostChunk.allCases)
+    func anAnswerThatLosesItsRecordOfANoteEnds(_ lost: LostChunk) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "lineagesmew", at: askEpoch)
+            let (_, reply) = try await readingReply(store, "lineagesmew")
+            let step = AskStepWrite(replyID: reply, tool: "edit_note")
+            try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+            switch lost {
+            case .sameInstant: try await add(store, "More", to: note, at: askEpoch)
+            case .template:
+                try await store.withWrite { db in
+                    try db.execute(sql: "UPDATE note SET is_template = 1 WHERE id = ?", arguments: [note])
+                }
+            }
+            let ended = try await replyState(store, reply)
+            #expect(ended.erased && ended.text == "")
+            try await store.deleteNoteNow(id: note)
+            #expect(try await replyState(store, reply).text == "")
+        }
+    }
+
+    /// A meeting whose title `list_items` showed is recorded with the answer, so Delete Now finds the answer after a
+    /// step of it moved the meeting to Trash.
+    @Test(.timeLimit(.minutes(2))) func aListedMeetingStaysRecordedAfterAStepTrashedIt() async throws {
+        try await withAskStore { store, _ in
+            let meeting = try await finishedMeeting(store, at: askEpoch, state: .processing)
+            try await store.replaceSegments(
+                meetingID: meeting, track: .others,
+                with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "lineageteal")],
+                engine: "parakeetUltra", ms: 10)
+            try await store.setMeetingState(id: meeting, .done)
+            while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+            let reply = try await runningReply(store).reply
+            try await store.updateReplyText(id: reply, text: "Partial")
+            #expect(try await store.registerAskOpenedItem(replyID: reply, kind: "meeting", itemID: meeting))
+            let step = AskStepWrite(replyID: reply, tool: "move_to_trash")
+            try await store.beginStep(step, itemKind: "meeting", itemID: meeting, at: askEpoch)
+            try await LocalStore.recordingStep(step) { try await store.trashMeeting(id: meeting, at: askEpoch + 60) }
+            try await store.endStep(id: step.id)
+            #expect(try await replyState(store, reply).text == "Partial")
+            try await store.deleteMeetingNow(id: meeting)
+            #expect(try await replyState(store, reply).erased)
+        }
+    }
+
     enum Erasure: String, CaseIterable, Sendable {
         case redact, citedItem, targetNote
     }

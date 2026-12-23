@@ -261,10 +261,22 @@ enum AboutPaneBuilder {
     }
 
     /// "<license>. <attribution>", or the attribution alone when it already names the license in either spelling
-    /// ("CC-BY-4.0" and "CC BY 4.0"), so no credit states its license twice (QA DIAG-15).
+    /// ("CC-BY-4.0" and "CC BY 4.0"), so no credit states its license twice (QA DIAG-15). Whole words count, so the
+    /// publisher mit-han-lab does not stand for the MIT license.
     static func creditDetail(license: String, attribution: String) -> String {
-        func folded(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
-        return folded(attribution).contains(folded(license)) ? attribution : "\(license). \(attribution)"
+        func folded(_ text: some StringProtocol) -> String {
+            text.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let name = folded(license)
+        let words = attribution.split(whereSeparator: \.isWhitespace).map(folded)
+        let isNamed = words.indices.contains { start in
+            var run = ""
+            return words[start...].contains { word in
+                run += word
+                return run == name
+            }
+        }
+        return name.isEmpty || isNamed ? attribution : "\(license). \(attribution)"
     }
 
     static func current(languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
@@ -361,7 +373,7 @@ enum MeetingsPaneBuilder {
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
             consentReminder: settings.consentReminder, separateSpeakers: settings.separateSpeakers,
-            summarizes: settings.summarizeAutomatically,
+            showsLiveCaptions: settings.showLiveCaptions, summarizes: settings.summarizeAutomatically,
             summaryNote: summaryNote,
             template: settings.summaryTemplate.rawValue,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },

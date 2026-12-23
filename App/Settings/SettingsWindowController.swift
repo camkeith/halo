@@ -89,6 +89,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        /// The language models someone added, and the sheet that adds one (add-model-browser D7); nil in a test host.
+        var addedModels: AddedModels? = nil
+        var addModel: AddModelSession? = nil
         /// The index for search by meaning (add-context-retrieval D8).
         var semanticLibrary: SemanticLibrary? = nil
         var onboardingInstalls: OnboardingInstalls? = nil
@@ -107,9 +110,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var meetings: MeetingsSources? = nil
         /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
         var showKeyboardShortcuts: @MainActor () -> Void = {}
+        /// Settings › General › Titles (add-notes-ai D19); nil in tests that do not need it.
+        var titles: TitlesSection? = nil
         /// The learned habits of writing style, for Undo and Restore Defaults in a kind's sheet
         /// (add-writing-styles-and-languages D8); nil before the notices exist, and in tests that do not need them.
         var styleNotice: @MainActor () -> StyleNotice? = { nil }
+    }
+
+    /// What Write short titles reads and does.
+    struct TitlesSection {
+        var settings: TitleSettings
+        /// A language model is installed.
+        var hasModel: @MainActor () -> Bool
+        var set: @MainActor (Bool) -> Void
+        var openModels: @MainActor () -> Void
+
+        /// The General pane's title rows.
+        func fill(_ state: inout GeneralSettingsViewState) {
+            state.writeShortTitles = settings.writesTitles
+            state.hasLanguageModel = hasModel()
+        }
     }
 
     /// What Settings › Meetings reads and does.
@@ -121,6 +141,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Set Up Meetings… and Turn On: the first-use window from Settings.
         var setUp: @MainActor () -> Void
         var recorder: @MainActor () -> AnyView
+        /// Mark moment's recorder (add-notch-meetings D14).
+        var markRecorder: @MainActor () -> AnyView
         var models: @MainActor () -> [MeetingModelRow]
         var download: @MainActor (String) -> Void
         /// Why the main model writes no summaries; nil when it does.
@@ -338,7 +360,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
-        live.loginItemFailed = false
+        live.loginItemFailed = sources.loginItem.setupRefused(status: live.loginItem)
         if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
@@ -368,7 +390,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "General", symbol: "gearshape",
                 view: AnyView(
                     GeneralHost(
-                        live: live, settings: sources.settings, updates: sources.updates, actions: generalActions))),
+                        live: live, settings: sources.settings, updates: sources.updates, titles: sources.titles,
+                        actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -431,7 +454,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var reportCopied: Bool { live.reportCopied }
 
     /// General's "Open Halo at login": registers or unregisters, keeps the status macOS reports, and records a
-    /// refusal, which `windowDidBecomeKey` clears (add-startup-setting D4).
+    /// refusal, which `windowDidBecomeKey` clears (add-startup-setting D4). A refusal from Complete stays until this.
     func setOpenAtLogin(_ on: Bool) {
         live.loginItemFailed = !sources.loginItem.set(on)
         live.loginItem = sources.loginItem.status()
@@ -459,7 +482,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             setAnnounceListening: { [settings = sources.settings] value in
                 settings.announceListening = AnnounceListening(rawValue: value.rawValue) ?? .headphonesElseTone
-            })
+            },
+            setWriteShortTitles: { [weak self] on in self?.sources.titles?.set(on) },
+            openModels: { [weak self] in self?.sources.titles?.openModels() })
     }
 
     /// A recorded chord changed: the footers that name it read it again (chords are not observable).
@@ -764,6 +789,7 @@ private struct MeetingsHost: View {
                 setAutoStopSilence: { settings.autoStopSilence = $0 },
                 setConsentReminder: { settings.consentReminder = $0 },
                 setSeparateSpeakers: { settings.separateSpeakers = $0 },
+                setShowsLiveCaptions: { settings.showLiveCaptions = $0 },
                 setSummarizes: { settings.summarizeAutomatically = $0 },
                 setTemplate: { settings.summaryTemplate = MeetingSummaryTemplate(rawValue: $0) ?? .general },
                 meetingAudio: { action in
@@ -784,7 +810,7 @@ private struct MeetingsHost: View {
                 },
                 setUp: { sources.setUp() },
                 download: { sources.download($0) }),
-            recorder: sources.recorder)
+            recorder: sources.recorder, markRecorder: sources.markRecorder)
     }
 }
 
@@ -792,15 +818,16 @@ private struct GeneralHost: View {
     let live: SettingsLive
     let settings: DictationSettings
     let updates: UpdateController?
+    let titles: SettingsWindowController.TitlesSection?
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(
-            state: GeneralSettingsViewState(
-                loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
-                menuBarIconHidden: StatusItemPlacement.current.hidden,
-                notices: Self.notices(settings), updates: updates?.settingsState),
-            actions: actions)
+        var state = GeneralSettingsViewState(
+            loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
+            menuBarIconHidden: StatusItemPlacement.current.hidden,
+            notices: Self.notices(settings), updates: updates?.settingsState)
+        titles?.fill(&state)
+        return GeneralSettingsView(state: state, actions: actions)
     }
 
     /// The Notices rows from the stored settings (improve-notch-island D20).
@@ -925,11 +952,19 @@ private struct ModelsHost: View {
                 return input
             },
             languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
-            selectedLanguageModel: live.selectedLanguageModel
+            selectedLanguageModel: live.selectedLanguageModel,
+            addedModels: sources.addedModels.flatMap { added in
+                sources.addModel.map {
+                    AddedModelsPane.live(added, $0, offline: sources.network?.isOffline ?? false)
+                }
+            }
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
-        .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+        .onDisappear {
+            sources.languageModels?.setModelsPaneVisible(false)
+            sources.addModel?.close()
+        }
         .task {
             while !Task.isCancelled {
                 await sources.semanticLibrary?.refresh()
@@ -953,6 +988,8 @@ struct AskSettingsHost: View {
         /// Keep chats deleted these chats, so the main window and Quick Ask let go of them.
         let chatsExpired: @MainActor ([String]) async -> Void
         var webSearch: AskWebProviderSettings? = nil
+        /// Nil while this build does not offer connected tools.
+        var connectedTools: ConnectedTools? = nil
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -987,8 +1024,14 @@ struct AskSettingsHost: View {
         return choices
     }
 
+    /// Web search, then connected tools: the two ways that Ask can reach outside this Mac.
     private var webSearchSection: AnyView? {
-        sources.webSearch.map { AnyView(AskWebProviderSettingsSection(settings: $0)) }
+        guard sources.webSearch != nil || sources.connectedTools != nil else { return nil }
+        return AnyView(
+            Group {
+                if let webSearch = sources.webSearch { AskWebProviderSettingsSection(settings: webSearch) }
+                if let tools = sources.connectedTools { ConnectedToolsHost(tools: tools) }
+            })
     }
 
     /// Ask from any app: the Quick Ask chord's checkbox and recorder, with the refused sentence when macOS did not
@@ -1126,6 +1169,7 @@ struct PrivacyHost: View {
                     let coordinator = sources.coordinator
                     let installs = sources.onboardingInstalls
                     let llm = sources.languageModels
+                    let added = sources.addedModels
                     let languageSpecs = llm?.specs ?? []
                     for spec in languageSpecs { llm?.removing(spec.id) }
                     Task {
@@ -1133,6 +1177,7 @@ struct PrivacyHost: View {
                         await SettingsWindowController.removeModels(
                             ModelRegistry.all.map(\.id), using: installs, coordinator: coordinator)
                         for spec in languageSpecs { await coordinator?.remove(spec.id) }
+                        await added?.removeAll()
                     }
                 },
                 resetSettings: { sources.resetSettings() },
@@ -1226,9 +1271,9 @@ struct AboutHost: View {
     var body: some View {
         AboutSettingsView(
             state: AboutPaneBuilder.current(
-                languageModels: sources.languageModels.map { llm in
+                languageModels: (sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
-                } ?? []),
+                } ?? []) + (sources.addedModels?.installedSpecs ?? [])),
             actions: actions, acknowledgementsRequest: live?.acknowledgementsRequest ?? 0)
     }
 

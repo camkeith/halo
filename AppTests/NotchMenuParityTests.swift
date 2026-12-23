@@ -153,6 +153,13 @@ import Testing
         #expect(recording.meetingPauseItem.title == DialCatalog.menuTitle(.pauseMeeting))
         #expect(recording.openMeetingItem.title == DialCatalog.menuTitle(.openMeeting))
         #expect(!recording.openMeetingItem.isHidden)
+        #expect(recording.markItem.title == DialCatalog.menuTitle(.markMoment))
+        #expect(!recording.markItem.isHidden)
+        #expect(recording.captionsItem.title == DialCatalog.menuTitle(.captions))
+        #expect(!recording.captionsItem.isHidden)
+        let captioned = StatusItemTests.menu(
+            Dictation(engine: .ultra), meeting: Meeting(activity: .recording("m1"), captionsOn: true))
+        #expect(captioned.captionsItem.title == DialCatalog.menuTitle(.captions, captionsOn: true))
         let paused = StatusItemTests.menu(Dictation(engine: .ultra), meeting: Meeting(activity: .paused("m1")))
         #expect(paused.meetingPauseItem.title == DialCatalog.menuTitle(.pauseMeeting, paused: true))
         let offered = StatusItemTests.menu(Dictation(engine: .ultra), meeting: Meeting(offerAppName: "Zoom"))

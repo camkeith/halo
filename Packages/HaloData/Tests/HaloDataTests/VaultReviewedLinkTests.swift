@@ -99,6 +99,37 @@ import Testing
         #expect(try await store.vaultImportStatuses().first?.noteCount == 3)
     }
 
+    /// The index has no row for a link that the review found no target for, so an export needs the review's ranges to
+    /// know that the index is complete.
+    @Test func recordedLinksNameTheReviewedOnesTheIndexLeavesOut() async throws {
+        try await withIndexedStore { store, _ in
+            let time = Date()
+            let target = try await store.createNote(title: "Target", at: time)
+            try await store.beginVaultImport(sourceID: "review", at: time)
+            let body = "[[Target]] [[Missing]]"
+            let missing = (body as NSString).range(of: "[[Missing]]")
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "review", entryID: "page", noteID: "page", title: "Page", body: body, folders: [],
+                    clipping: false, occurrences: []), at: time)
+            try await store.finishVaultImport(sourceID: "review")
+            let imported = try #require(try await store.noteVersionID(id: "page"))
+            var recorded = try await store.vaultRecordedLinks(versionID: imported)
+            #expect(recorded.links.isEmpty)
+            #expect(recorded.reviewed == [NSRange(location: 0, length: 10), missing])
+
+            _ = try await store.commitNote(
+                id: "page", title: "Page", body: "[[Target]] é \(body)", author: .owner, at: time)
+            let edited = try #require(try await store.noteVersionID(id: "page"))
+            recorded = try await store.vaultRecordedLinks(versionID: edited)
+            #expect(recorded.links == [.init(range: NSRange(location: 0, length: 10), targetNoteID: target)])
+            #expect(
+                recorded.reviewed == [
+                    NSRange(location: 13, length: 10), NSRange(location: 13 + missing.location, length: missing.length),
+                ])
+        }
+    }
+
     /// The links of one page in source order, the outer link first, as the Markdown parse gives them
     /// (`VaultImportPlanTests.aLinkAroundAnImageIsTwoOccurrences`).
     private struct LinkedImageIndexer: NoteIndexing {

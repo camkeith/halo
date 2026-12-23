@@ -11,9 +11,18 @@ struct LanguageModelsSection: View {
     let selectedID: String?
     @Binding var removing: LanguageModelsViewState.Row?
     @Binding var showsCatalog: Bool
+    /// The models someone added and Add a Model... (add-model-browser D7); nil without them.
+    var added: AddedModelsViewState? = nil
+    var addedActions = LanguageModelsActions()
+    var addModel: @MainActor () -> Void = {}
+
+    /// Add a Model... keeps the section on screen before any language model is.
+    private var showsSection: Bool {
+        state.showsSection || added.map { $0.offersAdding || !$0.rows.isEmpty } == true
+    }
 
     var body: some View {
-        if state.showsSection {
+        if showsSection {
             Section {
                 if let pick = state.pickRow {
                     PickRowView(pick: pick, actions: actions)
@@ -23,6 +32,16 @@ struct LanguageModelsSection: View {
                         row: row, actions: actions, selected: row.id == selectedID, removing: $removing
                     )
                     .id(row.id)
+                }
+                if let added {
+                    ForEach(added.rows) { row in
+                        LanguageModelRowView(row: row, actions: addedActions, selected: false, removing: $removing)
+                            .id(row.id)
+                    }
+                    if added.offersAdding {
+                        SettingsActionLine(
+                            text: AddedModelsViewState.addLine, title: AddedModelsViewState.addTitle, action: addModel)
+                    }
                 }
             } header: {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
@@ -35,7 +54,7 @@ struct LanguageModelsSection: View {
             } footer: {
                 if let downloadNotice = state.downloadNotice {
                     SettingsLine(text: downloadNotice)
-                } else if state.showsLeavesMac {
+                } else if state.showsLeavesMac || added?.showsLeavesMac == true {
                     LeavesMacCartouche(ModelsSettingsViewState.leavesMac)
                 }
             }

@@ -412,7 +412,7 @@ import Testing
         let before = try await tableCounts(old)
         await old.close()
 
-        let store = LocalStore(root: root, keys: keys)
+        let store = LocalStore(root: root, keys: keys, migrationTarget: "v47-ask-steps")
         try await store.open()
         #expect(try await store.migrationIdentifiers().last == "v47-ask-steps")
         let after = try await tableCounts(store)

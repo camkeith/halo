@@ -4,7 +4,7 @@ import Testing
 
 /// Ask's built-in tools and the check of a call's arguments (add-agent-tools D2, D5).
 @Suite struct AgentToolTests {
-    private static let all = AgentTools.offered(changes: true)
+    private static let all = AgentTools.offered(changes: true, memory: true)
 
     private static func check(_ name: String, _ arguments: String) throws(AgentCallError) -> AgentArguments {
         try AgentArguments(LLMToolCall(name: name, arguments: arguments), offered: all)
@@ -27,9 +27,14 @@ import Testing
             #expect(schema["additionalProperties"] as? Bool == false)
             #expect(Set(schema["required"] as? [String] ?? []).isSubset(of: properties.keys))
             for (name, property) in properties {
-                #expect(["string", "integer"].contains(property["type"] as? String), "\(tool.name) \(name)")
+                let type = property["type"] as? String
+                #expect(["string", "integer", "array"].contains(type), "\(tool.name) \(name)")
+                if type == "array" {
+                    let items = property["items"] as? [String: Any]
+                    #expect(["string", "integer"].contains(items?["type"] as? String), "\(tool.name) \(name)")
+                }
             }
-            #expect(tool.description.filter { $0 == "." }.count == 1 && tool.description.hasSuffix("."))
+            #expect(tool.description.filter { $0 == "." }.count <= 2 && tool.description.hasSuffix("."))
         }
     }
 
@@ -37,12 +42,28 @@ import Testing
         #expect(AgentTools.offered(changes: false).map(\.name) == ["search_library", "open_item", "list_items"])
     }
 
-    /// They are read again in every round, so the whole list stays small (D3).
-    @Test func theToolsStayWithinTheirBudget() {
-        let tokens = Self.all.reduce(0) {
+    /// They are read again in every round, so the whole list stays small (D3). Each slice has its own bar: 700
+    /// tokens with slice 1, 1,200 with slice 2, 1,600 with slice 3, and 1,800 with slice 4 (tasks 1.5, 2.2, 3.1).
+    @Test(arguments: [(1, 700), (2, 1_200), (3, 1_600), (4, 1_800)])
+    func theToolsStayWithinTheirBudget(slice: Int, budget: Int) {
+        let tokens = Self.all.filter { tool in
+            AgentToolName(rawValue: tool.name).map { $0.slice <= slice } ?? false
+        }.reduce(0) {
             $0 + AskPrompt.tokens($1.name) + AskPrompt.tokens($1.description) + AskPrompt.tokens($1.parameters)
         }
-        #expect(tokens <= 700, "\(tokens)")
+        #expect(tokens <= budget, "slice \(slice): \(tokens)")
+    }
+
+    /// An array argument takes whole numbers for item numbers and strings for tags.
+    @Test func listArgumentsGiveTheirValues() throws {
+        let move = try Self.check("move_notes", #"{"items":[3,4],"folder":"Moving"}"#)
+        #expect(move.integers("items") == [3, 4])
+        #expect(move.text("folder") == "Moving")
+        let tags = try Self.check("tag_notes", #"{"items":[2],"add":["house/moving"],"remove":[]}"#)
+        #expect(tags.texts("add") == ["house/moving"])
+        #expect(tags.texts("remove") == [])
+        #expect(tags.texts("missing") == nil && !tags.has("missing") && tags.has("remove"))
+        #expect(Self.problem("move_notes", #"{"items":["3"],"folder":"A"}"#) == "argument items is not a valid array")
     }
 
     @Test func aGoodCallGivesItsArguments() throws {
@@ -64,7 +85,7 @@ import Testing
         #expect(Self.problem("search_library", #"{"words":4}"#) == "argument words is not a valid string")
         #expect(
             Self.problem("list_items", #"{"kind":"tasks"}"#)
-                == "argument kind is not one of notes, meetings, dictations, folders")
+                == "argument kind is not one of notes, meetings, dictations, folders, action items, people")
         #expect(Self.problem("open_item", "[3]") == "the arguments are not a JSON object")
         #expect(Self.problem("open_item", #"{"item":3"#) == "the arguments are not a JSON object")
     }

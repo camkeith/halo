@@ -16,6 +16,8 @@ nonisolated struct AgentReader: Sendable {
     var now: Date
     var calendar: Calendar
     var locale: Locale = .autoupdatingCurrent
+    /// Whether this answer's model reads Memory now (`MemorySwitch`).
+    var readsMemory: @Sendable () -> Bool = { false }
     /// How many rows `list_items` gives.
     static let rowLimit = 20
 
@@ -35,7 +37,10 @@ nonisolated struct AgentReader: Sendable {
         case .searchLibrary: outcome = try await search(arguments, run: &run)
         case .openItem: outcome = try await open(arguments, run: &run)
         case .listItems: outcome = try await list(arguments, run: &run)
-        case .createNote, .addToNote: return Self.error("\(tool.rawValue) changes the library")
+        case .findMemories: outcome = try await findMemories(arguments, run: &run)
+        case .createNote, .addToNote, .editNote, .rename, .moveNotes, .tagNotes, .moveToTrash, .changeActionItem,
+            .savePerson, .saveWord, .offerToRemember:
+            return Self.error("\(tool.rawValue) does not read the library")
         }
         run.read(outside: outcome.label != .firstParty)
         return outcome
@@ -117,6 +122,8 @@ nonisolated struct AgentReader: Sendable {
             date = nil
         case "folder":
             return Self.error("item \(number) is a folder. Call list_items with kind notes and its name")
+        case "action", "person":
+            return Self.error("item \(number) cannot be opened. Its row is all there is")
         default:
             return Self.error("item \(number) cannot be opened. Its passage is all there is")
         }
@@ -173,19 +180,21 @@ nonisolated struct AgentReader: Sendable {
             }
             return Outcome(result: .success(rows.isEmpty ? AgentResults.nothing : rows.joined(separator: "\n")))
         }
+        if name == "action items" || name == "people" {
+            let folder = arguments.text("folder")?.trimmingCharacters(in: .whitespaces) ?? ""
+            guard folder.isEmpty else { return Self.error("only notes are in folders") }
+            return name == "people" ? try await listPeople(run: &run) : try await listActionItems(range, run: &run)
+        }
         guard let kind = AskScope.Kind(rawValue: name), kind != .chats, let narrowed = scope.narrowed(to: kind) else {
             return Self.error("\(name) are outside Look In for this question")
         }
         var folderIDs: [String]? = narrowed.kinds.contains(.notes) || kind != .notes ? nil : narrowed.items.map(\.id)
         if let folder = arguments.text("folder")?.trimmingCharacters(in: .whitespaces), !folder.isEmpty {
             guard kind == .notes else { return Self.error("only notes are in folders") }
-            let key = folder.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            guard
-                let match = try await store.folders().first(where: {
-                    $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == key
-                }), narrowed.allowsNote(inFolder: match.id)
+            guard let match = try await AgentWriter.folder(named: folder, in: store),
+                narrowed.allowsNote(inFolder: match)
             else { return Self.error("there is no folder \(folder) inside Look In") }
-            folderIDs = [match.id]
+            folderIDs = [match]
         }
         let scopeKind: SearchScope =
             switch kind {
@@ -221,7 +230,51 @@ nonisolated struct AgentReader: Sendable {
             result: .success(lines.isEmpty ? AgentResults.nothing : lines.joined(separator: "\n")), label: label)
     }
 
-    private static func error(_ message: String) -> Outcome {
+    /// The action items of the meetings' summaries, newest meeting first, the suggested ones included: Ask can take one
+    /// on. `range` is the meeting's time. Each row is bound to its meeting as a passage is.
+    private func listActionItems(_ range: DateInterval?, run: inout AgentRun) async throws -> Outcome {
+        guard scope.kinds.contains(.meetings) else {
+            return Self.error("meetings are outside Look In for this question")
+        }
+        var lines: [String] = []
+        var labels: [TaintLabel] = []
+        var bound: [String: Bool] = [:]
+        for item in try await store.actionItems(includingSuggested: true) where lines.count < Self.rowLimit {
+            if let range, !(range.start..<range.end).contains(item.meetingDate) { continue }
+            if bound[item.meetingID] == nil {
+                bound[item.meetingID] = try await store.registerAskOpenedItem(
+                    replyID: replyID, kind: "meeting", itemID: item.meetingID)
+            }
+            // A meeting that the index has not reached yet cannot be bound, so its words are not read.
+            guard bound[item.meetingID] == true else { continue }
+            labels.append(item.line.taint)
+            let details = [
+                item.line.status?.rawValue, item.line.owner.map { "owner \($0)" },
+                item.line.dueDay.map { "due \($0)" },
+            ].compactMap { $0 }.joined(separator: ", ")
+            lines.append(
+                AgentResults.row(
+                    number: run.number(for: .init(kind: "action", id: item.id)).number, kind: "action item",
+                    title: item.line.text + " (\(details))" + AskRetriever.suffix(item.line.taint),
+                    date: time.time(item.meetingDate, now: now)))
+        }
+        return Outcome(
+            result: .success(lines.isEmpty ? AgentResults.nothing : lines.joined(separator: "\n")),
+            label: .highest(labels))
+    }
+
+    /// The people the owner added, by name. They are the owner's own words, so they mark nothing.
+    private func listPeople(run: inout AgentRun) async throws -> Outcome {
+        let people = try await store.ownerGraphDirectory(kind: .person, limit: Self.rowLimit).entries
+        let rows = people.map { person in
+            AgentResults.row(
+                number: run.number(for: .init(kind: "person", id: person.id)).number, kind: "person",
+                title: person.displayName, date: nil)
+        }
+        return Outcome(result: .success(rows.isEmpty ? AgentResults.nothing : rows.joined(separator: "\n")))
+    }
+
+    static func error(_ message: String) -> Outcome {
         Outcome(result: .failure(AgentCallError(message)))
     }
 }

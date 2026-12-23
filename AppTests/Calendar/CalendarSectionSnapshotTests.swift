@@ -62,6 +62,22 @@ import Testing
         #expect(section.activatePeriodTitle == nil && section.activateHiddenList == nil)
     }
 
+    /// `calendar-popover-deleted-elsewhere` drew the moved state, because the event the fixture had removed still
+    /// answered a refresh, and then no state, because it was gone before the popover had read it.
+    @Test func theDeletedEntryDrawsTheDeletedState() async throws {
+        _ = NSApplication.shared
+        let entry = try #require(WindowSnapshot.windows.first { $0.name == "calendar-popover-deleted-elsewhere" })
+        let window = entry.make()
+        defer { window.orderOut(nil) }
+        window.level = .floating
+        window.makeKeyAndOrderFront(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let section = try #require(CalendarSectionSnapshot.section(of: window))
+        let close = try #require(try await entry.afterShow?(window))
+        defer { close() }
+        #expect(await eventually { section.model.deletedWeekEvent?.itemID == "dinner" })
+    }
+
     /// EventKit hands an all-day or floating event over at its wall clock in the Mac's time zone, and the store reads
     /// it in `TimeZone.current`. The fixture wrote Los Angeles wall clocks, so on a Mac in UTC (the CI runner) every
     /// all-day event covered two days: Wednesday's birthday took Thursday's first Month row and pushed the dentist into

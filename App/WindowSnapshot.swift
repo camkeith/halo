@@ -55,8 +55,14 @@
         private static var calendarWindows: [Entry] {
             typealias C = CalendarSectionSnapshot
             typealias O = CalendarSectionSnapshot.Options
+            /// Photographed once its events are drawn, unless the entry shows a calendar that has none to draw.
             func section(_ name: String, _ options: O = O()) -> Entry {
-                Entry(name: name, make: { C.window(options) })
+                let hasEvents =
+                    options.authorization == .fullAccess && !options.failsFetch && options.stallsFetch == 0
+                    && !options.events.isEmpty
+                return Entry(
+                    name: name, make: { C.window(options) }, afterShow: hasEvents ? C.apply { _ in } : nil,
+                    opensChild: false)
             }
             func popover(
                 _ name: String, _ options: O = O(),
@@ -146,6 +152,35 @@
                 state(
                     "calendar-week-all-day-open", with { $0.events = D.events + D.allDayEvents },
                     apply: C.apply { $0.model.allDayExpanded = true }),
+                // Bars that go on past the days shown: the hours keep their place and each bar shows its name.
+                section(
+                    "calendar-day-all-day-2-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 2)]
+                    }),
+                section(
+                    "calendar-day-all-day-3-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 6, days: 3)]
+                    }),
+                section(
+                    "calendar-day-all-day-9-days",
+                    with {
+                        $0.view = .day
+                        $0.events = D.events + [D.longAllDayEvent("Trip to Tahoe", from: 3, days: 9)]
+                    }),
+                section(
+                    "calendar-week-all-day-past-the-week",
+                    with {
+                        $0.events =
+                            D.events + [
+                                D.longAllDayEvent("Jon out of office", from: 5, days: 2, calendar: "team"),
+                                D.longAllDayEvent("Design conference", from: 7, days: 3, calendar: "work"),
+                                D.longAllDayEvent("Trip to Tahoe", from: 5, days: 9),
+                            ]
+                    }),
                 section(
                     "calendar-week-statuses",
                     with {
@@ -381,6 +416,7 @@
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         private static let standaloneWindows =
             fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries + CommandFixtures.entries
+            + ConnectedToolsFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
@@ -629,6 +665,7 @@
             ("settings-general-login-refused", { S.generalLoginRefusedWindow() }),
             ("settings-general-updates", { S.generalUpdatesWindow(offline: false) }),
             ("settings-general-updates-offline", { S.generalUpdatesWindow(offline: true) }),
+            ("settings-general-titles-no-model", { S.generalTitlesWithoutModelWindow() }),
             ("settings-general-notices", { S.generalNoticesWindow() }),
             ("settings-general-notices-hidden-icon", { S.generalNoticesWindow(iconHidden: true) }),
             ("settings-dictation-notch", { S.notchWindow() }),
@@ -704,6 +741,21 @@
             ("settings-models-remove", { LM.removeWindow() }),
             ("settings-models-remove-speech", { S.modelsRemoveSpeechWindow() }),
             ("settings-models-discard", { LM.discardWindow() }),
+            ("settings-models-added", { S.modelsAddedWindow() }),
+            ("settings-models-remove-added", { LM.removeAddedWindow() }),
+            ("settings-models-add", { LM.addSheetWindow("settings-models-add") }),
+            ("settings-models-add-searching", { LM.addSheetWindow("settings-models-add-searching") }),
+            ("settings-models-add-results", { LM.addSheetWindow("settings-models-add-results") }),
+            ("settings-models-add-popular", { LM.addSheetWindow("settings-models-add-popular") }),
+            ("settings-models-add-no-results", { LM.addSheetWindow("settings-models-add-no-results") }),
+            ("settings-models-add-page-failed", { LM.addSheetWindow("settings-models-add-page-failed") }),
+            ("settings-models-add-reviewing", { LM.addSheetWindow("settings-models-add-reviewing") }),
+            ("settings-models-add-ready", { LM.addSheetWindow("settings-models-add-ready") }),
+            ("settings-models-add-ready-experts", { LM.addSheetWindow("settings-models-add-ready-experts") }),
+            ("settings-models-add-refused", { LM.addSheetWindow("settings-models-add-refused") }),
+            ("settings-models-add-listed", { LM.addSheetWindow("settings-models-add-listed") }),
+            ("settings-models-add-too-large", { LM.addSheetWindow("settings-models-add-too-large") }),
+            ("settings-models-add-offline", { LM.addSheetWindow("settings-models-add-offline") }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-advanced-copied", { S.advancedCopiedWindow() }),
@@ -770,6 +822,8 @@
             ("dictations-detail", { D.window(.detail) }),
             ("dictations-detail-delete", { D.window(.detail, deleting: true) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
+            ("dictations-titles", { D.window(.titles) }),
+            ("dictations-detail-title", { D.window(.titledDetail) }),
             ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
             ("dictations-playing", { D.window(.playing) }),
             ("dictations-recovered", { D.window(.recovered) }),
@@ -786,18 +840,26 @@
                 { FloatingBarFixtures.window(.meeting(.recording(elapsed: 754, level: -18))) }
             ),
             ("floating-bar-meeting-paused", { FloatingBarFixtures.window(.meeting(.paused(elapsed: 754))) }),
-            ("floating-bar-meeting-offer", { notice(.offer(appName: "Zoom")) }),
             // The same three in the production `FloatingBarPanel` host (issue #118).
             (
                 "floating-bar-meeting-panel-recording",
                 { FloatingBarFixtures.panel(.meeting(.recording(elapsed: 754, level: -18))) }
             ),
             ("floating-bar-meeting-panel-paused", { FloatingBarFixtures.panel(.meeting(.paused(elapsed: 754))) }),
+            // The live captions card in its own panel (add-notch-meetings D13).
+            ("meeting-captions-notch", { MeetingCaptionsFixtures.window(.notch) }),
+            ("meeting-captions-bar", { MeetingCaptionsFixtures.window(.bar) }),
+            ("meeting-captions-long", { MeetingCaptionsFixtures.window(.long) }),
+            ("meeting-captions-paused", { MeetingCaptionsFixtures.window(.paused) }),
+            ("meeting-captions-unavailable", { MeetingCaptionsFixtures.window(.unavailable) }),
+            ("meeting-captions-speakers", { MeetingCaptionsFixtures.window(.speakers) }),
+            // Every meeting notice is a toast (#116, add-notch-meetings D10).
+            ("notification-toast-meeting-offer", { meetingToast(.offer(appName: "Zoom")) }),
+            ("notification-toast-meeting-mark", { featureToastWindow(MeetingToasts.momentMarked { true }) }),
             (
-                "floating-bar-meeting-panel-offer",
-                { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
+                "notification-toast-meeting-summary-ready",
+                { featureToastWindow(MeetingToasts.summaryReady { true }) }
             ),
-            // Every meeting notice but the offer is a toast (#116).
             (
                 "notification-toast-meeting-stopped-call-ended",
                 { meetingToast(.stopped(.callEnded, nobodySpoke: false)) }
@@ -842,6 +904,8 @@
             ("meeting-failed", { M.window(.failed) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-marks", { M.window(.marks) }),
+            ("meeting-marks-live", { M.window(.marksLive) }),
             ("meeting-speakers", { M.window(.speakers) }),
             ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
             ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
@@ -1148,10 +1212,6 @@
             ("notification-toast-no-field-both", { noFieldToastWindow([.dictations, .today]) }),
             ("notification-toast-no-field-today", { noFieldToastWindow(.today) }),
         ]
-
-        private static func notice(_ notice: MeetingNotice) -> NSWindow {
-            FloatingBarFixtures.window(.meetingNotice(notice))
-        }
 
         /// A meeting outcome's toast, from the same builder the coordinator posts through (#116).
         private static func meetingToast(_ notice: MeetingNotice) -> NSWindow {

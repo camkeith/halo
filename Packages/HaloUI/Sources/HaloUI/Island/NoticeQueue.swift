@@ -397,9 +397,11 @@ public struct NoticeQueue: Sendable {
         visible?.notice.personalID == id || pending.contains { $0.notice.personalID == id }
     }
 
-    /// A feature toast's actions can be released as soon as the queue drops its token.
+    /// A feature toast's actions can be released as soon as the queue drops its token. One that closed while the user
+    /// was away shows again on their return, so it keeps them.
     public func containsFeatureNotice(_ id: UUID) -> Bool {
         visible?.notice.featureID == id || pending.contains { $0.notice.featureID == id }
+            || awaitingReturn.contains { $0.notice.featureID == id }
     }
 
     // MARK: Rules

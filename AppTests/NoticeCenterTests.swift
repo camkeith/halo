@@ -497,6 +497,28 @@ import Testing
         #expect(rig.announcements.texts.filter { $0 == "Answer ready" }.count == 1)
     }
 
+    /// The one announcement is the feature's own sentence when it has one, and a dictation in between does not repeat
+    /// it (add-notch-meetings D10).
+    @Test func aFeaturesOwnSentenceIsSpokenOnce() throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let rig = NotchRig(clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.postToast(
+            .init(key: "meeting.offer", title: "Zoom is using your mic.", life: 20, announcement: "Say it like this."))
+        #expect(rig.announcements.texts == ["Say it like this."])
+        clock.now = 28
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        let session = UUID()
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+        #expect(toast.shown == nil)
+        rig.update { $0.state = .idle }
+        #expect(toast.shown?.notice.title == "Zoom is using your mic.")
+        #expect(toast.shown?.deadline == 48, "its full time again")
+        #expect(rig.announcements.texts.filter { $0 == "Say it like this." }.count == 1)
+    }
+
     @Test func noPresenterMeansNoFeatureToast() {
         let rig = NotchRig(clock: { 10 })
         #expect(!rig.notices.postToast(.init(key: "ask.answer", title: "Answer ready")))
@@ -1275,6 +1297,34 @@ import Testing
 
         rig.notices.readiness([Self.ultra: .missing])
         #expect(toast.shown == nil)
+    }
+
+    /// An added model's id holds its publisher and a 40-character commit; a notice says neither (add-model-browser D3).
+    @Test func aNoticeNamesAnAddedModelWithoutItsCommit() throws {
+        let rig = NotchRig()
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let id = HubRepository.modelID(
+            repository: "example-labs/Example-9B-4bit", revision: String(repeating: "a", count: 40))
+        rig.notices.readiness([id: .failed(.download(description: "x"))])
+        let text = try #require(toast.shown).notice.announce.text
+        #expect(text.contains("Example-9B-4bit"))
+        #expect(!text.contains("@") && !text.contains("example-labs"))
+    }
+
+    /// Dictation uses no language model, and Halo checks one only after its download.
+    @Test func aLanguageModelsNoticeSaysOnlyThatItIsHere() {
+        let added = HubRepository.modelID(
+            repository: "example-labs/Example-9B-4bit", revision: String(repeating: "a", count: 40))
+        func text(_ id: ModelSpec.ID) -> String? {
+            NoticeMapping.readiness(
+                from: [id: .verifying], to: [id: .ready(URL(fileURLWithPath: "/tmp/model"))], downloaded: [id],
+                name: { _ in "Example" }
+            ).posts.first?.announce.text
+        }
+        #expect(text(added) == "Example is downloaded.")
+        #expect(text(ModelRegistry.qwen35_9B.id) == "Example is downloaded.")
+        #expect(text(Self.ultra) == "Example is ready. Dictation runs on this Mac.")
     }
 
     @Test func aDownloadSuccessClearsAQueuedM3() {

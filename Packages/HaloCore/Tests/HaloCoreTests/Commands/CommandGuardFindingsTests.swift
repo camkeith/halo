@@ -260,7 +260,7 @@ import Testing
         // "None", "Unknown" and question marks.
         for standIn in [
             "> N/A", "# N/A", "| N/A |", "(N/A)", "«N/A»", "「TBD」", "<N/A>", "1. TBD", "- TBD", "None.", "(none)",
-            "Unknown.", "?", "???",
+            "(?)", "Unknown.", "?", "???",
         ] {
             #expect(
                 check(.write, note, "<rewrite>\(standIn)</rewrite>") == .rejected(.refusalOrPlaceholder), "\(standIn)")
@@ -1441,8 +1441,9 @@ import Testing
         }
     }
 
-    /// Write commands run only on Qwen3.5-9B or Qwen4 (4-bit), the models that passed D16 and its held-out set, whatever the Mac's memory, while change commands run
-    /// on every model (D16 rerun at 6b0652500); with the check off they would run on every model.
+    /// Write commands run only on Qwen3.5-9B or Qwen4 (4-bit), the models chosen after the D16 rerun at 6b0652500,
+    /// whatever the Mac's memory, while change commands run on every model; with the check off they would run on every
+    /// model.
     @Test func writesWaitForTheNineBillionModelOnlyWhenTheCheckIsOn() {
         #expect(CommandJob.writesNeedLargeModel)
         #expect(

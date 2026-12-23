@@ -95,10 +95,9 @@ public struct NowLine: Equatable, Sendable {
     public let otherDays: ColorToken
     public let knockout: ColorToken
 
-    /// What today's rule and its time cover, from the top of the day: one point above the rule to the time's last line.
-    public var mark: ClosedRange<CGFloat> {
-        (y.rounded() - 1)...(y.rounded() + 2 + HaloTokens.Typography.monoMeta.lineHeight)
-    }
+    /// What today's rule covers where it crosses a block, from the top of the day: the rule and the point it clears on
+    /// either side. The time is the gutter's pill only.
+    public var mark: ClosedRange<CGFloat> { (y.rounded() - 1)...(y.rounded() + 2) }
 
     /// Every hour label whose frame intersects the pill, including a neighbor when the row is short.
     public let hiddenHours: Set<Int>

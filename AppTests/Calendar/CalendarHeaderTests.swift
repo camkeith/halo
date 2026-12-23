@@ -489,6 +489,27 @@ import Testing
         #expect(section.nowNext?.next == CalendarModelHarness.key("declined-next"))
     }
 
+    /// The grid strikes a canceled meeting through, so the header never announces it, or hides the real next one.
+    @Test func aCanceledMeetingIsNeitherNowNorNext() async throws {
+        func canceled(_ id: String, at hour: Int) -> FakeCalendarDatabase.Event {
+            var fields = FakeCalendar.fields(id, start: FakeCalendar.date(9, hour, 30))
+            fields.status = .canceled
+            return FakeCalendar.event(fields)
+        }
+        let harness = CalendarSectionHarness(events: [
+            FakeCalendar.event(FakeCalendar.fields("now", start: FakeCalendar.date(9, 10), minutes: 90)),
+            canceled("canceled-now", at: 10), canceled("canceled-next", at: 11),
+            FakeCalendar.event(FakeCalendar.fields("next", start: FakeCalendar.date(9, 13))),
+        ]) { $0.showDeclined = true }
+        let section = harness.section
+        section.setWindowVisible(true)
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await eventually { section.nowNext != nil })
+        #expect(section.nowNext?.current == CalendarModelHarness.key("now"))
+        #expect(section.nowNext?.next == CalendarModelHarness.key("next"))
+    }
+
     @Test func nowAndNextFindsFloatingEventsOnTheDisplayDayAndJumpsToTheirWallTime() async throws {
         let sourceDay = FakeCalendar.date(9)
         let shiftsBack = TimeZone.current.secondsFromGMT(for: sourceDay) >= 0

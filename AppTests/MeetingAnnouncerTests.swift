@@ -19,7 +19,7 @@ import Testing
             .stopped(.callEnded, nobodySpoke: false), .stopped(.diskFull, nobodySpoke: false), .othersSilent,
             .offer(appName: "Zoom"), .othersUnavailable, .diskLow(freeBytes: 1_500_000_000), .diskTooLow,
         ]
-        for notice in notices { announcer.announce(notice) }
+        for notice in notices { posts.items.append(MeetingAnnouncer.announcement(for: notice)) }
         let expected: [(String, MeetingAnnouncer.Priority)] = [
             ("Recording started", .medium),
             ("Recording paused", .medium),

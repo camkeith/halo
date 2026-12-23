@@ -107,7 +107,7 @@ enum FloatingBarStateMap {
     /// The presentation `NoticeCenter` shows on the bar, nil when none.
     private var notice: NoticeQueue.Shown?
     private var captureSession: UUID?
-    /// Meeting mode and meeting notices; empty until `attach(meetings:)`.
+    /// Meeting mode; empty until `attach(meetings:)`.
     private let meetings = FloatingBarMeetingFeed()
     private var captureDisplay: UInt32?
     private var noticeDisplay: UInt32?
@@ -162,13 +162,22 @@ enum FloatingBarStateMap {
         }
     }
 
+    /// Runs after every change of what the bar shows and where, for the live captions card beside it
+    /// (add-notch-meetings D13).
+    var onSync: (@MainActor () -> Void)?
+    /// The bar's own frame (without its shadow's margin) and its display's usable frame; nil while no bar is on screen.
+    var shownFrame: (bar: CGRect, usable: CGRect)? {
+        guard let panel, panel.isVisible, !panel.isDismissing else { return nil }
+        return (panel.barFrame, usableFrame(forNotice: model.notice != nil))
+    }
+
     private(set) var presentation = FloatingBarStateMap.Presentation.shows
     /// The notch draws an open meeting, so the bar leaves meeting mode out (add-notch-meetings D6).
     private(set) var meetingOnNotch = false
 
     func start() { observe() }
 
-    /// The meeting coordinator exists once the library opens; from then on the bar shows meetings and their notices.
+    /// The meeting coordinator exists once the library opens; from then on the bar shows meetings.
     func attach(meetings coordinator: MeetingCoordinator) {
         meetings.onChange = { [weak self] in self?.sync() }
         meetings.attach(coordinator)
@@ -201,6 +210,7 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
+        defer { onSync?() }
         // A dictation into Halo's own Ask composer draws in the composer's capsule, never on the bar (add-ask D13).
         let state = dictation.presenter == .system ? dictation.state : .idle
         switch state {
@@ -214,12 +224,10 @@ enum FloatingBarStateMap {
             }
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        meetings.setNoticeVisible(
-            state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
         if presentation != .screenUnavailable {
             // A meeting shows on the bar only when the notch does not draw it (add-notch-meetings D6); a user hide does
             // not hide a live meeting (DESIGN.md Hidden), and presenting hides both (the choice reads the hide state).
-            // The call offer shows here on either surface.
+            // The call offer is a toast on either surface (add-notch-meetings D10).
             switch meetings.choice(
                 dictationIdle: state == .idle, hideState: dictation.hideState, onNotch: meetingOnNotch)
             {
@@ -229,16 +237,6 @@ enum FloatingBarStateMap {
                 hourTask = nil
                 model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
                 noteMeetingPauseSwap()
-                present(model)
-                return
-            case .notice(let notice):
-                drawnMeetingPaused = nil
-                cancelWritingChecks()
-                model = FloatingBarReducer.step(
-                    model,
-                    FloatingBarInput(
-                        kind: .meetingNotice(notice), levelDBFS: FloatingBarMotion.stoppedLevelDBFS,
-                        reduceMotion: reduceMotion, at: Date()))
                 present(model)
                 return
             case .hidden:
@@ -369,8 +367,7 @@ enum FloatingBarStateMap {
                 else { return }
                 self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
             }, pauseShortcut: showsMeeting ? nil : pauseShortcut(),
-            stop: { [weak self] in self?.meetings.stop() },
-            meetingAction: { [weak self] action in self?.meetings.perform(action) })
+            stop: { [weak self] in self?.meetings.stop() })
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
@@ -385,6 +382,7 @@ enum FloatingBarStateMap {
     private func refreshPlacement() {
         guard let panel, panel.isVisible, !panel.isDismissing, model.kind != .hidden else { return }
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
+        onSync?()
     }
 
     private func usableFrame(forNotice: Bool) -> CGRect {
@@ -499,6 +497,10 @@ enum RepeatClick {
         private(set) var noticeAction: (() -> Void)?
     #endif
     private var placedFrame: CGRect?
+    /// Where the bar rests, also while the panel fades in.
+    fileprivate var barFrame: CGRect {
+        (placedFrame ?? frame).insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+    }
     /// Bumped by present and dismiss. The fade completion orders out only when it is still current.
     private var presentation = 0
     fileprivate var isDismissing = false
@@ -537,8 +539,8 @@ enum RepeatClick {
     /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
     /// draws only the stone tint (`hostMaterial`). SwiftUI glass in this clear, borderless, never-key panel adapts to
     /// the windows behind it instead of carrying its 92 percent tint: a light bar over a dark window measured 2.60:1
-    /// for the meeting label (issue #118; DESIGN.md, Reduce Transparency).
-    private static func container(hosting: NSView, size: NSSize) -> NSView {
+    /// for the meeting label (issue #118; DESIGN.md, Reduce Transparency). The live captions card uses it too.
+    static func container(hosting: NSView, size: NSSize) -> NSView {
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         let material = NSVisualEffectView()
         material.material = .hudWindow
@@ -570,14 +572,14 @@ enum RepeatClick {
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
         hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil,
-        stop: @escaping () -> Void = {}, meetingAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
+        stop: @escaping () -> Void = {}
     ) {
         #if DEBUG
             noticeAction = model.notice?.action == nil ? nil : open
         #endif
         hosting.rootView = FloatingBarView(
             model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
-            noticeAction: meetingAction, hostMaterial: true, pauseShortcut: pauseShortcut)
+            hostMaterial: true, pauseShortcut: pauseShortcut)
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.

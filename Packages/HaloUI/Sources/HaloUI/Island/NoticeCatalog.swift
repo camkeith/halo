@@ -142,16 +142,20 @@ public enum NoticeCatalog {
     /// A toast another feature posts through `NoticeCenter.postToast` (Ask answers, meeting stops and recoveries).
     /// The words are the feature's predefined copy and counts, never transcript text, a file path or clipboard
     /// contents. `actionVerb` names the primary action; its effect runs only through the live toast. P0 is
-    /// reserved for the dictation hotkey, so a feature toast is P1 at most.
+    /// reserved for the dictation hotkey, so a feature toast is P1 at most. `announcement` replaces the spoken
+    /// text when the feature has its own sentence for VoiceOver (the call offer names its chord, D10); the
+    /// priority stays the one the tier and role give.
     public static func feature(
         id: UUID, key: String, title: String, detail: String?, tier: HaloNotice.Tier = .p1,
-        role: HaloNotice.Role = .info, actionVerb: String? = nil, life: TimeInterval? = nil
+        role: HaloNotice.Role = .info, actionVerb: String? = nil, life: TimeInterval? = nil,
+        announcement: String? = nil
     ) -> HaloNotice {
         let action = actionVerb.map { Action(symbol: "arrow.up.right", verb: $0, effect: .feature, activates: .none) }
         var notice = make(
             .operationResult, key: featureKeyPrefix + key, max(tier, .p1), role, nil, title, detail, action,
             home: .none)
         if let life, life > 0 { notice.life = life }
+        if let announcement, !announcement.isEmpty { notice.announce.text = announcement }
         notice.featureID = id
         return notice
     }
@@ -435,11 +439,13 @@ public enum NoticeCatalog {
 
     // MARK: P3, background
 
-    /// M2: a user-started download became ready. Shares the model's key, so it replaces a queued M3.
-    public static func m2(modelID: String, modelName: String) -> HaloNotice {
+    /// M2: a user-started download became ready. Shares the model's key, so it replaces a queued M3. A language model has
+    /// nothing to do with dictation, and Halo checks that it runs only now, so its notice says no more than it knows.
+    public static func m2(modelID: String, modelName: String, isLanguageModel: Bool = false) -> HaloNotice {
         make(
-            .m2, key: modelKey(modelID), .p3, .info, .symbol("checkmark"), "\(modelName) is ready.",
-            "Dictation runs on this Mac.", nil, home: .models)
+            .m2, key: modelKey(modelID), .p3, .info, .symbol("checkmark"),
+            isLanguageModel ? "\(modelName) is downloaded." : "\(modelName) is ready.",
+            isLanguageModel ? nil : "Dictation runs on this Mac.", nil, home: .models)
     }
 
     /// M6: several models became ready together.

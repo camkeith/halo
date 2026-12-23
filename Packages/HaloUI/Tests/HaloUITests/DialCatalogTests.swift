@@ -7,7 +7,7 @@ import Testing
 @Suite struct DialCatalogTests {
     private static let chords = DialInputs.Chords(
         dictationKey: "Fn", pauseDictation: "\u{2303}\u{21E7}Space", pasteLast: "\u{2303}\u{2318}V",
-        copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R")
+        copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R", markMoment: "\u{2325}\u{2318}B")
 
     private static func meeting(paused: Bool = false, quickAsk: Bool = false) -> DialInputs {
         DialInputs(
@@ -54,6 +54,9 @@ import Testing
         for paused in [true, false] {
             all.append(meeting(paused: paused))
             all.append(meeting(paused: paused, quickAsk: true))
+            var captioned = meeting(paused: paused)
+            captioned.captionsOn = true
+            all.append(captioned)
         }
         for offer in [nil, "Zoom"] {
             var withRecord = rest()
@@ -109,6 +112,8 @@ import Testing
                             + (inputs.record?.offerAppName.map { [.recordOffer(pid: nil, appName: $0)] } ?? [])
                     case .pauseMeeting: [.pauseMeeting, .resumeMeeting]
                     case .openMeeting: [.openMeeting]
+                    case .captions: [.showCaptions(true), .showCaptions(false)]
+                    case .markMoment: [.markMoment]
                     case .undoAIEdit, .statusFigure: []
                     }
                 #expect(expected.contains(slot.action), "\(slot.id)")
@@ -154,7 +159,9 @@ import Testing
         // and Stop recording slot 2 in the meeting dial (add-notch-meetings D8, D9).
         let expected: [DialControlID: Set<Int>] = [
             .start: [0, 4], .insert: [0], .paste: [1], .pause: [1], .copy: [2], .recordMeeting: [1, 3],
-            .pauseMeeting: [0], .openMeeting: [2], .dictations: [4], .recent: [4], .microphone: [5], .cancel: [6],
+            .pauseMeeting: [0], .openMeeting: [2], .dictations: [4], .recent: [4], .microphone: [5], .captions: [5],
+            .markMoment: [3],
+            .cancel: [6],
             .noticeAction: [6], .quickAsk: [6], .more: [7], .close: [7],
         ]
         #expect(positions == expected)
@@ -235,7 +242,14 @@ import Testing
 
     @Test func theMeetingDialHasPauseFirstAndNoRecent() {
         let recording = DialCatalog.slots(for: Self.meeting())
-        #expect(Self.ids(recording) == [.pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more])
+        #expect(
+            Self.ids(recording) == [
+                .pauseMeeting, .recordMeeting, .openMeeting, .markMoment, .start, .captions, nil, .more,
+            ])
+        #expect(recording[3]?.symbol == "flag")
+        #expect(recording[3]?.label == "Mark moment")
+        #expect(recording[3]?.caption == "Mark moment \u{2325}\u{2318}B")
+        #expect(recording[3]?.action == .markMoment)
         #expect(recording[0]?.primary == true)
         #expect(recording[0]?.label == "Pause recording")
         #expect(recording[0]?.symbol == "pause.fill")
@@ -252,9 +266,27 @@ import Testing
         #expect(paused[0]?.label == "Resume recording")
         #expect(paused[0]?.symbol == "play.fill")
         #expect(paused[0]?.action == .resumeMeeting)
-        #expect(Self.ids(paused) == Self.ids(recording), "a paused meeting keeps every control")
+        #expect(
+            Self.ids(paused) == [.pauseMeeting, .recordMeeting, .openMeeting, nil, .start, .captions, nil, .more],
+            "a paused meeting keeps every control but Mark moment")
         #expect(paused[1]?.action == .stopMeeting)
         #expect(DialCatalog.slots(for: Self.meeting(quickAsk: true))[6]?.id == .quickAsk)
+
+        // Live captions name what a click does, one way each (D13).
+        var captioned = Self.meeting()
+        #expect(recording[5]?.label == "Show live captions")
+        #expect(recording[5]?.symbol == "captions.bubble")
+        #expect(recording[5]?.action == .showCaptions(true))
+        #expect(recording[5]?.pressed == false)
+        captioned.captionsOn = true
+        let shown = DialCatalog.slots(for: captioned)[5]
+        #expect(shown?.label == "Hide live captions")
+        #expect(shown?.action == .showCaptions(false))
+        #expect(shown?.pressed == true)
+        // Outside a meeting there is no card to switch.
+        var rest = Self.rest()
+        rest.captionsOn = true
+        #expect(!DialCatalog.slots(for: rest).contains { $0?.id == .captions })
 
         // The shelf has rows and the setting is on, yet the meeting dial never offers Recent.
         #expect(!Self.meeting().recentAvailable)
@@ -295,6 +327,7 @@ import Testing
             (.pasteSpoken, "Paste Last Transcript as Spoken"), (.undoAIEdit, "Undo AI Edit"),
             (.dictations, "Open Dictations"), (.microphone, "Microphone"), (.quickAsk, "Ask Halo…"),
             (.recordMeeting, "Record Meeting"), (.pauseMeeting, "Pause Meeting"), (.openMeeting, "Open Meeting"),
+            (.captions, "Show Live Captions"), (.markMoment, "Mark Moment"),
         ]
         for (id, title) in expected {
             #expect(DialCatalog.menuTitle(id) == title)
@@ -303,10 +336,11 @@ import Testing
         #expect(DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: true) == "Redo AI Edit")
         #expect(DialCatalog.menuTitle(.recordMeeting, meetingOpen: true) == "Stop Recording Meeting")
         #expect(DialCatalog.menuTitle(.pauseMeeting, paused: true) == "Resume Meeting")
+        #expect(DialCatalog.menuTitle(.captions, captionsOn: true) == "Hide Live Captions")
         for exempt in [DialControlID.more, .close, .noticeAction, .statusFigure, .recent] {
             #expect(DialCatalog.menuTitle(exempt) == nil)
         }
-        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 14)
+        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 16)
     }
 
     @Test func unpasteableLastDictationLeavesSlotsTwoToFourEmpty() {

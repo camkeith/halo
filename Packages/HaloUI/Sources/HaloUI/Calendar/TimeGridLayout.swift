@@ -80,6 +80,16 @@ public struct TimeGridMore<Key: Hashable & Sendable>: Equatable, Sendable {
             height: layout.listRowHeight)
     }
 
+    /// Where "+N more" goes: its row, and, where the now line (`nowMark`, from the block's top) runs through that row,
+    /// the room below it too, so the label has a place clear of the line.
+    public func labelFrame(nowMark: ClosedRange<CGFloat>?) -> CGRect {
+        var row = rowFrame(rows.count)
+        if let nowMark, nowMark.upperBound > row.minY, nowMark.lowerBound < row.maxY {
+            row.size.height = max(row.height, frame.height - row.minY)
+        }
+        return row
+    }
+
     /// How many rows a block `height` tall holds, at least one.
     static func capacity(height: CGFloat) -> Int {
         let layout = TimeGridLayout<Key>.self

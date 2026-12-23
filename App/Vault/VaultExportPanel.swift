@@ -1,5 +1,6 @@
 import AppKit
 import HaloData
+import os
 
 @MainActor final class VaultExportPanel {
     private var operation: Task<Void, Never>?
@@ -33,10 +34,12 @@ import HaloData
                     waitForWork: waitForWork, meetingIsRecording: { await meetingIsRecording() })
             }
             let time = Date()
+            let linksLeft = OSAllocatedUnfairLock(initialState: 0)
             let background = Task.detached(priority: selection.includesHistory ? .background : .utility) {
                 try await VaultExchange.export(
                     selection, from: store, into: picked, protecting: roots, at: time,
                     admitExchange: { gate.workAdmission.admitExchange() },
+                    reportLinksLeft: { count in linksLeft.withLock { $0 = count } },
                     waitForWork: waitForWork, waitForHistory: waitForHistory)
             }
             let progress = NSAlert()
@@ -58,7 +61,7 @@ import HaloData
             if progress.window.sheetParent === window {
                 window.endSheet(progress.window, returnCode: .stop)
             }
-            await showResult(result, in: window)
+            await showResult(result, linksLeft: linksLeft.withLock { $0 }, in: window)
         }
     }
 
@@ -109,7 +112,18 @@ import HaloData
         return kind == .markdown ? .obsidian(includeHistory: history?.state == .on) : .everything
     }
 
-    private func showResult(_ result: Result<URL, any Error>, in window: NSWindow) async {
+    /// The sentence after an export. It counts the links whose place Halo could not rewrite, as the import's review
+    /// counts its unresolved links.
+    static func completionText(folder: String, linksLeft: Int) -> String {
+        let done = "Your files are in \(folder)."
+        switch linksLeft {
+        case 0: return done
+        case 1: return done + " 1 link to an exported note or attachment was left as written."
+        default: return done + " \(linksLeft) links to exported notes or attachments were left as written."
+        }
+    }
+
+    private func showResult(_ result: Result<URL, any Error>, linksLeft: Int, in window: NSWindow) async {
         let alert = NSAlert()
         // Cancel dismisses the progress sheet immediately. The owner may close its window
         // while an already installed export is still being verified.
@@ -120,7 +134,7 @@ import HaloData
         switch result {
         case .success(let url):
             alert.messageText = "Export complete"
-            alert.informativeText = "Your files are in \(url.lastPathComponent)."
+            alert.informativeText = Self.completionText(folder: url.lastPathComponent, linksLeft: linksLeft)
             alert.addButton(withTitle: "Show in Finder")
             alert.addButton(withTitle: "Done")
             if await presentResult() == .alertFirstButtonReturn {

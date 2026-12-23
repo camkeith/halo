@@ -29,7 +29,12 @@ extension EnvironmentValues {
     var window: DayStripWindow
     var offset: CGFloat = 0
     var columnWidth: CGFloat = 120
+    /// The width the columns share, between the gutter and a scroll bar that is always shown.
     var viewport: CGFloat = 840
+    /// What a scroll bar that is always shown takes beside the hours; 0 while bars show only when scrolling.
+    var scrollBarWidth =
+        NSScroller.preferredScrollerStyle == .legacy
+        ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     /// True while the strip moves sideways: hover pauses and popovers close.
     var isMoving = false
     /// Counts Reduce Motion fades; the columns fade once per change.
@@ -136,7 +141,11 @@ struct CalendarHoursView: View {
                 .offset(x: strip.x(ofColumn: column))
             }
         }
-        .frame(maxWidth: .infinity, minHeight: layout.dayHeight, maxHeight: layout.dayHeight, alignment: .topLeading)
+        // The least width is 0 here and in the header: columns and bars wider than the grid are cut, never widen it.
+        .frame(
+            minWidth: 0, maxWidth: .infinity, minHeight: layout.dayHeight, maxHeight: layout.dayHeight,
+            alignment: .topLeading
+        )
         .clipped()
     }
 }
@@ -621,10 +630,10 @@ private struct CalendarClusterListBlock: View {
                 }
             }
             if let label = more.label {
-                let frame = more.rowFrame(more.rows.count)
+                let frame = more.labelFrame(nowMark: nowMark)
                 CalendarClusterMoreButton(
                     more: more, label: label, size: frame.size, day: day, context: context,
-                    nowMark: more.rows.isEmpty ? nowMark : nil
+                    nowMark: nowMark.map { ($0.lowerBound - frame.minY)...($0.upperBound - frame.minY) }
                 )
                 .offset(x: frame.minX, y: frame.minY)
             }
@@ -713,22 +722,41 @@ struct CalendarDayHeaderView: View {
     @Binding var allDayOpen: Bool
     @State private var hoveredAllDay: OccurrenceKey?
 
-    /// The strip's rows as drawn: each as tall as its longest title needs to wrap, up to three lines (issue #201).
-    static func allDayRows(grid: CalendarWeekGrid, columnWidth: CGFloat) -> AllDayRowHeights {
+    /// The strip's rows as drawn: each as tall as its longest title needs to wrap, up to three lines (issue #201). A
+    /// title wraps in the columns of its bar that are in view (`visible`; nil is all of them).
+    static func allDayRows(grid: CalendarWeekGrid, columnWidth: CGFloat, visible: Range<Int>? = nil) -> AllDayRowHeights
+    {
         AllDayRowHeights(
-            grid.layout.allDay, barWidth: { CGFloat($0.columnCount) * columnWidth - 2 },
+            grid.layout.allDay,
+            barWidth: { bar in
+                let columns = bar.firstColumn..<(bar.firstColumn + bar.columnCount)
+                return CGFloat(max(1, columns.clamped(to: visible ?? columns).count)) * columnWidth - 2
+            },
             title: { key in
                 grid.occurrences[key].map { CalendarBlockContent.content($0, calendar: grid.calendar).title }
             },
             baseHeight: allDayRowHeight, measure: EventBlockFontMeasure(titleSize: HaloTokens.Typography.callout.size))
     }
 
+    /// The part of a bar `width` wide at `barX` that is in view, for its title: a bar that began before the first
+    /// visible day shows its name at the edge. Never less than one day, so a bar leaving the strip takes its name along.
+    static func textSpan(barX: CGFloat, width: CGFloat, columnWidth: CGFloat, viewport: CGFloat) -> ClosedRange<CGFloat>
+    {
+        let day = max(1, columnWidth - 2)
+        let start = min(max(0, -barX), max(0, width - day))
+        return start...max(start + day, min(width, viewport - barX))
+    }
+
     var body: some View {
         let grid = context.grid
         let allDay = grid.layout.allDay
         let calendar = grid.calendar
-        let rows = Self.allDayRows(grid: grid, columnWidth: strip.columnWidth)
-        VStack(spacing: 0) {
+        // The days at least half in view, as the header's title counts them.
+        let first = grid.days.firstIndex { strip.x(ofColumn: strip.window.column(of: $0)) >= -strip.columnWidth / 2 }
+        let visible = first.map { $0..<($0 + max(1, Int((strip.viewport / max(1, strip.columnWidth)).rounded()))) }
+        let rows = Self.allDayRows(grid: grid, columnWidth: strip.columnWidth, visible: visible)
+        // The rule crosses the whole header; the days and their bars end where the hours do, before a scroll bar.
+        VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 ForEach(grid.days, id: \.self) { day in
                     dayTitle(day, calendar: calendar)
@@ -736,7 +764,10 @@ struct CalendarDayHeaderView: View {
                         .offset(x: strip.x(ofColumn: strip.window.column(of: day)))
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight, alignment: .leading)
+            .frame(
+                minWidth: 0, maxWidth: strip.viewport, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight,
+                alignment: .leading
+            )
             .clipped()
             if allDay.rowCount > 0 {
                 ZStack(alignment: .topLeading) {
@@ -760,7 +791,10 @@ struct CalendarDayHeaderView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: rows.total, maxHeight: rows.total, alignment: .topLeading)
+                .frame(
+                    minWidth: 0, maxWidth: strip.viewport, minHeight: rows.total, maxHeight: rows.total,
+                    alignment: .topLeading
+                )
                 .clipped()
                 .overlay(alignment: .bottomTrailing) {
                     if allDay.canOpen && allDay.isOpen {
@@ -802,6 +836,7 @@ struct CalendarDayHeaderView: View {
         if let occurrence = context.grid.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
             let day = context.grid.days[segment.firstColumn]
             let width = CGFloat(segment.columnCount) * strip.columnWidth - 2
+            let barX = strip.x(ofColumn: strip.window.column(of: day)) + 1
             let barHeight = rows.barHeight(ofRow: segment.row)
             let showingDetail = context.model.openPopover == .event(segment.key)
             let state = CalendarBlockContent.state(
@@ -814,11 +849,12 @@ struct CalendarDayHeaderView: View {
                 state: state,
                 swatch: CalendarBlockContent.swatch(occurrence.color),
                 size: CGSize(width: width, height: barHeight),
-                titleSize: HaloTokens.Typography.callout.size, increaseContrast: context.increaseContrast
+                titleSize: HaloTokens.Typography.callout.size, increaseContrast: context.increaseContrast,
+                textSpan: Self.textSpan(
+                    barX: barX, width: width, columnWidth: strip.columnWidth, viewport: strip.viewport)
             )
             .overlay(alignment: .topLeading) {
                 let lastColumn = segment.firstColumn + segment.columnCount - 1
-                let barX = strip.x(ofColumn: strip.window.column(of: day)) + 1
                 ZStack(alignment: .topLeading) {
                     ForEach(segment.firstColumn...lastColumn, id: \.self) { index in
                         let segmentDay = context.grid.days[index]
@@ -842,9 +878,7 @@ struct CalendarDayHeaderView: View {
                 }
                 .frame(width: width, height: barHeight, alignment: .topLeading)
             }
-            .offset(
-                x: strip.x(ofColumn: strip.window.column(of: day)) + 1,
-                y: rows.offset(ofRow: segment.row) + 1)
+            .offset(x: barX, y: rows.offset(ofRow: segment.row) + 1)
         }
     }
 }

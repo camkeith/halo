@@ -233,6 +233,25 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         #expect(view.submittedFrames == idleSubmissions)
 
+        if !web {
+            // Read in the light appearance, as a text layer of a light app would draw it in a dark window.
+            func monthBrightness() -> CGFloat? {
+                let title = view.rowLabels.first?.string as? NSAttributedString
+                guard let title, title.length > 0,
+                    let color = title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+                else { return nil }
+                var brightness: CGFloat?
+                NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+                    brightness = color.usingColorSpace(.sRGB)?.brightnessComponent
+                }
+                return brightness
+            }
+            window.appearance = NSAppearance(named: .darkAqua)
+            try await waitUntil { (monthBrightness() ?? 0) > 0.5 }
+            window.appearance = NSAppearance(named: .aqua)
+            try await waitUntil { (monthBrightness() ?? 1) < 0.5 }
+        }
+
         let buttons = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
         try #require(buttons.count == 2)
         let button = buttons[0]

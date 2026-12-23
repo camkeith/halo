@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import HaloCore
 import Testing
@@ -78,14 +79,16 @@ struct DictationControllerCommandTests {
         #expect(await rig.waitForIdle())
     }
 
-    private func expectNothingWritten(value: String = "Hi ") {
+    /// `snapshots`: the most clipboard snapshots that may have begun. A hold begins one after 300 ms, which a command
+    /// drops; when both wait out the same stall, either may come first.
+    private func expectNothingWritten(value: String = "Hi ", snapshots: Int = 0) {
         let world = rig.world.snapshot
         #expect(world.value.value == value)
         #expect(world.axWrites == 0)
         #expect(world.clip == .user)
         #expect(world.changeCount == 10)
         #expect(world.events.isEmpty)
-        #expect(rig.snapshotter.startCount == 0)
+        #expect(rig.snapshotter.startCount <= snapshots)
     }
 
     @Test func aCommandHandsOverItsWordsAndLeavesNoTrace() async {
@@ -138,6 +141,125 @@ struct DictationControllerCommandTests {
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         #expect(rig.world.snapshot.value.value == "Hi make it shorter")
         #expect(calls.events == [.keyDown, .settled(.inserted(.verified))])
+    }
+
+    /// The main thread stalls right after the key-down, and Control, pressed half a second in, is handled later: the
+    /// events' own times count, so the words are a command and nothing is typed.
+    @Test func aCommandKeyHandledLateStillMakesACommand() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(500))
+        rig.controlDown()
+        // Nothing awaits here, so the event waits through the rest of the stall.
+        rig.advance(.milliseconds(900))
+        #expect(await eventually { controller.isCommand })
+        rig.fnUp()
+        rig.controlUp()
+        #expect(await eventually { calls.events.last == .settled(.command) })
+        #expect(calls.events == [.keyDown, .began, .words("make it shorter"), .settled(.command)])
+        expectNothingWritten(snapshots: 1)
+    }
+
+    /// The same stall lasts until every key is up again. What is held now no longer matters, only what was held when
+    /// Control went down.
+    @Test func aWholeCommandDuringAStallIsNeverTyped() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(500))
+        rig.controlDown()
+        rig.advance(.milliseconds(900))
+        rig.fnUp()
+        rig.controlUp()
+        #expect(await eventually { calls.events.last == .settled(.command) })
+        #expect(calls.events == [.keyDown, .began, .words("make it shorter"), .settled(.command)])
+        #expect(await rig.waitForIdle())
+        expectNothingWritten(snapshots: 1)
+    }
+
+    /// What can wait ahead of Control in the same stall: the last typed letter or Shift comes up, or macOS turned a tap
+    /// off.
+    enum EventAhead: CaseIterable {
+        case letterUp, shiftUp, tapDisabled
+
+        func event(at ticks: UInt64) -> KeyEvent {
+            switch self {
+            case .letterUp: .keyUp(keyCode: CGKeyCode(kVK_ANSI_A), machTime: ticks)
+            case .shiftUp: .flags(keyCode: CGKeyCode(kVK_Shift), flags: .maskSecondaryFn, machTime: ticks)
+            case .tapDisabled: .tapDisabled(.timeout)
+            }
+        }
+    }
+
+    /// That event finds every key up already, but only the ones behind it say what the hold was.
+    @Test(arguments: EventAhead.allCases)
+    func anEventAheadOfTheCommandKeyNeverEndsTheHold(_ ahead: EventAhead) async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(500))
+        rig.source.send(ahead.event(at: rig.nextTick))
+        rig.controlDown()
+        rig.advance(.milliseconds(900))
+        rig.fnUp()
+        rig.controlUp()
+        #expect(await eventually { calls.events.count >= 2 && calls.events.last != .began })
+        #expect(await rig.waitForIdle())
+        #expect(calls.events == [.keyDown, .began, .words("make it shorter"), .settled(.command)])
+        expectNothingWritten(snapshots: 1)
+    }
+
+    /// With nothing waiting behind it, an event still ends a hold whose key-up was lost, before the 250 ms check does.
+    @Test func aLostKeyUpStillEndsTheHoldAtTheNextEvent() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.advance(.milliseconds(200))
+        rig.source.flags = []
+        rig.source.send(.keyUp(keyCode: CGKeyCode(kVK_ANSI_A), machTime: rig.nextTick))
+        #expect(await eventually { calls.events == [.keyDown, .settled(.discarded)] })
+    }
+
+    /// Event times that run backwards count as no time at all.
+    @Test func aCommandKeyStampedBeforeTheHoldStillJoinsIt() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.source.flags.formUnion([.maskControl])
+        rig.source.send(.flags(keyCode: CGKeyCode(kVK_Control), flags: rig.source.flags, machTime: 1))
+        #expect(await eventually { controller.isCommand })
+        rig.escape()
+        #expect(await rig.waitForIdle())
+    }
+
+    /// Control pressed after the first second is late even when the stall let the key-down be handled just before it.
+    @Test func aStallNeverMakesALateControlACommand() async {
+        rig.fnDown()
+        rig.advance(.milliseconds(1_001))
+        rig.controlDown()
+        #expect(await rig.waitForHandled(2))
+        #expect(await rig.waitForListening())
+        #expect(!controller.isCommand)
+        rig.escape()
+        #expect(await rig.waitForIdle())
+        #expect(!calls.events.contains(.began))
+    }
+
+    /// A second command begins while the first is still being recognized: both are known as commands when the first
+    /// one ends, so nobody takes it for a dictation.
+    @Test func anOlderCommandIsStillKnownAfterANewerOneBegan() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setText("  ", forSession: 1)
+        rig.speech.holdFinish()
+        await command()
+        #expect(await eventually { rig.speech.count("finishStart") == 1 })
+        await begin()
+        #expect(await eventually { calls.events.count(where: { $0 == .began }) == 2 })
+        rig.speech.releaseFinish()
+        #expect(await eventually { calls.events.last == .ended(.failed(.nothingHeard)) })
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(controller.commandIDs.count == 2)
+        #expect(log.settled.allSatisfy { controller.commandIDs.contains($0.id) })
+        rig.escape()
     }
 
     @Test func turnedOffControlHasNoEffect() async {

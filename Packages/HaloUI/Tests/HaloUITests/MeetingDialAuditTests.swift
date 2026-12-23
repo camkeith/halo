@@ -21,7 +21,8 @@ import Testing
     /// dropped while paused survived `theMeetingDialHasPauseFirstAndNoRecent`, which lists ids only while recording.
     @Test func thePausedDialKeepsEveryControl() {
         let paused = DialCatalog.slots(for: Self.meeting(paused: true))
-        #expect(paused.map { $0?.id } == [.pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more])
+        #expect(
+            paused.map { $0?.id } == [.pauseMeeting, .recordMeeting, .openMeeting, nil, .start, .captions, nil, .more])
         #expect(paused[0]?.action == .resumeMeeting)
         #expect(paused[1]?.action == .stopMeeting)
         #expect(paused[1]?.label == "Stop recording")

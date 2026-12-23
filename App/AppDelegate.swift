@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var damagedAtLaunch: Set<ModelSpec.ID>?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
+    /// The language models someone added, and the sheet that adds one (add-model-browser D7).
+    private var addedModels: AddedModels?
+    private var addModelSession: AddModelSession?
     private var llmClient: LLMServiceClient?
     /// Ask runs over the open library in every launch except a test host's own launch (add-ask D23).
     private var asksEnabled = false
@@ -104,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
+    private let titleSettings = TitleSettings(defaults: .standard)
+    private var titles: TitleCoordinator?
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
         settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
@@ -146,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var meetings: MeetingCoordinator?
     private lazy var meetingSettings = MeetingSettings(defaults: .standard)
     private var meetingRecovery: MeetingRecovery?
+    private var meetingCaptions: MeetingCaptionsController?
+    private var markMomentShortcut: MarkMomentShortcut?
     private var callDetector: CallDetector?
     private var outputRoute: OutputRouteObserver?
     private var meetingTasks: [Task<Void, Never>] = []
@@ -189,8 +196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Test-host evidence reads the actual startup objects, not the environment guard.
         var liveStartupIsIdle: Bool {
             localStore == nil && resourceCoordinator == nil && speechClient == nil
-                && languageModels == nil && selfTests == nil && dictation == nil && commands == nil
-                && onboardingWindowController == nil
+                && languageModels == nil && addedModels == nil && selfTests == nil && dictation == nil
+                && commands == nil && onboardingWindowController == nil
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
@@ -282,6 +289,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let llm = LanguageModelCoordinator(
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
+            // Registered here, before the launch refresh reads the download queue (add-model-browser D2).
+            let added = AddedModels(
+                client: llmClient, installs: coordinator,
+                offered: ModelRegistry.all + ModelRegistry.meetings + llm.specs, defaults: .standard,
+                isBusy: { [weak llm] in llm.map { $0.pressureHeld || $0.runningCheck != nil } ?? false })
+            addedModels = added
+            addModelSession = AddModelSession(
+                added: added, network: modelEgressSettings,
+                hasRow: { [weak llm, weak coordinator] id in
+                    llm?.specs.contains { $0.id == id } == true && coordinator?.readiness[id] != .missing
+                })
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
             let semantic = SemanticLibrary(
                 client: llmClient, resources: coordinator,
@@ -400,6 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await coordinator.refresh()
                 selfTests.start()
                 llm.start()
+                added.start()
                 // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
                 offerRepair(coordinator: coordinator)
                 producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
@@ -1014,19 +1033,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// your library is on. `AgentOffer` decides whether a model gets any of them.
     private func makeAgent(changes: ChangesSwitch) -> AskRunner.Agent {
         // The switch is read again at each write (`AgentWriterTests.changesTurnedOffBetweenTwoWritesRefuseTheSecond`).
-        .app(changes: changes, notes: { [weak self] in self?.notesCoordinator })
+        .app(
+            changes: changes, notes: { [weak self] in self?.notesCoordinator },
+            host: { [weak self] in self?.agentHost ?? AgentHost() })
     }
 
-    /// Change cards (add-agent-tools D14): Open shows the note in the main window, Undo goes through the notes so an
-    /// open editor saves first, and Retry asks first on `window`.
+    /// What the app does around a change of Ask's or its Undo (add-agent-tools 2.3, 3.3, 3.4).
+    private var agentHost: AgentHost {
+        AgentHost(
+            movedToTrash: { [weak self] items in
+                self?.libraryModel.askMovedToTrash(
+                    items.compactMap { item in ItemKind(rawValue: item.kind).map { ($0, item.id) } })
+            },
+            changed: { [weak self] tool, items in
+                guard let self else { return }
+                if items.contains(where: { $0.kind == "dictation" }) { libraryModel.host.dictationsChanged() }
+                switch tool {
+                case .saveWord: await personalizationStore?.rebuild()
+                case .savePerson: libraryModel.readNames(24)
+                // The notes coordinator reads the window again after a change of a note.
+                default: if !items.contains(where: { $0.kind == "note" }) { await libraryModel.reload() }
+                }
+            },
+            trashChat: { [weak self] id, asking, time in
+                guard let runner = self?.askRunner else { throw StoreError.notOpen }
+                _ = try await runner.trashConversation(id: id, askedBy: asking, at: time)
+            })
+    }
+
+    /// Change cards (add-agent-tools D6, D14): Open shows the item in the main window, Undo goes through the notes so
+    /// an open editor saves first, Do It runs the call the card froze, and Retry asks first on `window`.
     private func connectChanges(_ session: AskSession, window: @escaping @MainActor () -> NSWindow?) {
-        session.openNote = { [weak self] id in
-            self?.libraryModel.showNote(id)
-            self?.showMainWindow()
+        session.openItem = { [weak self] item in
+            guard let self else { return }
+            switch item.kind {
+            case "note": libraryModel.showNote(item.id)
+            case "meeting": libraryModel.showMeeting(item.id)
+            case "person":
+                libraryModel.state.select(.section(.people))
+                libraryModel.state.open(.graphIdentity(item.id))
+            default: return
+            }
+            showMainWindow()
         }
-        session.undoStep = { [weak self] id, notes in
-            guard let coordinator = self?.notesCoordinator else { throw StoreError.invalidJournal }
-            return try await coordinator.undoStep(id, notes: notes)
+        session.undoStep = { [weak self] id in
+            guard let self, let coordinator = notesCoordinator else { throw StoreError.invalidJournal }
+            let tool = try await coordinator.store.askStep(id: id).flatMap { AgentToolName(rawValue: $0.tool) }
+            let items = try await coordinator.store.askStepItems(id: id)
+            let results = try await coordinator.undoStep(id)
+            if let tool { await agentHost.changed(tool, items) }
+            return results
+        }
+        session.changesLibrary = { [weak self] in self?.askSettings?.changesLibrary ?? true }
+        session.doIt = { [weak self] id in
+            // Turned off since the card was drawn: nothing runs, and the card says why (D6).
+            guard let self, askSettings?.changesLibrary == true else {
+                return .notDone(AskChangeCard.changesOffText)
+            }
+            guard let coordinator = notesCoordinator else { return .notDone(AgentWriter.doItProblem) }
+            return await AgentWriter(store: coordinator.store, notes: coordinator, host: agentHost).doIt(id)
         }
         session.confirmRetry = { count in await AskRetryQuestion.ask(changes: count, in: window()) }
     }
@@ -1049,6 +1114,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Connected tools (add-agent-tools D11). Nil while `ConnectedToolsOffer` is off, and then nothing of them exists:
+    /// no section in Settings, no keychain read, no server and no program.
+    private(set) var connectedTools: MCPHost?
+
+    private func startConnectedTools(_ store: LocalStore) async {
+        guard ConnectedToolsOffer.isEnabled, connectedTools == nil else { return }
+        let tools = ConnectedTools.live(
+            egress: modelEgressSettings.policy, bundleIdentifier: Bundle.main.bundleIdentifier ?? HaloLog.subsystem,
+            library: store.storageRoot)
+        connectedTools = MCPHost(
+            tools: tools, records: MCPNoCallRecords(), announce: { DictationsModel.postAnnouncement($0) })
+        await tools.open(store)
+    }
+
     /// Starts Ask over the open library: recovers replies a quit cut off, applies Keep chats, and builds Quick Ask
     /// with the status item's Ask Halo… row and the shortcut the owner acknowledged (add-ask D7, D12, D14).
     private func startAsk(_ store: LocalStore) async {
@@ -1059,6 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
             return
         }
+        await startConnectedTools(store)
         await applyAskRetention(store)
         askRetention?.cancel()
         askRetention = Task { [weak self] in
@@ -1263,6 +1343,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingBar?.attach(meetings: coordinator)
         // The notch draws the meeting when it is Halo's surface (add-notch-meetings D4, D6).
         island?.attach(meetings: coordinator)
+        // The live captions card hangs under the notch or beside the bar, whichever draws the meeting (D13).
+        let captions = MeetingCaptionsController(
+            .init(
+                coordinator: coordinator,
+                place: { [weak self] in
+                    guard let self, let bar = floatingBar else { return nil }
+                    return MeetingCaptionsController.place(
+                        presentation: bar.presentation, meetingOnNotch: bar.meetingOnNotch,
+                        metrics: island?.host.snapshot.metrics, bar: bar.shownFrame)
+                },
+                meeting: { id in try? await store.meeting(id: id) },
+                languageSupport: { [weak self] language in
+                    MeetingPageModel.languageSupport(language, status: self?.speechStatus)
+                }))
+        meetingCaptions = captions
+        // Option-Command-B is Halo's only while a meeting records, so other apps keep it the rest of the time (D14).
+        let mark = MarkMomentShortcut(registration: DictationShortcuts.live.markMomentRegistration) {
+            [weak coordinator] in coordinator?.markMoment()
+        }
+        markMomentShortcut = mark
+        coordinator.onCanMark = { [weak mark] in mark?.setRecording($0) }
+        floatingBar?.onSync = { [weak captions] in captions?.refresh() }
         libraryModel.host.recordMeeting = { [weak self] stop in self?.recordOrStopMeeting(stop: stop) }
         libraryModel.meetingPages = MeetingPageContext(
             store: store, coordinator: coordinator,
@@ -1272,7 +1374,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
-            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
+            onChanged: { [weak self] in
+                self?.meetingCaptions?.detailsChanged()
+                Task { await self?.libraryModel.reload() }
+            },
             playback: playback,
             speakerModel: { [weak self] in MeetingModelRows.speakers(coordinator: self?.resourceCoordinator) },
             downloadSpeakerModel: { [weak self] in
@@ -1280,7 +1385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
-        // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
+        // Every meeting notice is a toast (#116, add-notch-meetings D10).
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
         coordinator.onRetireToast = { [weak self] key in self?.notices?.retireToast(key: key) }
         coordinator.onTrashedMeeting = { [weak self] id, changeSet in
@@ -1327,6 +1432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, service: llmClient, model: { languageModels.summaryModel },
                 isRecording: { [weak coordinator] in coordinator?.currentMeetingID != nil }, settings: meetingSettings))
         coordinator.onTranscript = { [weak summarizer] id in Task { await summarizer?.transcriptWritten(id) } }
+        summarizer.onWritten = { [weak coordinator] id in coordinator?.summaryWritten(id) }
         return MeetingSummaries(
             summarizer: summarizer,
             editor: MeetingSummaryEditor(
@@ -1348,6 +1454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = meetings.activity
             _ = meetings.elapsedMilliseconds
             _ = meetings.offer
+            _ = meetings.showsLiveCaptions
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.updateDictationStatus()
@@ -1400,6 +1507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Open Meeting, Open note and the notices' Open: the main window on that meeting (D16).
     private func openMeeting(_ id: String) {
+        meetings?.meetingSeen(id)
         showMainWindow()
         libraryModel.showMeeting(id)
     }
@@ -1435,6 +1543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // put the earlier clipboard back over it, or clear borrowed text, while the clipboard still holds Halo's write
         // (add-voice-commands rounds 3 and 4).
         dictation?.inserter.settlePendingRestore()
+        connectedTools?.tools.quit()
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
         libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
@@ -1457,6 +1566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
+                writesTitles: { [settings = titleSettings] in settings.writesTitles },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 dictationsDeleted: { [weak self] ids in
                     AppDelegate.revokeDeletedDictations(
@@ -1744,6 +1854,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         attachDictationRecovery(recovery)
         Task { await recovery.run() }
+        startTitles(store, history: history)
+    }
+
+    /// Short titles for settled dictations over the one language model service (add-notes-ai D15, D16).
+    private func startTitles(_ store: LocalStore, history: DictationHistory) {
+        guard let llmClient, let resourceCoordinator else { return }
+        let coordinator = TitleCoordinator(
+            .init(
+                store: store, service: llmClient, isEnabled: { [settings = titleSettings] in settings.writesTitles },
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                isGuardHeld: { resourceCoordinator.isGuardHeld },
+                changed: { id in
+                    await history.post(id.map { DictationHistoryChange.changed(id: $0) } ?? .reloaded)
+                }))
+        titles = coordinator
+        coordinator.start(history)
+    }
+
+    /// Settings › General › Write short titles (add-notes-ai D19). A closed library removes the titles when it opens.
+    private func setWritesTitles(_ on: Bool) {
+        titleSettings.set(on)
+        Task { await titles?.settingChanged() }
     }
 
     func attachDictationRecovery(_ recovery: DictationRecovery) {
@@ -2021,7 +2158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishOnboarding() {
         // Only a changed checkbox on Complete touches the login item (add-startup-setting D2).
-        if let choice = onboardingModel?.openAtLoginChoice { LoginItem.live.set(choice) }
+        LoginItem.live.finishSetup(choice: onboardingModel?.openAtLoginChoice)
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
@@ -2205,17 +2342,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                addedModels: addedModels,
+                addModel: addModelSession,
                 semanticLibrary: semanticLibrary,
                 onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
+                    let titles = self?.titleSettings
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
-                            notes: notes, meetingPlayback: self?.meetingPlayback)
+                            notes: notes, meetingPlayback: self?.meetingPlayback, titles: titles)
+                        await self?.titles?.settingChanged()
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -2237,6 +2378,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 self?.applyLibraryInputs()
                             })
                     },
+                    markRecorder: { [weak self] in
+                        AnyView(
+                            InAppShortcuts.recorder(.markMoment) { [weak self] in
+                                self?.updateDictationStatus()
+                                self?.island?.shortcutsChanged()
+                            })
+                    },
                     models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
                     download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) },
                     summaryNote: { [weak self] in
@@ -2245,6 +2393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     }),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") },
+                titles: SettingsWindowController.TitlesSection(
+                    settings: titleSettings,
+                    hasModel: { [weak self] in self?.languageModels?.installedIDs.isEmpty == false },
+                    set: { [weak self] on in self?.setWritesTitles(on) },
+                    openModels: { [weak self] in self?.showSettings(tab: "Models") }),
                 styleNotice: { [weak self] in self?.styleNotice }))
     }
 
@@ -2252,6 +2405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func resetAskSettings() {
         askSettings?.reset()
         askWebProviderSettings?.reset()
+        if let connectedTools { Task { await connectedTools.tools.reset() } }
         _ = languageModels?.chooseAskModel(nil)
     }
 
@@ -2277,6 +2431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             chatsExpired: { [libraryModel] in await libraryModel.chatsExpired($0) })
         askSources.webSearch = askWebProviderSettings
+        askSources.connectedTools = connectedTools?.tools
         sources.ask = askSources
         return SettingsWindowController(sources: sources)
     }
@@ -2293,12 +2448,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
-    /// D2). Always-on's choices stay as they are, since a reset could lengthen what it keeps (add-always-on D4).
+    /// D2), and Write short titles goes back to its default (add-item-titles). Always-on's choices stay as they are,
+    /// since a reset could lengthen what it keeps (add-always-on D4).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil,
+        meetingPlayback: MeetingPlaybackController? = nil, titles: TitleSettings? = nil
     ) async {
+        titles?.reset()
         player?.resetSpeeds()
         meetingPlayback?.resetSpeed()
         dictation.resetDictation()
@@ -2470,7 +2628,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
             recordOfferedCall: { [weak self] pid, appName in
                 self?.meetingCommand { await $0.recordOffer(pid: pid, appName: appName) }
-            })
+            },
+            showCaptions: { [weak self] on in self?.meetings?.showsLiveCaptions = on },
+            markMoment: { [weak self] in self?.meetings?.markMoment() })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)
@@ -2803,7 +2963,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             meeting: meetings.map {
                 StatusItemController.Meeting(
                     activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name,
-                    offerPID: $0.offer?.pid)
+                    offerPID: $0.offer?.pid, captionsOn: $0.showsLiveCaptions)
             })
     }
 

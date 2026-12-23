@@ -295,7 +295,7 @@ struct IslandFullScreenState {
             for await signal in controller.signals() {
                 guard let self else { return }
                 if case .settled(let session, let outcome, let milliseconds, let engine, let cleanup) = signal {
-                    if outcome == .command || session == controller.lastCommandID {
+                    if outcome == .command || controller.commandIDs.contains(session) {
                         self.commandEnded(outcome)
                         continue
                     }
@@ -448,8 +448,9 @@ struct IslandFullScreenState {
         observeMeeting()
     }
 
-    /// The coordinator's activity, timer and offer on their own observation, so the once-a-second tick never runs
-    /// `push()` (D4). A change of phase chooses the surface first (D7), then hands the renderer the new facts.
+    /// The coordinator's activity, timer, offer and captions switch on their own observation, so the once-a-second tick
+    /// never runs `push()` (D4). A change of phase chooses the surface first (D7), then hands the renderer the new
+    /// facts.
     private func observeMeeting() {
         guard let coordinator = meetingSource.coordinator else { return }
         let presence = withObservationTracking {
@@ -465,7 +466,8 @@ struct IslandFullScreenState {
     static func presence(_ coordinator: MeetingCoordinator) -> MeetingPresence {
         MeetingPresence(
             phase: phase(coordinator.activity), elapsedSeconds: coordinator.elapsedMilliseconds / 1_000,
-            offerAppName: coordinator.offer?.name, offerPID: coordinator.offer?.pid)
+            offerAppName: coordinator.offer?.name, offerPID: coordinator.offer?.pid,
+            captionsOn: coordinator.showsLiveCaptions)
     }
 
     /// A meeting being processed after Stop is closed, as on the bar.
@@ -583,7 +585,8 @@ struct IslandFullScreenState {
             pasteLast: Self.chord(sources.shortcuts.menuKey(.pasteLastTranscript)),
             copyLast: Self.chord(sources.shortcuts.menuKey(.copyLastTranscript)),
             openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)),
-            recordMeeting: Self.chord(sources.shortcuts.menuKey(.recordMeeting)))
+            recordMeeting: Self.chord(sources.shortcuts.menuKey(.recordMeeting)),
+            markMoment: Self.chord(sources.shortcuts.menuKey(.markMoment)))
         snapshot.meetingsAvailable = meetingSource.coordinator != nil
         snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
         snapshot.presentingHintShown = settings.presentingHintShown

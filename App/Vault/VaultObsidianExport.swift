@@ -19,6 +19,8 @@ nonisolated enum VaultObsidianExport {
     struct Snapshot: Sendable {
         let layout: VaultMarkdownExport.Plan
         let paths: [String]
+        /// Links to exported notes and attachments that stayed as the notes wrote them.
+        let linksLeftAsWritten: Int
     }
 
     /// Plans the snapshot from IDs, then writes one current note or asset at a time.
@@ -69,11 +71,8 @@ nonisolated enum VaultObsidianExport {
                 layout = try layout.addingHistoricalAttachments(paths)
             }
         }
-        let links = try await collect(
-            id: { $0.cursor }, waitForWork: waitForWork,
-            page: { cursor in try await store.vaultNoteLinkExportPage(after: cursor, currentOnly: true) })
-        let byNote = Dictionary(grouping: links, by: \.noteID)
         var currentPaths: [String] = []
+        var linksLeftAsWritten = 0
         cursor = nil
         while true {
             try await waitForWork()
@@ -82,13 +81,13 @@ nonisolated enum VaultObsidianExport {
             guard !page.isEmpty else { break }
             for note in page {
                 try await waitForWork()
-                let occurrences = (byNote[note.id] ?? [])
-                    .filter { $0.versionID == note.currentVersionID }.compactMap(occurrence)
+                let links = try await store.vaultRecordedLinks(versionID: note.currentVersionID ?? "")
                 let file = try await VaultWorkTrace.exportUnit(waitForWork: waitForWork) {
-                    try layout.render(noteID: note.id, body: note.body, occurrences: occurrences)
+                    try render(note.body, of: note.id, links: links, in: layout)
                 }
                 try await VaultSnapshotWriter.stageFile(file, into: staging, waitForWork: waitForWork)
                 currentPaths.append(file.path)
+                linksLeftAsWritten += file.linksLeftAsWritten
                 VaultWorkTrace.count(.markdownBytes, by: file.bytes.count)
             }
             cursor = page.last?.id
@@ -103,14 +102,20 @@ nonisolated enum VaultObsidianExport {
                 VaultExportFile(path: path, bytes: bytes), into: staging, waitForWork: waitForWork)
             currentPaths.append(path)
         }
-        return Snapshot(layout: layout, paths: currentPaths)
+        return Snapshot(layout: layout, paths: currentPaths, linksLeftAsWritten: linksLeftAsWritten)
     }
 
-    static func occurrence(_ link: VaultNoteLinkExportRow) -> VaultExportOccurrence? {
-        let range = NSRange(location: link.start, length: link.end - link.start)
-        if let target = link.targetNoteID { return .init(range: range, target: .note(target)) }
-        if let target = link.targetAttachmentID { return .init(range: range, target: .attachment(target)) }
-        return nil
+    /// One note's file, from its text and all that the library recorded of the links in that text.
+    static func render(
+        _ body: String, of noteID: String, links: VaultRecordedLinks, in layout: VaultMarkdownExport.Plan
+    ) throws -> VaultExportFile {
+        let occurrences = links.links.map { link in
+            VaultExportOccurrence(
+                range: link.range,
+                target: link.targetNoteID.map { .note($0) } ?? link.targetAttachmentID.map { .attachment($0) })
+        }
+        return try layout.render(
+            noteID: noteID, body: body, occurrences: occurrences, reviewed: Set(links.reviewed))
     }
 
     static func collect<Row: Sendable>(

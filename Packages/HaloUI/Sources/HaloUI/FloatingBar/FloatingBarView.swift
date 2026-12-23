@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// The floating dictation bar, and the meeting bar (add-meeting-capture D15). It takes a value state and its actions
-/// (`open` runs the action of a notice that offers one, or opens the meeting from its body; a meeting notice's
-/// buttons call `noticeAction`). The level closure is read by the hourglass on a display link while listening or
-/// recording, and is not observed by SwiftUI.
+/// (`open` runs the action of a notice that offers one, or opens the meeting from its body). The level closure is
+/// read by the hourglass on a display link while listening or recording, and is not observed by SwiftUI.
 /// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
 /// listen (add-onboarding-shortcuts D6); the live panel never sets it. `hovered` starts with the pointer over the bar,
 /// for snapshots.
@@ -17,7 +16,6 @@ public struct FloatingBarView: View {
     /// The recorded pause chord as macOS writes it ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
     private let pauseShortcut: String?
     private let stop: () -> Void
-    private let noticeAction: (MeetingNoticeAction) -> Void
     /// True when the host draws the material behind the bar (the live `FloatingBarPanel`). The view then draws the
     /// stone tint as a plain fill instead of its own glass, which in that clear panel adapts to the windows behind it
     /// and washed a light bar over a dark window out to 2.60:1 (DESIGN.md, Reduce Transparency; issue #118).
@@ -25,7 +23,6 @@ public struct FloatingBarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
     /// The bar's lifted tone and shadow.
     @State private var hovering: Bool
     /// Pause and Hide, which fade in after the lift.
@@ -39,7 +36,6 @@ public struct FloatingBarView: View {
         hide: @escaping () -> Void,
         open: @escaping () -> Void = {},
         stop: @escaping () -> Void = {},
-        noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in },
         hostMaterial: Bool = false,
         rehearsal: Bool = false,
         pauseShortcut: String? = nil,
@@ -55,7 +51,6 @@ public struct FloatingBarView: View {
         self.open = open
         self.pauseShortcut = pauseShortcut
         self.stop = stop
-        self.noticeAction = noticeAction
         self.hostMaterial = hostMaterial
     }
 
@@ -64,9 +59,6 @@ public struct FloatingBarView: View {
         .easeOut(duration: motionReduced ? FloatingBarMotion.reduceMotion : FloatingBarMotion.pausedSettle)
     }
     private var barSize: CGSize { model.size(at: Date()) }
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
-    }
 
     public var body: some View {
         GlassEffectContainer {
@@ -97,8 +89,6 @@ public struct FloatingBarView: View {
 
     @ViewBuilder private var content: some View {
         switch model.kind {
-        case .meetingNotice(let notice):
-            meetingNoticeRow(notice)
         case .notice(let notice):
             noticeRow(notice)
         case .meeting(let state):
@@ -195,38 +185,6 @@ public struct FloatingBarView: View {
         .accessibilityAction(named: "Open meeting", open)
     }
 
-    /// A meeting notice: the status glyph (or, on the consent reminder, the gold dot and "Recording"), the text, and
-    /// one button per action.
-    private func meetingNoticeRow(_ notice: MeetingNotice) -> some View {
-        HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
-            if notice.showsRecordingDot {
-                HStack(spacing: HaloTokens.Spacing.xs) {
-                    RecordingDot(token: HaloTokens.Color.goldInk)
-                    Text("Recording")
-                        .haloTextStyle(HaloTokens.Typography.label)
-                        .foregroundStyle(HaloTokens.Color.ink.color)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            } else {
-                StatusGlyph(notice.status)
-            }
-            Text(notice.message)
-                .haloTextStyle(HaloTokens.Typography.label)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            ForEach(notice.actions, id: \.self) { action in
-                Button(action.rawValue) { noticeAction(action) }
-                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-            }
-        }
-        .padding(.horizontal, HaloTokens.Spacing.md)
-        .accessibilityElement(children: notice.actions.isEmpty ? .combine : .contain)
-        .accessibilityLabel(notice.accessibilityLabel)
-    }
-
     private var well: some View {
         ZStack {
             Capsule().fill(HaloTokens.Color.surface.color)
@@ -314,25 +272,39 @@ public struct FloatingBarView: View {
 
     /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
     /// to refract and, in the window captures, drew over the mark and the label.
-    @ViewBuilder private var plate: some View {
-        let foreground =
-            content
+    private var plate: some View {
+        content
             .padding(HaloTokens.Spacing.xs)
             .frame(width: barSize.width, height: barSize.height)
-        if reduceTransparency || rehearsal {
-            foreground.background {
+            .modifier(BarPlate(tint: tint, opaque: reduceTransparency || rehearsal, hostMaterial: hostMaterial))
+    }
+}
+
+/// The bar's surface, which the live captions card shares (add-notch-meetings D13): the stone tint on glass, or on the
+/// material the panel draws (`hostMaterial`), or opaque with an edge.
+struct BarPlate: ViewModifier {
+    let tint: ColorToken
+    let opaque: Bool
+    let hostMaterial: Bool
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque {
+            content.background {
                 shape.fill(tint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
             }
         } else if hostMaterial {
-            foreground.background { shape.fill(tint.color.opacity(0.92)) }
+            content.background { shape.fill(tint.color.opacity(0.92)) }
                 .overlay { contrastEdge }
         } else {
-            foreground
-                .glassEffect(
-                    .regular.tint(tint.color.opacity(0.92)).interactive(),
-                    in: shape
-                )
+            content
+                .glassEffect(.regular.tint(tint.color.opacity(0.92)).interactive(), in: shape)
                 .overlay { contrastEdge }
         }
     }

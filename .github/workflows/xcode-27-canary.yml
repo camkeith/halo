@@ -65,8 +65,18 @@ jobs:
 
   test:
     needs: build
+    name: test (${{ matrix.part }})
     runs-on: macos-26
+    # The app's own tests take about an hour here and the packages' as long again, so they run on two Macs.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: app
+            only: HaloAppTests
+          - part: packages
+            only: HaloCoreTests HaloUITests HaloModelsTests HaloPlatformTests HaloDataTests HaloNotesTests HaloSpeechEngineTests HaloLLMEngineTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
@@ -86,7 +96,7 @@ jobs:
           name: products
       - run: tar -xzf products.tgz
       - run: make smoke APP=build/plain/Halo.app
-      - run: make test-without-building
+      - run: make test-without-building ONLY="${{ matrix.only }}"
       - name: Record App test results
         shell: bash
         run: |
@@ -99,13 +109,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Test.xcresult
+          name: Test-${{ matrix.part }}.xcresult
           path: build/Test.xcresult
           retention-days: 5
           if-no-files-found: ignore
       # Last, because it is the real app: it leaves a library and settings behind.
       - run: Scripts/launch-check.sh build/plain/Halo.app
-        if: success() || failure()
+        if: (success() || failure()) && matrix.part == 'app'
 
   # The finished app: signature, notarization and one start on macOS 26. A draft release is not visible to this token.
   release:

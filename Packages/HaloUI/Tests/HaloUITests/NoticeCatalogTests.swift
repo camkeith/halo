@@ -26,7 +26,8 @@ enum NoticeFixtures {
             NoticeCatalog.m3(modelID: "parakeet-ultra", modelName: model, failureSentence: failure),
             NoticeCatalog.m4(modelID: "parakeet-ultra", modelName: model, neededGB: 1.2, freeGB: 0.4),
             NoticeCatalog.m5(modelID: "parakeet-ultra", modelName: model),
-            NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model), NoticeCatalog.m6(count: 2),
+            NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model),
+            NoticeCatalog.m2(modelID: "qwen", modelName: model, isLanguageModel: true), NoticeCatalog.m6(count: 2),
             NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.library(.forgetRefused),
             NoticeCatalog.library(.forgetIncomplete), NoticeCatalog.library(.erasureIncomplete(.trash)),
             NoticeCatalog.c2(),
@@ -105,6 +106,21 @@ enum NoticeFixtures {
         #expect(quiet.action == nil)
         #expect(quiet.life == NoticeCatalog.life(row: .operationResult, tier: .p3, hasAction: false))
         #expect(quiet.announce.priority == .medium)
+    }
+
+    /// A feature can say its own sentence to VoiceOver (the call offer names the chord that records,
+    /// add-notch-meetings D10); an empty one keeps the title and detail, and the priority stays the tier's and role's.
+    @Test func aFeaturesOwnSentenceReplacesTheSpokenTitle() {
+        func notice(_ announcement: String?, role: HaloNotice.Role = .info) -> HaloNotice {
+            NoticeCatalog.feature(
+                id: UUID(), key: "meeting.offer", title: "Zoom is using your mic.", detail: nil, role: role,
+                actionVerb: "Record", life: 20, announcement: announcement)
+        }
+        let spoken = "Zoom is using your mic. Record from the Halo menu or press Option-Command-R."
+        #expect(notice(spoken).announce == .init(text: spoken, priority: .medium))
+        #expect(notice(spoken).title == "Zoom is using your mic.")
+        #expect(notice(spoken, role: .warning).announce.priority == .high)
+        for none in [nil, ""] { #expect(notice(none).announce.text == "Zoom is using your mic.") }
     }
 
     @Test func livesFollowTheAction() {

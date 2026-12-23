@@ -84,6 +84,8 @@ import HaloUI
         case .pauseMeeting: actions.pauseMeeting()
         case .resumeMeeting: actions.resumeMeeting()
         case .openMeeting: actions.openMeeting()
+        case .showCaptions(let on): actions.showCaptions(on)
+        case .markMoment: actions.markMoment()
         case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: return false
         }
         return true

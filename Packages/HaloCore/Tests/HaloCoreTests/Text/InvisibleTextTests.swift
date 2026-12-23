@@ -134,4 +134,14 @@ import Testing
             InvisibleText.restoring("Ask \u{2067}\(name)\u{2069} today", in: "Ask \(name) now") == "Ask \(name) now")
         #expect(InvisibleText.restoring("a\u{202E}b\u{202C}c", in: "abc") == "abc")
     }
+    @Test func visibleUnitsSayWhereEachStandsInTheText() {
+        let text = "\u{200B}a🚚\u{E0041}\u{AD}é\u{200B}"
+        let (units, offsets) = InvisibleText.visibleUnits(of: text)
+        #expect(String(decoding: units, as: UTF16.self) == "a🚚é" && InvisibleText.visible(text) == "a🚚é")
+        #expect(offsets == [1, 2, 3, 7])
+        let original = Array(text.utf16)
+        #expect(offsets.map { original[$0] } == units)
+        #expect(InvisibleText.visibleUnits(of: "\u{200B}").units.isEmpty)
+        #expect(InvisibleText.visibleUnits(of: "ab").offsets == [0, 1])
+    }
 }

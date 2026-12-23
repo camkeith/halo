@@ -192,7 +192,7 @@ struct CalendarListView: View {
                 title: title, isOn: isOn, toggle: toggle, keyboardNavigation: keyboardNavigation,
                 rowID: rowID, position: position
             )
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             mark()
                 .allowsHitTesting(false)
         }
@@ -372,13 +372,23 @@ private struct CalendarVisibilityCheckbox: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         guard let keyboardNavigation else {
-            return NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press))
+            return cuttingTitle(
+                NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press)))
         }
         let button = CalendarHiddenListCheckbox(
             checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press))
         button.keyboardNavigation = keyboardNavigation
         button.rowID = rowID
         button.position = position
+        return cuttingTitle(button)
+    }
+
+    /// A long name ends in an ellipsis (the tooltip has it whole): a checkbox as wide as its title pushed every row of
+    /// the hidden list out of the popover.
+    private func cuttingTitle(_ button: NSButton) -> NSButton {
+        button.lineBreakMode = .byTruncatingTail
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
 

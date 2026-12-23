@@ -289,7 +289,9 @@ import Testing
             resumeMeeting: { [unowned self] in self.calls.append("resumeMeeting") },
             recordOfferedCall: { [unowned self] pid, app in
                 self.calls.append("recordOfferedCall \(pid.map(String.init) ?? "-") \(app)")
-            })
+            },
+            showCaptions: { [unowned self] on in self.calls.append("showCaptions \(on)") },
+            markMoment: { [unowned self] in self.calls.append("markMoment") })
         var deps = NotchTools.Dependencies(
             actions: actions, settings: settings, cleanup: cleanup, lastTranscript: { [unowned self] in self.last })
         deps.historyOn = { [unowned self] in self.historyOn }

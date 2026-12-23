@@ -28,10 +28,6 @@ nonisolated enum VaultRetainedHistoryExport {
                 b.createdAt, b.changeSequence ?? .max, b.id
             )
         }
-        let links = try await VaultObsidianExport.collect(
-            id: { $0.cursor }, waitForWork: waitForWork,
-            page: { cursor in try await store.vaultNoteLinkExportPage(after: cursor) })
-        let linksByVersion = Dictionary(grouping: links, by: \.versionID)
         var sidecars: [String: Set<String>] = [:]
         var sidecarCursor: VaultRetainedSidecar?
         while true {
@@ -57,12 +53,13 @@ nonisolated enum VaultRetainedHistoryExport {
                 guard let body = try await store.noteVersionText(versionID: version.id) else {
                     throw VaultExportError.invalidated
                 }
-                let links = linksByVersion[version.id] ?? []
-                let file = try snapshot.layout.render(
-                    noteID: noteID, body: body, occurrences: links.compactMap(VaultObsidianExport.occurrence))
+                let links = try await store.vaultRecordedLinks(versionID: version.id)
+                let file = try VaultObsidianExport.render(body, of: noteID, links: links, in: snapshot.layout)
                 changes.append(.put(path: file.path, bytes: file.bytes))
                 let old = noteAssets[noteID] ?? []
-                let updated = Set(links.compactMap(\.targetAttachmentID)).union(sidecars[noteID] ?? [])
+                // The layout has no path for an attachment that only links with an empty range name.
+                let updated = Set(links.links.filter { $0.range.length > 0 }.compactMap(\.targetAttachmentID))
+                    .union(sidecars[noteID] ?? [])
                 for id in old.subtracting(updated) {
                     if previousUsers[id] == nil { previousUsers[id] = assetUsers[id] ?? 0 }
                     assetUsers[id, default: 0] -= 1

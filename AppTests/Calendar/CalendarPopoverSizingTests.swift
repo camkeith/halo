@@ -167,6 +167,41 @@ import Testing
         #expect(!window.isVisible)
     }
 
+    /// "From Jon." names the organizer, so the names below are the other invitees.
+    @Test func anInvitationNamesItsOrganizerOnce() async throws {
+        let start = FakeCalendar.date(9, 11)
+        let jon = FakeCalendar.person("Jon", email: "jon@example.invalid")
+        let guest = FakeCalendar.person("Synthetic guest", email: "guest@example.invalid")
+        let me = FakeCalendar.person("Cameron", email: "cameron@example.invalid", me: true)
+        let harness = CalendarModelHarness(events: [
+            FakeCalendar.event(
+                FakeCalendar.fields("invitation", start: start, hasAttendees: true),
+                participants: .init(organizer: jon, attendees: [jon, guest, me]), currentUserStatus: .accepted)
+        ])
+        try #require(await harness.drawn(["invitation"]))
+        let model = harness.model
+        let interval = try #require(Calendar.current.dateInterval(of: .day, for: start))
+        model.show(CalendarPeriod(view: .day, interval: interval))
+        model.setDayLedgerDisplay(calendar: .current, showDeclined: false)
+        let host = NSHostingView(
+            rootView: CalendarDayLedgerView(
+                model: model, settings: CalendarSettings(), calendar: .current, router: CalendarFixtureRouter()))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 500), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func text() -> [String] {
+            host.layoutSubtreeIfNeeded()
+            return AXItem.tree(host, includeNativeSubviews: true).flatMap { [$0.label, $0.value] }
+        }
+        model.selection = .event(CalendarModelHarness.key("invitation"))
+        try #require(await eventually { text().contains("Synthetic guest") }, "\(text())")
+        #expect(text().contains { $0.contains("From Jon. You accepted.") }, "\(text())")
+        #expect(!text().contains("Jon"), "\(text())")
+    }
+
     private func makeAnchor() throws -> (NSWindow, NSView) {
         let window = NSWindow(
             contentRect: NSRect(x: 240, y: 240, width: 420, height: 340), styleMask: [.titled], backing: .buffered,

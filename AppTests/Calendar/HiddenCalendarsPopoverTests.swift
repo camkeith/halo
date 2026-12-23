@@ -50,6 +50,41 @@ import Testing
         #expect(await eventually { self.visibleChild(of: window) == nil && section.hiddenListRows == nil })
     }
 
+    /// A row as wide as its calendar's name widened the list, and the checkboxes left the popover's leading edge.
+    @Test(arguments: [false, true])
+    func aLongCalendarNameIsCutInsideItsRow(inSidebar: Bool) async throws {
+        let long = "Cameron and Jon's shared vacation and travel calendar"
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("work-event", day: 9, hour: 14)])
+        harness.model.database.state.withLock { $0.calendars.append(FakeCalendar.calendar("trips", title: long)) }
+        harness.model.refetch()
+        let section = harness.section
+        try #require(await eventually { section.model.service.calendars.count == 2 })
+        for calendar in section.model.service.calendars { CalendarVisibility.click(calendar, .plain, in: section) }
+        section.hiddenListRows = section.hiddenRowsToShow
+        let width = inSidebar ? HaloTokens.Layout.sidebarMin : PopoverStyle.Width.hiddenCalendars
+        let host = NSHostingView(
+            rootView: Group {
+                if inSidebar {
+                    CalendarListView(section: section, inSidebar: true)
+                } else {
+                    CalendarHiddenList(section: section)
+                }
+            }.frame(width: width))
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 300)
+        host.layoutSubtreeIfNeeded()
+        let boxes = buttons(in: host).filter { ["Work", long].contains($0.title) }
+        #expect(boxes.count == 2)
+        for box in boxes {
+            let frame = box.convert(box.bounds, to: host)
+            #expect(frame.minX >= 0 && frame.maxX <= width, "\(box.title) at \(frame) in \(width)")
+        }
+        #expect(boxes.first { $0.title == long }?.toolTip == "Show \(long)")
+    }
+
+    private func buttons(in view: NSView) -> [NSButton] {
+        (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+    }
+
     @Test(arguments: Activation.allCases)
     func showingTheLastHiddenRowKeepsThePopoverOpen(using activation: Activation) async throws {
         let source = CalendarFixtureSource(kind: .dictation, items: [])

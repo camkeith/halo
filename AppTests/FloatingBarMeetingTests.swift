@@ -7,29 +7,26 @@ import Testing
 @testable import Halo
 
 /// The floating bar's meeting side (add-meeting-capture D12, D15): what the bar shows when dictation and a meeting
-/// both want it, and the call offer with its timer, on the meeting coordinator over fakes (D22). Every other meeting
-/// notice is a toast (#116). The feed's offer timer runs on its own test clock.
+/// both want it, on the meeting coordinator over fakes (D22). Every meeting notice, the call offer included, is a toast
+/// (#116, add-notch-meetings D10).
 @MainActor @Suite(.serialized) struct FloatingBarMeetingTests {
     typealias Choice = FloatingBarMeetingChoice
 
     private static func choice(
         dictationIdle: Bool = true, _ activity: MeetingActivity, elapsedMilliseconds: Int = 0, level: Double = -24,
-        notice: MeetingNotice? = nil, hide: CaptureHideState = .shown
+        hide: CaptureHideState = .shown
     ) -> Choice {
         Choice.make(
             dictationIdle: dictationIdle, activity: activity, elapsedMilliseconds: elapsedMilliseconds, level: level,
-            notice: notice, hideState: hide)
+            hideState: hide)
     }
 
-    /// A feed on its own clock, attached to the rig's coordinator.
-    private static func feed(_ rig: MeetingRig) -> (FloatingBarMeetingFeed, TestClock) {
-        let clock = TestClock()
-        let feed = FloatingBarMeetingFeed(clock: clock)
+    /// A feed attached to the rig's coordinator.
+    private static func feed(_ rig: MeetingRig) -> FloatingBarMeetingFeed {
+        let feed = FloatingBarMeetingFeed()
         feed.attach(rig.coordinator)
-        return (feed, clock)
+        return feed
     }
-
-    private static let session = UUID()
 
     // MARK: Bar meeting mode
 
@@ -47,12 +44,11 @@ import Testing
     @Test func meetingModeFollowsTheCoordinatorAndTheReminderIsAToast() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
+        let feed = Self.feed(rig)
         await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         // The consent reminder is a toast (#116); the bar goes straight to meeting mode.
         #expect(rig.toasts.map(\.key) == ["meeting.consentReminder"])
-        #expect(feed.notice == nil)
         guard case .meeting(.recording) = feed.choice(dictationIdle: true, hideState: .shown) else {
             Issue.record("expected meeting mode")
             return
@@ -87,7 +83,7 @@ import Testing
     @Test func theBodyOpensTheMeeting() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
+        let feed = Self.feed(rig)
         var opened: [String] = []
         rig.coordinator.onOpenMeeting = { opened.append($0) }
         await rig.coordinator.start(source: .manual)
@@ -124,7 +120,6 @@ import Testing
 
     @Test func aDictationTakesTheBarAndMeetingModeReturns() {
         #expect(Self.choice(dictationIdle: false, .recording("m1")) == .dictation)
-        #expect(Self.choice(dictationIdle: false, .recording("m1"), notice: .offer(appName: "Zoom")) == .dictation)
         #expect(Self.choice(dictationIdle: true, .recording("m1")) == .meeting(.recording(elapsed: 0, level: -24)))
     }
 
@@ -136,8 +131,6 @@ import Testing
         }
         #expect(Self.choice(.recording("m1"), hide: .hiddenWhilePresenting) == .hidden)
         #expect(Self.choice(.paused("m1"), hide: .hiddenWhilePresenting) == .hidden)
-        #expect(
-            Self.choice(.recording("m1"), notice: .offer(appName: "Zoom"), hide: .hiddenWhilePresenting) == .hidden)
         // With no meeting open, presenting leaves the bar to dictation's own rules.
         #expect(Self.choice(.idle, hide: .hiddenWhilePresenting) == .dictation)
     }
@@ -146,13 +139,11 @@ import Testing
 
     /// What the bar shows for an open meeting while the renderer's environment is `env`: nothing when the screen is
     /// unavailable, otherwise the choice with the renderer's `meetingOnNotch`.
-    private static func barShows(
-        _ activity: MeetingActivity, env: NotchEnvironment, notice: MeetingNotice? = nil
-    ) -> Choice? {
+    private static func barShows(_ activity: MeetingActivity, env: NotchEnvironment) -> Choice? {
         guard env.bar != .screenUnavailable else { return nil }
         return Choice.make(
-            dictationIdle: true, activity: activity, elapsedMilliseconds: 0, level: -24, notice: notice,
-            hideState: env.hide, onNotch: env.meetingOnNotch)
+            dictationIdle: true, activity: activity, elapsedMilliseconds: 0, level: -24, hideState: env.hide,
+            onNotch: env.meetingOnNotch)
     }
 
     @Test(arguments: [
@@ -180,112 +171,30 @@ import Testing
         #expect(Self.barShows(.paused("m1"), env: hidden) == .meeting(.paused(elapsed: 0)))
     }
 
-    /// Slice 3 moves the offer to a toast and removes this test.
-    @Test func theNotchIsTheSurfaceTheCallOfferStillShowsOnTheBar() {
-        let offer = MeetingNotice.offer(appName: "Zoom")
+    // MARK: Offers never reach the bar (add-notch-meetings D10)
+
+    /// A call offer changes nothing on the bar, on either surface and while the bar is hidden: it is a toast.
+    @Test func theCallOfferIsAToastOnEitherSurface() async throws {
         for hide in [CaptureHideState.shown, .hiddenForOneHour] {
-            let env = NotchEnvironment(
-                surface: .island, hide: hide, locked: false, statusItemHidden: false, capturing: false)
-            #expect(env.meetingOnNotch)
-            #expect(Self.barShows(.idle, env: env, notice: offer) == .notice(offer))
-            #expect(Self.barShows(.recording("m1"), env: env, notice: offer) == .notice(offer))
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            rig.hide = hide
+            let feed = Self.feed(rig)
+            rig.coordinator.callActivityChanged(MeetingRig.zoom())
+            #expect(rig.toasts.map(\.key) == [MeetingToasts.offerKey])
+            for onNotch in [false, true] {
+                #expect(feed.choice(dictationIdle: true, hideState: hide, onNotch: onNotch) == .dictation)
+            }
         }
-        #expect(
-            Choice.make(
-                dictationIdle: true, activity: .idle, elapsedMilliseconds: 0, level: -24, notice: nil,
-                hideState: .shown, onNotch: true) == .dictation)
-    }
-
-    // MARK: Offer timing and visibility
-
-    @Test func anOfferDuringADictationShowsAfterItSettles() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
-        rig.coordinator.dictationSignal(.keyDown(sessionID: Self.session, uptimeNanoseconds: 1))
-        rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        #expect(feed.notice == nil)
-        #expect(feed.choice(dictationIdle: false, hideState: .shown) == .dictation)
-        rig.coordinator.dictationSignal(
-            .settled(
-                sessionID: Self.session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil,
-                cleanupModel: nil))
-        #expect(feed.notice == .offer(appName: "Zoom"))
-        #expect(feed.choice(dictationIdle: true, hideState: .shown) == .notice(.offer(appName: "Zoom")))
-    }
-
-    @Test func anOfferShowsWhileHiddenForAnHourAndTheBarHidesAgain() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        rig.hide = .hiddenForOneHour
-        let (feed, clock) = Self.feed(rig)
-        rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        #expect(feed.choice(dictationIdle: true, hideState: .hiddenForOneHour) == .notice(.offer(appName: "Zoom")))
-        #expect(await eventually { clock.sleepers == 1 })
-        clock.advance(by: .seconds(19))
-        #expect(feed.notice == .offer(appName: "Zoom"))
-        clock.advance(by: .seconds(1))
-        #expect(await eventually { feed.notice == nil })
-        #expect(feed.choice(dictationIdle: true, hideState: .hiddenForOneHour) == .dictation)
-        #expect(rig.coordinator.currentMeetingID == nil)
-    }
-
-    @Test func whilePresentingOnlyTheMenuOffers() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        rig.hide = .hiddenWhilePresenting
-        let (feed, _) = Self.feed(rig)
-        rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        #expect(feed.notice == nil)
-        #expect(feed.choice(dictationIdle: true, hideState: .hiddenWhilePresenting) == .dictation)
-        let menu = StatusItemController.Content.make(
-            StatusItemController.Dictation(),
-            meeting: StatusItemController.Meeting(offerAppName: rig.coordinator.offer?.name))
-        #expect(menu.offerTitle == "Record Zoom call")
-    }
-
-    // MARK: Notices route to the coordinator
-
-    @Test func recordOnTheOfferStartsTheMeeting() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
-        rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        #expect(feed.notice == .offer(appName: "Zoom"))
-        feed.perform(.record)
-        #expect(feed.notice == nil)
-        #expect(await eventually { rig.coordinator.currentMeetingID != nil })
-        let id = try #require(rig.coordinator.currentMeetingID)
-        #expect(try await rig.meeting(id)?.sourceApp == "Zoom")
-        await rig.coordinator.stop(reason: .owner)
-        _ = await rig.until { rig.coordinator.postPass.isIdle }
-    }
-
-    @Test func notNowAndAnEndedCallTakeTheOfferAway() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
-        rig.coordinator.callActivityChanged(MeetingRig.zoom())
-        feed.perform(.notNow)
-        #expect(feed.notice == nil)
-        #expect(await eventually { rig.coordinator.offer == nil })
-
-        let other = try await MeetingRig()
-        defer { other.remove() }
-        let (otherFeed, _) = Self.feed(other)
-        other.coordinator.callActivityChanged(MeetingRig.zoom())
-        #expect(otherFeed.notice == .offer(appName: "Zoom"))
-        other.coordinator.callActivityChanged(.idle)
-        #expect(await eventually { otherFeed.notice == nil })
     }
 
     // MARK: One surface each (#116, #192)
 
-    /// Every meeting notice shows on exactly one surface: the call offer on the bar, the rest as toasts.
-    @Test func eachMeetingNoticeShowsOnExactlyOneSurface() async throws {
+    /// Every meeting notice shows on exactly one surface: one toast.
+    @Test func eachMeetingNoticeIsOneToast() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
+        let feed = Self.feed(rig)
         let notices: [MeetingNotice] = [
             .offer(appName: "Zoom"), .stopped(.callEnded, nobodySpoke: false),
             .stopped(.calendarEnded, nobodySpoke: false), .stopped(.silence, nobodySpoke: false),
@@ -296,22 +205,21 @@ import Testing
             .diskTooLow, .microphoneUnavailable, .presentingHint(chord: nil),
         ]
         for notice in notices {
-            feed.perform(.notNow)
             let toasts = rig.toasts.count
             rig.coordinator.notify(notice)
-            if case .offer = notice {
-                #expect(feed.notice == notice)
-                #expect(rig.toasts.count == toasts)
-            } else {
-                #expect(feed.notice == nil, "\(notice) reached the bar")
-                #expect(rig.toasts.count == toasts + 1, "\(notice) posted no toast")
-                #expect(rig.toasts.last?.key == MeetingToasts.key(for: notice))
-                #expect(rig.toasts.last?.title == MeetingToasts.title(notice))
-                #expect(rig.toasts.last?.tier == .p1)
-                let buttons = [rig.toasts.last?.primary?.title, rig.toasts.last?.secondary?.title].compactMap { $0 }
-                #expect(buttons == notice.actions.map(\.rawValue))
-            }
+            #expect(rig.toasts.count == toasts + 1, "\(notice) posted no toast")
+            #expect(rig.toasts.last?.key == MeetingToasts.key(for: notice))
+            #expect(rig.toasts.last?.title == notice.message)
+            #expect(rig.toasts.last?.tier == .p1)
+            let buttons = [rig.toasts.last?.primary?.title, rig.toasts.last?.secondary?.title].compactMap { $0 }
+            #expect(buttons == notice.actions.map(\.rawValue))
+            // Only the offer has its own spoken sentence; the rest are read as written.
+            let isOffer = if case .offer = notice { true } else { false }
+            #expect((rig.toasts.last?.announcement != nil) == isOffer)
+            #expect(feed.choice(dictationIdle: true, hideState: .shown) == .dictation, "\(notice) reached the bar")
         }
+        #expect(Set(notices.map(MeetingToasts.key(for:))).count == 10, "one key per kind of notice")
+        #expect(rig.announcements.isEmpty, "the notice center announces toasts, not the meeting announcer")
     }
 
     /// The notice center queues meeting toasts (#192): the consent reminder keeps its full 6 s and the presenting
@@ -336,29 +244,10 @@ import Testing
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
-    @Test func aDictationStopsTheOffersTimeAndItGetsItsFullTimeAfter() async throws {
-        let rig = try await MeetingRig()
-        defer { rig.remove() }
-        let (feed, clock) = Self.feed(rig)
-        feed.show(.offer(appName: "Zoom"))
-        #expect(await eventually { clock.sleepers == 1 })
-        feed.setNoticeVisible(false)
-        clock.advance(by: .seconds(30))
-        #expect(feed.notice == .offer(appName: "Zoom"))
-        feed.setNoticeVisible(true)
-        #expect(await eventually { clock.sleepers == 1 })
-        clock.advance(by: .seconds(19))
-        #expect(feed.notice == .offer(appName: "Zoom"))
-        clock.advance(by: .seconds(1))
-        #expect(await eventually { feed.notice == nil })
-    }
-
     @Test func copyMessageOnTheReminderFillsThePasteboard() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
-        let (feed, _) = Self.feed(rig)
         await rig.coordinator.start(source: .manual)
-        #expect(feed.notice == nil)
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(
             await eventually { rig.pasteboard.string(forType: .string) == MeetingNotice.consentMessage })

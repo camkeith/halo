@@ -94,6 +94,10 @@ import Testing
         #expect(s1.detail.hasPrefix("Apache-2.0 with an additional naming term. S1-mini by Superwhisper"))
         #expect(
             AboutPaneBuilder.creditDetail(license: "MIT", attribution: "Model by someone.") == "MIT. Model by someone.")
+        // An added model's attribution names only its publisher, whose name may hold a license's letters.
+        let published = "Published by mit-han-lab on Hugging Face."
+        #expect(AboutPaneBuilder.creditDetail(license: "mit", attribution: published) == "mit. \(published)")
+        #expect(AboutPaneBuilder.creditDetail(license: "", attribution: published) == published)
     }
 
     // MARK: Status copy
@@ -641,12 +645,49 @@ import Testing
         #expect(calls.shortcuts == 1)
     }
 
+    /// add-notes-ai D19: a reset turns Write short titles off, its default.
+    @Test func resetSettingsTurnsShortTitlesOff() async throws {
+        let suite = "SettingsInputsTests.resetTitles.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let titles = TitleSettings(defaults: defaults)
+        titles.set(true)
+        let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
+        history.store = FakeHistoryCounts()
+        await AppDelegate.resetSettings(
+            dictation: DictationSettings(defaults: defaults, globe: { .doNothing }),
+            cleanup: CleanupSettings(defaults: defaults), personalization: PersonalizationSettings(defaults: defaults),
+            history: history, player: nil, shortcuts: {}, titles: titles)
+        #expect(!titles.writesTitles)
+        #expect(!TitleSettings(defaults: defaults).writesTitles)
+    }
+
+    /// add-notes-ai D19: the General rows say what is set, and whether a model is there to write titles.
+    @Test func theTitleRowsShowTheSettingAndAMissingModel() throws {
+        let suite = "SettingsInputsTests.titleRows.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TitleSettings(defaults: defaults)
+        let section = SettingsWindowController.TitlesSection(
+            settings: settings, hasModel: { false }, set: { _ in }, openModels: {})
+        var state = GeneralSettingsViewState(loginItem: .enabled)
+        #expect(!state.writeShortTitles)
+        section.fill(&state)
+        #expect(!state.writeShortTitles)
+        #expect(!state.hasLanguageModel)
+        settings.set(true)
+        section.fill(&state)
+        #expect(state.writeShortTitles)
+    }
+
     /// Privacy and Advanced name the reset the same way and ask the same question, which names the shortcuts.
     @Test func bothResetButtonsShareOneNameAndQuestion() {
         #expect(AdvancedSettingsView.resetTitle == PrivacySettingsViewState.resetSettingsTitle)
         #expect(AdvancedSettingsView.resetTitle == "Reset Settings")
         #expect(AdvancedSettingsView.resetConfirm == PrivacySettingsViewState.resetSettingsConfirm)
-        let words = ["shortcuts", "microphone", "cleanup", "learning", "dictation history", "Ask", "Web search"]
+        let words = [
+            "shortcuts", "microphone", "cleanup", "learning", "dictation history", "Ask", "Web search", "short titles",
+        ]
         for word in words {
             #expect(PrivacySettingsViewState.resetSettingsConfirm.contains(word), "\(word)")
         }

@@ -11,13 +11,34 @@ public struct NoteEdit: Sendable, Equatable {
     public var body: String
     /// Nil keeps unchanged taint and labels new units by author; an empty list claims first-party.
     public var runs: [TaintRun]?
+    /// For Ask's edits, in place of `runs`: the label of what the edit adds.
+    public var added: AgentWords?
 
-    public init(id: String, expectedVersionID: String?, title: String?, body: String, runs: [TaintRun]? = nil) {
+    /// The words an edit by Ask puts into a note that has other text (add-agent-tools D7).
+    public struct AgentWords: Sendable, Equatable {
+        /// `.firstParty` only for words the owner said or approved, such as the new name in the links of a rename.
+        public var label: TaintLabel
+        /// The part of the new body that took the place of one passage, in UTF-16 units: all of it takes the label, also
+        /// letters it shares with that passage, or the higher label the passage had. Nil labels only what the old text
+        /// did not hold.
+        public var range: Range<Int>?
+
+        public init(label: TaintLabel, range: Range<Int>? = nil) {
+            self.label = label
+            self.range = range
+        }
+    }
+
+    public init(
+        id: String, expectedVersionID: String?, title: String?, body: String, runs: [TaintRun]? = nil,
+        added: AgentWords? = nil
+    ) {
         self.id = id
         self.expectedVersionID = expectedVersionID
         self.title = title
         self.body = body
         self.runs = runs
+        self.added = added
     }
 }
 
@@ -81,7 +102,7 @@ extension LocalStore {
     /// Writes every edit as one change set with one Undo (add-notes-editor D15): titles, bodies and their
     /// versions, and each body's index, parsed before the write transaction (D6). Throws `StoreError.conflict`,
     /// writing nothing, when a note is no longer at its expected version, and `titleTaken` as `commitNote` does.
-    /// `messageKey` is a notes key (`renamed-note`, `inserted-template`, `added-block-id`, `linked-mention`,
+    /// `messageKey` is a notes key (`renamed-note`, `edited-note`, `inserted-template`, `added-block-id`, `linked-mention`,
     /// `dictated-to-today`, `restored-version`, `named-version`, `moved-tags-to-text`) with a note subject, or a
     /// library tag key (`tagged-notes`, `untagged-notes`, `renamed-tag`, `deleted-tag`) with a tag subject.
     @discardableResult

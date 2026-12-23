@@ -390,6 +390,8 @@ import Testing
         func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String? {
             nil
         }
+        func removeMeetingMark(id: String) async throws {}
+        func restoreMeetingMark(_ mark: MeetingMark) async throws -> Bool { false }
     }
 
     private final class PlaybackOutput: MeetingAudioOutput {

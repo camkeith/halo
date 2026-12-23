@@ -61,6 +61,7 @@
         /// destructive button measured below 4.5:1 (issue #177).
         @Test(arguments: [
             "settings-models-remove", "settings-models-remove-speech", "settings-models-discard",
+            "settings-models-remove-added",
             "dictations-list-delete", "dictations-detail-delete", "library-delete-immediately",
             "library-alert-empty-trash",
         ])

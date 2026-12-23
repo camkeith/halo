@@ -101,15 +101,21 @@ nonisolated enum AskMemory {
         var memory: AskPrompt.Memory
         var preferences: [String] = []
         var sources: [AskSourceRecord] = []
+        /// The highest label of the preferences, and of the facts, so words from outside mark an answer with tools
+        /// (add-agent-tools D6).
+        var preferenceTaint: TaintLabel = .firstParty
+        var factTaint: TaintLabel = .firstParty
+        var taint: TaintLabel { .highest([preferenceTaint, factTaint]) }
     }
 
     static let factLimit = 5
 
     /// Every wish about answers, and the facts that clearly match the question (D5). No model is called. Only a question
-    /// about the past reads ended versions, and it gets the earlier ones of each memory that matches.
+    /// about the past reads ended versions, and it gets the earlier ones of each memory that matches. `limit` and `tokens`
+    /// are what every answer gets; `find_memories` has its own.
     static func recall(
         for question: String, asked: Date, store: LocalStore, tier: HardwareTier, calendar: Calendar,
-        locale: Locale = .autoupdatingCurrent
+        locale: Locale = .autoupdatingCurrent, limit: Int = factLimit, tokens: Int? = nil
     ) async throws -> Recalled {
         let query = AskQueryTerms.parse(question, now: asked, calendar: calendar)
         let question = MemoryQuestion(question, query: query)
@@ -118,7 +124,7 @@ nonisolated enum AskMemory {
         let wishes = all.filter { $0.kind == .preference && $0.isOpen }
         var recalled = Recalled(
             memory: .init(preferences: wishes.map(\.words), isOnTop: tier == .gigabytes48),
-            preferences: wishes.map(\.id))
+            preferences: wishes.map(\.id), preferenceTaint: .highest(wishes.map(\.taint)))
         // "As of" asks for what the library held then, and the answer may use nothing else.
         guard query.snapshot == nil else { return recalled }
 
@@ -144,8 +150,8 @@ nonisolated enum AskMemory {
             ($0.count, $0.versions[0].recordedAt, $0.versions[0].id)
                 > ($1.count, $1.versions[0].recordedAt, $1.versions[0].id)
         }
-        let room = recalled.memory.isOnTop ? 300 : 100
-        for version in matched.flatMap(\.versions) where recalled.sources.count < factLimit {
+        let room = tokens ?? (recalled.memory.isOnTop ? 300 : 100)
+        for version in matched.flatMap(\.versions) where recalled.sources.count < limit {
             let (who, day) = origin(of: version)
             let origin = "\(who) on \(said(day, locale))"
             var dates = dates(of: version) { said($0, locale) }
@@ -160,6 +166,7 @@ nonisolated enum AskMemory {
             // Counted as the prompt holds them. The best fact always goes in, and one long fact then goes alone.
             let facts = recalled.memory.facts + [fact]
             guard facts.count == 1 || AskPrompt.tokens(AskPrompt.block(facts)) <= room else { continue }
+            recalled.factTaint = .highest([recalled.factTaint, version.taint])
             recalled.memory.facts.append(fact)
             recalled.sources.append(
                 AskSourceRecord(

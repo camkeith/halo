@@ -34,16 +34,17 @@ import Testing
             }
         }
         add(["createNote"], .tool(AgentToolName.createNote.rawValue))
+        // `commitNotes` also writes what `edit_note`, `rename` and `tag_notes` change in notes (`notesTools`).
         add(["commitNotes"], .tool(AgentToolName.addToNote.rawValue))
-        add(["commitNote"], .later(tool: "edit_note", slice: 2))
-        add(["renameFolder", "renameConversation", "renameMeeting"], .later(tool: "rename", slice: 2))
-        add(["fileNotes", "createFolder"], .later(tool: "move_notes", slice: 2))
+        add(["renameFolder"], .tool(AgentToolName.rename.rawValue))
+        add(["fileNotes", "createFolder"], .tool(AgentToolName.moveNotes.rawValue))
         add(
             ["trashNote", "trashMeeting", "trashConversation", "trashDictations"],
-            .later(tool: "move_to_trash", slice: 2))
-        add(["editMeetingSummaryLine"], .later(tool: "change_action_item", slice: 3))
-        add(["createGraphIdentity", "createWorksAt", "confirmGraphAlias"], .later(tool: "save_person", slice: 3))
-        add(["addWord", "addSnippet"], .later(tool: "save_word", slice: 3))
+            .tool(AgentToolName.moveToTrash.rawValue))
+        add(["editMeetingSummaryLine"], .tool(AgentToolName.changeActionItem.rawValue))
+        add(
+            ["createGraphIdentity", "createWorksAt", "confirmGraphAlias"], .tool(AgentToolName.savePerson.rawValue))
+        add(["addWord", "teach", "addSnippet"], .tool(AgentToolName.saveWord.rawValue))
         add(["saveMemory"], .later(tool: "offer_to_remember", slice: 4))
         add(
             [
@@ -58,7 +59,13 @@ import Testing
         add(
             [
                 "applyAskRetention", "applyDictationRetention", "applyMeetingRetention", "runRetention", "expireChats",
-                "setFindsGraphNames", "useSemanticSpace", "setPropertyType",
+                "setFindsGraphNames", "useSemanticSpace", "setPropertyType", "deleteWrittenTitles",
+            ], .exception(.retentionAndSettings))
+        // Which servers Halo talks to and what each tool may do: a model that could change this could let itself out.
+        add(
+            [
+                "addMCPServer", "removeMCPServer", "chooseMCPTool", "chooseAllMCPTools", "resetMCPToolChoices",
+                "updateMCPTools",
             ], .exception(.retentionAndSettings))
         add(
             [
@@ -81,24 +88,27 @@ import Testing
                 "endMemory", "changeMemory", "correctMemory", "setMemoryKind", "forgetMemory", "keepMemories",
                 "unkeepMemories", "eraseRefusedMessage", "memoryForgetQuestion", "answerReplace", "heldDictations",
             ], .exception(.memory))
-        add(["saveNote", "insertNote"], .exception(.editorSave))
+        add(["saveNote", "insertNote", "commitNote"], .exception(.editorSave))
         add(
             [
                 "undoChangeSet", "undoTurn", "undoStep", "undoReplacement", "undoTeachWords", "restoreNote",
                 "restoreMeeting", "restoreConversation", "restoreDictations", "restoreNoteVersion",
                 "restorePersonalization", "restorePreviousTranscript", "restoreReplacements", "restoreGraphIdentity",
-                "setAIEditUndone",
+                "setAIEditUndone", "restoreItemTitle",
+                "restoreMeetingMark",
             ], .exception(.undoAndPutBack))
         add(
             [
-                "deleteFolder", "removeWords", "removeSnippets", "renameOthersSpeaker", "nameMeetingSpeakers",
+                "deleteFolder", "removeWords", "removeSnippets", "renameConversation", "renameMeeting",
+                "renameOthersSpeaker", "nameMeetingSpeakers",
                 "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
                 "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
-                "clearLearned", "clearWritingSigns", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText",
+                "clearLearned", "clearWritingSigns", "teachWords", "addCandidateAsWord", "setCorrectedText",
                 "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
-                "linkMeetingCalendar", "branchConversationWithUndo",
+                "linkMeetingCalendar", "branchConversationWithUndo", "removeItemTitle",
+                "addMeetingMark", "removeMeetingMark",
             ], .notYet)
         add(
             [
@@ -106,14 +116,14 @@ import Testing
                 "addVersion", "appendTurn", "beginReply", "finishReply", "branchConversation", "createConversation",
                 "markInterruptedReplies", "registerAskMeetingInputs", "resetAskIndexedQuotes", "selectVersion",
                 "setReplyEvidence", "stopUnadmittedReply", "updateReplyText", "blobData", "beginStep", "endStep",
-                "registerAskOpenedItem",
+                "closeCard", "registerAskOpenedItem",
                 "saveStep",
                 // Dictation journals and history.
                 "beginDictationJournal", "finishDictationJournal", "historyDictation", "historyPublication",
                 "insertDictation", "markUntranscribed", "retryDictation", "setDictationOutcome", "setDictationText",
                 "dictationAudioCount", "dictationCount", "readFrames", "readSamples", "readSampleBuffer",
                 "readMeetingPlaybackFrames", "writeRecording", "learn", "learnInField", "recordCandidate",
-                "recordUse", "recordSnippetUse", "recordWritingSigns", "removeCorrectionSigns",
+                "recordUse", "recordSnippetUse", "recordWritingSigns", "removeCorrectionSigns", "saveItemTitle",
                 // Meeting capture and processing.
                 "beginMeetingJournal", "finishMeetingJournal", "insertMeeting", "insertLiveSegments", "replaceSegments",
                 "addSpan", "commitFinalTranscript", "markFinalDone", "markFinalFailed", "setMeetingState",
@@ -123,6 +133,9 @@ import Testing
             ], .notOwnersCommand)
         return all
     }()
+
+    /// The tools that write notes with `commitNotes`, as `add_to_note` does.
+    static let notesTools: Set<String> = [AgentToolName.editNote.rawValue, AgentToolName.tagNotes.rawValue]
 
     @Test func everyPublicWriterIsDecided() throws {
         let writers = try Self.publicWriters()
@@ -136,9 +149,10 @@ import Testing
     @Test func everyToolOfThisBuildWritesThroughADecidedWriter() {
         let tools = Set(Self.decisions.values.compactMap { if case .tool(let name) = $0 { name } else { nil } })
         let writing = Set(AgentToolName.allCases.filter(\.changes).map(\.rawValue))
-        #expect(tools == writing)
+        #expect(tools.union(Self.notesTools) == writing && tools.isDisjoint(with: Self.notesTools))
+        // `offer_to_remember` offers a card and writes nothing; Save is the owner's.
         let later = Set(Self.decisions.values.compactMap { if case .later(let name, _) = $0 { name } else { nil } })
-        #expect(later.isDisjoint(with: AgentToolName.allCases.map(\.rawValue)), "a later tool shipped: move it up")
+        #expect(later == [AgentToolName.offerToRemember.rawValue])
     }
 
     /// The scan proves itself on a writer reached only through a private helper, and on a reader.

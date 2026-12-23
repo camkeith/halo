@@ -27,6 +27,8 @@ public struct AgentRun: Equatable, Sendable {
     /// All results of one run together.
     public static let resultTokens = 4_000
     public static let maximumChangedItems = 5
+    /// Cards that may wait for the owner in one reply, one per tool at most (D6).
+    public static let maximumCards = 3
     static let leftOut = "(left out to save room)"
 
     /// Whether the run has read text that the owner did not write. It never clears.
@@ -36,6 +38,7 @@ public struct AgentRun: Equatable, Sendable {
     private var finished: [LLMToolCall: String] = [:]
     private var round = 0
     private var wrongCalls = 0
+    private var cards: Set<AgentToolName> = []
 
     /// - Parameters:
     ///   - passages: the sources in the prompt, in the order of their numbers, which start at 1.
@@ -63,6 +66,22 @@ public struct AgentRun: Equatable, Sendable {
         sources.append(source)
         return (sources.count, true)
     }
+
+    // MARK: Cards
+
+    /// How many calls of this reply wait for the owner (D6).
+    public var cardCount: Int { cards.count }
+
+    /// Whether a card of this tool already waits, so a second one is refused.
+    public func hasCard(for tool: AgentToolName) -> Bool { cards.contains(tool) }
+
+    /// What this answer created itself. Changing it later in the same answer needs no name from the owner.
+    public private(set) var created: Set<AgentItem> = []
+
+    public mutating func didCreate(_ item: AgentItem) { created.insert(item) }
+
+    /// Records a card that now waits for the owner.
+    public mutating func opened(card tool: AgentToolName) { cards.insert(tool) }
 
     // MARK: Reading
 
@@ -102,18 +121,19 @@ public struct AgentRun: Equatable, Sendable {
         finished[call]
     }
 
-    /// Adds the answer to one call. `call` is nil for one that the service could not read.
+    /// Adds the answer to one call, without the characters that nobody sees (task 1.15a). `call` is nil for one that
+    /// the service could not read.
     public mutating func answer(_ call: LLMToolCall?, _ result: Result<String, AgentCallError>) {
         let text: String
         switch result {
         case .success(let value):
             wrongCalls = 0
             let limit = call?.name == AgentToolName.searchLibrary.rawValue ? Self.searchTokens : Self.pageTokens
-            text = String(value.prefix(Int(Double(limit) * AskPrompt.charactersPerToken)))
+            text = String(AskPrompt.seen(value).prefix(Int(Double(limit) * AskPrompt.charactersPerToken)))
             if let call, finished[call] == nil { finished[call] = text }
         case .failure(let error):
             wrongCalls += 1
-            text = "Error: " + error.message
+            text = "Error: " + AskPrompt.seen(error.message)
         }
         exchange.append(LLMMessage(role: .tool, content: text))
     }

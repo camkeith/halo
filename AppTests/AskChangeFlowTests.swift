@@ -64,11 +64,11 @@ import Testing
         var spoken: [String] = []
         let session = AskSession(store: store, runner: runner(store), announceCopy: { spoken.append($0) })
         var undone: [String] = []
-        session.undoStep = { id, _ in
+        session.undoStep = { id in
             undone.append(id)
             return try await store.undoStep(id: id, at: .now)
         }
-        session.openNote = { _ in }
+        session.openItem = { _ in }
         let watch = Task { await session.watchChat(chat) }
         defer { watch.cancel() }
         try await waitUntil { session.transcript?.replies[version]?.changes.count == 2 }
@@ -93,7 +93,7 @@ import Testing
         let (chat, version, _) = try await answerWithTwoNotes(store)
         let session = AskSession(store: store, runner: runner(store), announceCopy: { _ in })
         let refused = try #require(try await store.askChanges(replyID: replyID(store, chat, version)).first?.id)
-        session.undoStep = { id, _ in
+        session.undoStep = { id in
             if id == refused { throw StoreError.conflict }
             return try await store.undoStep(id: id, at: .now)
         }
@@ -116,7 +116,7 @@ import Testing
         let (chat, version, _) = try await answerWithTwoNotes(store)
         let session = AskSession(store: store, runner: runner(store), announceCopy: { _ in })
         let kept = try #require(try await store.askChanges(replyID: replyID(store, chat, version)).first?.id)
-        session.undoStep = { id, _ in
+        session.undoStep = { id in
             [UndoResult(changeSetID: id, state: .available, keptFields: ["body"], recordedChangeSetID: nil)]
         }
         let watch = Task { await session.watchChat(chat) }
@@ -154,7 +154,7 @@ import Testing
         let store = fixture.store
         let (chat, version, notes) = try await answerWithTwoNotes(store)
         let session = AskSession(store: store, runner: runner(store), announceCopy: { _ in })
-        session.undoStep = { id, _ in try await store.undoStep(id: id, at: .now) }
+        session.undoStep = { id in try await store.undoStep(id: id, at: .now) }
         var asked: [Int] = []
         var answer = AskSession.RetryChoice.cancel
         session.confirmRetry = { count in
@@ -197,6 +197,69 @@ import Testing
         await session.retryAsking(version)
         #expect(!asked)
         try await waitUntil { session.transcript?.thread.selectedPath().first?.ordinal == 2 }
+    }
+
+    // MARK: Waiting cards (2.4)
+
+    /// Do It goes to the writer once, says what came of it, and a card that found its item changed closes.
+    @Test func doItAndNotNowAnswerACardOnce() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chat, version, notes) = try await answerWithTwoNotes(store)
+        let reply = try await replyID(store, chat, version)
+        var cards: [String] = []
+        for note in notes {
+            let change = AgentChange.trash([.init(kind: "note", id: note)])
+            let step = AskStepWrite(replyID: reply, tool: change.tool.rawValue)
+            let proposal = AgentProposal(
+                change: change, since: try await store.journalPosition(), hasReadOutsideText: true)
+            try await store.saveStep(
+                step, state: .proposed, itemKind: "note", itemID: note, arguments: try proposal.encoded(),
+                at: Date.now.addingTimeInterval(60))
+            cards.append(step.id)
+        }
+        var spoken: [String] = []
+        let session = AskSession(store: store, runner: runner(store), announceCopy: { spoken.append($0) })
+        var pressed: [String] = []
+        var answer = AgentWriter.Answer.notDone("A note with that name exists already.")
+        session.doIt = { id in
+            pressed.append(id)
+            return answer
+        }
+        var isOn = true
+        session.changesLibrary = { isOn }
+        let watch = Task { await session.watchChat(chat) }
+        defer { watch.cancel() }
+        try await waitUntil { session.transcript?.replies[version]?.changes.count == 4 }
+        let shown = try #require(session.transcript?.thread.version(id: version))
+        func card(_ id: String) -> AskChangeCard? { session.changeCards(for: shown).cards.first { $0.id == id } }
+        // The cards are newer than the window, so they are spoken once.
+        try await waitUntil { spoken.count == 2 }
+        #expect(spoken.first == "Halo wants to move First to Trash")
+        #expect(card(cards[0])?.actions == [.doIt, .notNow])
+        // While Let Ask change your library is off only Not Now is left.
+        isOn = false
+        #expect(card(cards[0])?.actions == [.notNow] && card(cards[0])?.status == AskChangeCard.changesOffText)
+        isOn = true
+
+        await session.performChange(.card(cards[0], .doIt), for: shown)
+        #expect(pressed == [cards[0]] && card(cards[0])?.problem == "A note with that name exists already.")
+        #expect(card(cards[0])?.isBusy == false && card(cards[0])?.actions == [.doIt, .notNow])
+        answer = .done
+        await session.performChange(.card(cards[0], .doIt), for: shown)
+        #expect(pressed.count == 2 && card(cards[0])?.problem == nil && spoken.last == "Done.")
+
+        await session.performChange(.card(cards[1], .notNow), for: shown)
+        #expect(spoken.last == "Not done." && pressed.count == 2)
+        #expect(try await store.askStep(id: cards[1])?.state == .declined)
+        try await waitUntil { card(cards[1])?.state == .declined }
+        #expect(card(cards[1])?.sentence == "Halo wanted to move Second to Trash")
+        // A closed card has no Do It, also when the press came from an older drawing.
+        await session.performChange(.card(cards[1], .doIt), for: shown)
+        #expect(pressed.count == 2)
+        // A card that waits is no change to undo before Retry.
+        #expect(!AskChangeList.offersUndoAll(session.changeCards(for: shown).cards.filter { cards.contains($0.id) }))
     }
 
     // MARK: Support

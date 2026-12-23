@@ -43,6 +43,10 @@ import Testing
         "v44-agent-memory",
         "v46-meeting-speakers",
         "v47-ask-steps",
+        "v49-mcp-servers",
+        "v50-item-titles",
+        "v51-ask-cards",
+        "v52-meeting-marks",
         "v53-writing-signs",
     ]
     private let timingColumns = [

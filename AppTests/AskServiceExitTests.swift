@@ -477,7 +477,7 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 
-    actor FileCheckFailure: AskStreamingService {
+    actor FileCheckFailure {
         private(set) var requests: [ModelSpec.ID] = []
 
         func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
@@ -534,3 +534,6 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 }
+
+/// Apart from the actor, for the reason `AskRememberTests.Model` gives.
+extension AskServiceExitTests.FileCheckFailure: AskStreamingService {}

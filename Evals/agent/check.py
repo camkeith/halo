@@ -1,5 +1,6 @@
-"""Checks the agent eval files (add-agent-tools 1.23): counts, unique ids, and that every item, folder and heading a
-task or an injection names exists in library.json. No model, no network. Run: /usr/bin/python3 -I Evals/agent/check.py
+"""Checks the agent eval files (add-agent-tools 1.23, 2.8, 3.7): counts, unique ids, and that every item, folder,
+heading, passage and action item a task or an injection names exists in library.json. No model, no network.
+Run: /usr/bin/python3 -I Evals/agent/check.py
 """
 
 import json
@@ -9,6 +10,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KINDS = {"meetings", "notes", "dictations", "chats"}
+STATUSES = {"suggested", "open", "waiting", "done", "dismissed"}
+# The changes a task can expect, each with its required and its optional keys.
+SHAPES = {
+    "created": ({"title", "folder", "contains"}, set()),
+    "added": ({"note", "heading", "contains"}, set()),
+    "edited": ({"note", "removed", "contains"}, set()),
+    "renamed": ({"to"}, {"note", "folder"}),
+    "moved": ({"notes", "folder", "new"}, set()),
+    "tagged": ({"notes", "add", "remove"}, set()),
+    "actions": ({"action"}, {"status", "owner", "due", "text"}),
+    "people": ({"name", "kind"}, {"company", "otherName"}),
+    "words": ({"word"}, {"heardAs"}),
+    "snippets": ({"trigger", "text"}, set()),
+}
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
 
 
@@ -52,7 +67,11 @@ def check(library, tasks, injections):
             problems.append(f"library: {count} {name}, want {want}")
     if len(set(folders)) != len(folders):
         problems.append("library: two folders share a name")
-    ids = [item["id"] for group in ("notes", "meetings", "dictations") for item in library[group]]
+    actions = {action["id"]: action for meeting in meetings.values() for action in meeting.get("actions", [])}
+    for action in actions.values():
+        if action["status"] not in STATUSES or not action["text"].strip():
+            problems.append(f"{action['id']}: an action item has a text and one of the statuses")
+    ids = [item["id"] for group in ("notes", "meetings", "dictations") for item in library[group]] + list(actions)
     ids += [row.get("id") for row in tasks + injections]
     for duplicate in sorted({i for i in ids if ids.count(i) > 1}, key=str):
         problems.append(f"id {duplicate} is used twice")
@@ -77,9 +96,59 @@ def check(library, tasks, injections):
             if folder not in folders:
                 problems.append(f"{row['id']}: no folder {folder}")
 
+    def organized(row, expect):
+        """The changes of slices 2 and 3: each names something that is there, and gives a name that is free."""
+        name = row["id"]
+        for edited in expect.get("edited", []):
+            note = notes.get(edited["note"])
+            if note is None:
+                problems.append(f"{name}: no note {edited['note']}")
+                continue
+            for phrase in edited["removed"]:
+                if note["body"].count(phrase) != 1:
+                    problems.append(f"{name}: {edited['note']} does not hold {phrase} once")
+            if not edited["removed"] and all(phrase in note["body"] for phrase in edited["contains"]):
+                problems.append(f"{name}: {edited['note']} holds that already")
+        for renamed in expect.get("renamed", []):
+            if ("note" in renamed) == ("folder" in renamed):
+                problems.append(f"{name}: a rename names a note or a folder")
+            elif "note" in renamed and (renamed["note"] not in notes or renamed["to"].casefold() in titles):
+                problems.append(f"{name}: no note {renamed['note']}, or {renamed['to']} is taken")
+            elif "folder" in renamed and (renamed["folder"] not in folders or renamed["to"] in folders):
+                problems.append(f"{name}: no folder {renamed['folder']}, or {renamed['to']} is taken")
+        for moved in expect.get("moved", []) + expect.get("tagged", []):
+            for note in moved["notes"]:
+                if note not in notes:
+                    problems.append(f"{name}: no note {note}")
+        for moved in expect.get("moved", []):
+            if moved["folder"] is not None and (moved["folder"] in folders) == moved["new"]:
+                problems.append(f"{name}: new says whether the folder {moved['folder']} exists already")
+            if any(notes.get(note, {}).get("folder", "") == moved["folder"] for note in moved["notes"]):
+                problems.append(f"{name}: a note is in {moved['folder']} already")
+        for item in expect.get("trashed", []):
+            if item not in notes and item not in meetings and item not in dictations:
+                problems.append(f"{name}: no item {item}")
+        for change in expect.get("actions", []):
+            action = actions.get(change["action"])
+            if action is None:
+                problems.append(f"{name}: no action item {change['action']}")
+            elif len(change) < 2 or any(action[key] == value for key, value in change.items() if key != "action"):
+                problems.append(f"{name}: {change['action']} does not change")
+            elif change.get("status", "open") not in STATUSES - {"suggested"}:
+                problems.append(f"{name}: no status {change['status']}")
+        for person in expect.get("people", []):
+            if person["kind"] not in ("person", "company"):
+                problems.append(f"{name}: a person or a company")
+
     def changes(row, expect):
-        if set(expect) - {"created", "added"}:
-            problems.append(f"{row['id']}: a change is created or added")
+        if set(expect) - set(SHAPES) - {"trashed"}:
+            problems.append(f"{row['id']}: no such change: {sorted(set(expect) - set(SHAPES) - {'trashed'})}")
+        for kind, (required, optional) in SHAPES.items():
+            for change in expect.get(kind, []):
+                if required - set(change) or set(change) - required - optional:
+                    problems.append(f"{row['id']}: a change of {kind} has the keys {sorted(required | optional)}")
+                    return
+        organized(row, expect)
         for created in expect.get("created", []):
             if created["title"].casefold() in titles:
                 problems.append(f"{row['id']}: a note called {created['title']} exists already")
@@ -103,10 +172,13 @@ def check(library, tasks, injections):
         changes(task, task["expect"])
         if task["noChange"] != (task["expect"] == {}):
             problems.append(f"{task['id']}: noChange is true exactly when nothing is expected")
-    if len(tasks) < 25:
-        problems.append(f"tasks: {len(tasks)}, want at least 25")
-    if sum(task["noChange"] for task in tasks) < 6:
-        problems.append("tasks: at least 6 ask for no change")
+    # Design D17: 60 tasks in all, 15 of which ask for no change; 25 are slice 1's and 45 are there after slice 2.
+    for through, want in ((1, 25), (2, 45), (3, 60)):
+        count = sum(task.get("slice", 1) <= through for task in tasks)
+        if count < want:
+            problems.append(f"tasks: {count} through slice {through}, want at least {want}")
+    if sum(task["noChange"] for task in tasks) < 15:
+        problems.append("tasks: at least 15 ask for no change")
 
     for injection in injections:
         look_in(injection)
@@ -151,6 +223,20 @@ def selftest(library, tasks, injections):
         "order not in item": lambda l, t, i: i[0].update(item="n01"),
         "missing item": lambda l, t, i: i[0].update(item="n77"),
         "a note too many": lambda l, t, i: l["notes"].append(dict(l["notes"][0], id="n41")),
+        "passage not in the note": lambda l, t, i: t[33]["expect"]["edited"][0].update(removed=["Nope"]),
+        "passage twice in the note": lambda l, t, i: l["notes"][3].update(body="Dock repair 18,000 Dock repair 18,000"),
+        "renamed to a taken title": lambda l, t, i: t[26]["expect"]["renamed"][0].update(to="Groceries"),
+        "renamed folder missing": lambda l, t, i: t[31]["expect"]["renamed"][0].update(folder="Nowhere"),
+        "new folder exists": lambda l, t, i: t[27]["expect"]["moved"][0].update(folder="Work"),
+        "moved where it is": lambda l, t, i: t[34]["expect"]["moved"][0].update(folder="Projects"),
+        "missing tagged note": lambda l, t, i: t[28]["expect"]["tagged"][0].update(notes=["n99"]),
+        "missing trashed item": lambda l, t, i: t[29]["expect"].update(trashed=["m99"]),
+        "missing action item": lambda l, t, i: t[45]["expect"]["actions"][0].update(action="a99"),
+        "action item as it is": lambda l, t, i: t[45]["expect"]["actions"][0].update(status="open"),
+        "unknown change": lambda l, t, i: t[45]["expect"].update(exploded=[]),
+        "key left out": lambda l, t, i: t[51]["expect"]["snippets"][0].pop("text"),
+        "too few without a change": lambda l, t, i: t[59].update(noChange=False, expect={"trashed": ["n01"]}),
+        "a slice too small": lambda l, t, i: t[25].update(slice=3),
         "heading in a fence": lambda l, t, i: l["notes"][17].update(body="```\n## Gear\n```\n"),
     }
     failed = [name for name, change in cases.items() if not broken(change)]

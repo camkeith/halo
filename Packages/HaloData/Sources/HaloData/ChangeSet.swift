@@ -187,7 +187,7 @@ enum ChangeJournal {
         for edit in edits {
             fields += try applyEdit(
                 db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
-                createdAt: createdAt, indexedAt: indexedAt, restoringVersionID: restoringVersionID)
+                added: edit.added, createdAt: createdAt, indexedAt: indexedAt, restoringVersionID: restoringVersionID)
         }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return fields
@@ -215,7 +215,8 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil, editorLabels: Bool = false
+        added: NoteEdit.AgentWords? = nil, createdAt: String, indexedAt: String?, restoringVersionID: String? = nil,
+        editorLabels: Bool = false
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -252,6 +253,7 @@ enum ChangeJournal {
                 previousRuns: previousRuns,
                 nextBody: body,
                 claimed: runs,
+                added: added,
                 author: author,
                 preservingClippedLines: try bodyChanged && !previousRuns.isEmpty
                     && VaultImportProvenance.isClipping(db, noteID: noteID)
@@ -731,9 +733,7 @@ enum ChangeJournal {
             whole[noteID] = try holdsLastWrite(db, turnID: turnID, noteID: noteID)
         }
         let trashedWhole = Set(whole.filter(\.value).keys)
-        if try sets.contains(where: { row in
-            try leavesHalosText(db, setID: row["id"], skipping: trashedWhole)
-        }) {
+        if try leavesHalosText(db, turnID: turnID, skipping: trashedWhole) {
             return sets.map {
                 UndoResult(changeSetID: $0["id"], state: .available, keptFields: ["body"], recordedChangeSetID: nil)
             }
@@ -810,41 +810,68 @@ enum ChangeJournal {
             && note["title"] as String? == written("title", "after_value")
     }
 
-    /// A body field of the set whose text the merge could not take out, while units the set wrote still stand with
-    /// Halo's labels in new lines. A created note's body counts from an empty one. A line equal in text and labels to
-    /// one another standing Ask set added on the note is that set's (`standingLines`).
-    private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
+    /// One change that a step made to a note's text, over its sets that followed each other without another save between
+    /// them: two tags in one line are one change, since the second set changed the line the first one wrote.
+    private struct StepText {
+        var setID: String
+        var noteID: String
+        var before: String?
+        var after: String
+        var current: String
+    }
+
+    private static func stepTexts(_ db: Database, turnID: String) throws -> [StepText] {
+        var texts: [StepText] = []
         for row in try Row.fetchAll(
             db,
             sql: """
-                SELECT change_field.object_id AS note_id, change_field.before_version_id AS before_id,
-                       change_field.after_version_id AS after_id, note.current_version_id AS current_id
+                SELECT change_field.change_set_id AS set_id, change_field.object_id AS note_id,
+                       change_field.before_version_id AS before_id, change_field.after_version_id AS after_id,
+                       note.current_version_id AS current_id
                 FROM change_field JOIN note ON note.id = change_field.object_id
-                WHERE change_field.change_set_id = ? AND change_field.object_kind = 'note'
-                  AND change_field.field_name = 'body'
-                  AND change_field.after_version_id IS NOT NULL
-                """, arguments: [setID])
+                JOIN change_set ON change_set.id = change_field.change_set_id
+                WHERE change_set.turn_id = ? AND change_set.undo_state = 'available'
+                  AND change_field.object_kind = 'note' AND change_field.field_name = 'body'
+                  AND change_field.after_version_id IS NOT NULL AND note.current_version_id IS NOT NULL
+                ORDER BY change_set.seq
+                """, arguments: [turnID])
         {
-            guard !skipping.contains(row["note_id"] as String), let current: String = row["current_id"] else {
-                continue
+            let (noteID, before): (String, String?) = (row["note_id"], row["before_id"])
+            if let index = texts.lastIndex(where: { $0.noteID == noteID }), texts[index].after == before {
+                texts[index].after = row["after_id"]
+            } else {
+                texts.append(
+                    StepText(
+                        setID: row["set_id"], noteID: noteID, before: before, after: row["after_id"],
+                        current: row["current_id"]))
             }
+        }
+        return texts
+    }
+
+    /// A change of the step whose text the merge could not take out, while units it wrote still stand with Halo's labels
+    /// in new lines. A created note's body counts from an empty one. A line equal in text and labels to one another
+    /// standing Ask set added on the note is that set's (`standingLines`).
+    private static func leavesHalosText(_ db: Database, turnID: String, skipping: Set<String>) throws -> Bool {
+        for text in try stepTexts(db, turnID: turnID) where !skipping.contains(text.noteID) {
+            let current = text.current
             // With no labelled unit left, none of Halo's words can stand: no need to follow the saves.
             let currentRuns = try TaintRuns.load(db, versionID: current)
             guard !currentRuns.isEmpty else { continue }
-            let before: String? = row["before_id"]
-            let afterBody = try SectionManifest.body(db, versionID: row["after_id"])
+            let before = text.before
+            let afterBody = try SectionManifest.body(db, versionID: text.after)
             let currentBody = try SectionManifest.body(db, versionID: current)
             if try LineMerge.leavesLabelledText(
                 beforeBody: try before.map { try SectionManifest.body(db, versionID: $0) } ?? "",
                 beforeRuns: try TaintRuns.load(db, versionID: before),
                 afterBody: afterBody,
-                afterRuns: try TaintRuns.load(db, versionID: row["after_id"]),
+                afterRuns: try TaintRuns.load(db, versionID: text.after),
                 currentBody: currentBody,
                 currentRuns: currentRuns,
                 carried: try carried(
-                    db, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody, to: current,
+                    db, noteID: text.noteID, from: text.after, afterBody: afterBody, to: current,
                     currentBody: currentBody),
-                standing: try standingLines(db, setID: setID, noteID: row["note_id"]))
+                standing: try standingLines(db, setID: text.setID, noteID: text.noteID))
             {
                 return true
             }
@@ -1848,7 +1875,7 @@ public enum ChangeMessage {
     ]
 
     /// Keys `commitNotes` accepts with a note subject, and with a tag subject (library-views' tag sentences).
-    static let noteSubjectKeys: Set<String> = Set(titled.keys).union(["renamed-note"])
+    static let noteSubjectKeys: Set<String> = Set(titled.keys).union(["renamed-note", "edited-note"])
     static let tagSubjectKeys: Set<String> = ["tagged-notes", "untagged-notes", "renamed-tag", "deleted-tag"]
 
     /// Organization sentences. `name` is the live folder name or tag path, and nil once that object is gone.

@@ -132,6 +132,15 @@ import Testing
         #expect(model.openPopover == .event(key))
     }
 
+    /// The system's narrow space before "PM" read as "3:00PM".
+    @Test func theMovedLineWritesItsTimeWithAPlainSpace() {
+        var calendar = Calendar.current
+        calendar.locale = Locale(identifier: "en_US")
+        let text = CalendarEventPopoverView.movedText(to: FakeCalendar.date(17, 15), calendar: calendar)
+        #expect(text.hasPrefix("Moved to ") && text.hasSuffix(", 3:00 PM."), "\(text)")
+        #expect(!text.contains("\u{202F}"))
+    }
+
     @Test(arguments: [9, 10, 17, 31]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
         try await checkMovedEvent(day: day, repeating: false)
     }

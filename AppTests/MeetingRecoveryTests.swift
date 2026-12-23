@@ -93,7 +93,6 @@ import Testing
         #expect(MeetingNotice.recovered(count: 2).message == "Recovered 2 meetings.")
         #expect(MeetingNotice.recovered(count: 1).actions == [.open])
         // A toast (#116) whose Open carries the recovered meeting.
-        #expect(rig.barNotices.isEmpty)
         #expect(rig.toasts.last?.title == "Recovered 1 meeting.")
         #expect(await rig.choose(.open, on: "meeting.recovered"))
         #expect(rig.opened == [id])

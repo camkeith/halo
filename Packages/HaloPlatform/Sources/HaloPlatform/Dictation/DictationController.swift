@@ -291,8 +291,9 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The session being presented is a voice command (add-voice-commands D14).
     public private(set) var isCommand = false
 
-    /// The latest session that became a command, so what follows a settled session can tell it from a dictation.
-    @ObservationIgnored public private(set) var lastCommandID: UUID?
+    /// Every session that became a command since Halo started, so what follows a settled session can tell it from a
+    /// dictation. A newer command can begin before an older one settles, so the latest alone is not enough.
+    @ObservationIgnored public private(set) var commandIDs: Set<UUID> = []
 
     /// A hold became a voice command, while its keys are still down; the app reads what the command is about here.
     @ObservationIgnored public var onCommandBegan: (@MainActor (UUID) -> Void)?
@@ -468,6 +469,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored public var onDialKey: (@MainActor (DialKey) -> Void)?
     /// The key-down event of the session the next `beginSession` effect creates.
     @ObservationIgnored private var pendingKeyMachTime: UInt64?
+    /// The latest key-down: when it was handled, and its event's own time.
+    @ObservationIgnored private var press: (handled: Duration, ticks: UInt64)?
     /// The app a menu start targets.
     @ObservationIgnored private var pendingFrontmost: FrontmostApp?
     /// Halo's own field read at the key-down's `startCapture`, for the `beginSession` that follows it (add-ask D13).
@@ -733,6 +736,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         case .openToday: break  // the App opens today's note (add-notes-editor D16)
         case .quickAsk: break  // registered and handled by `QuickAskShortcut` (add-ask D12)
+        case .markMoment: break  // registered and handled by `MarkMomentShortcut` (add-notch-meetings D14)
         }
     }
 
@@ -874,8 +878,10 @@ public struct InputEnvironment: Sendable, Equatable {
         mapper.voiceOverRunning = voiceOverRunning()
         mapper.commandsEnabled = settings.commands
         let machTime = event.machTime ?? mach_absolute_time()
-        // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4).
-        for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
+        // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4). Not before the
+        // command key: its event says what was held when it went down, and on a stalled main thread the hold may have
+        // ended since. The events after it and the 250 ms check end that hold (add-voice-commands D1).
+        if !mapper.joinsCommand(event) { releaseKeys(at: machTime, before: event) }
         switch mapper.map(event) {
         case .none:
             break
@@ -885,7 +891,7 @@ public struct InputEnvironment: Sendable, Equatable {
             pendingKeyMachTime = nil
             if case .keyDown(let time, _) = input, mapper.commandHeld { feed(.commandJoined(at: time)) }
         case .reconcile:
-            reconcile()
+            releaseKeys(at: machTime, before: event)
         }
         updateKeyTap()
     }
@@ -906,10 +912,19 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
-    /// Releases what `currentFlags()` no longer reports held.
+    /// The 250 ms check while a hold listens.
     private func reconcile() {
-        for input in mapper.reconcile(flags: source.currentFlags(), at: mach_absolute_time()) { feed(input) }
+        releaseKeys(at: mach_absolute_time())
         updateKeyTap()
+    }
+
+    /// Releases what `currentFlags()` no longer reports held. Not while a modifier press waits behind `event` on a
+    /// stalled main thread: it may be the command key of a hold that has ended since, and the waiting events say what
+    /// was held when (add-voice-commands D1). The last of them and the 250 ms check look again.
+    private func releaseKeys(at machTime: UInt64, before event: KeyEvent? = nil) {
+        let flags = source.currentFlags()
+        guard source.workAdmission?.hasPending(behind: event) != true else { return }
+        for input in mapper.reconcile(flags: flags, at: machTime) { feed(input) }
     }
 
     /// The key tap exists only while the dictation key or the chord is held (D3), or while the notch dial is pinned
@@ -931,10 +946,26 @@ public struct InputEnvironment: Sendable, Equatable {
             let next = inputQueue.removeFirst()
             machine.configuration.keyBehavior = settings.keyBehavior
             machine.configuration.fnSpace = settings.keySpace
-            for effect in machine.handle(next, at: clock.now) { perform(effect) }
+            for effect in machine.handle(next, at: time(of: next)) { perform(effect) }
         }
         feeding = false
         afterTransition()
+    }
+
+    /// When the machine takes an input to have come: as it is handled, since that is how long the microphone was open.
+    /// Only the command key counts from the key-down by the two events' own times. A stalled main thread handles it
+    /// late, and words meant as a command must never be typed (add-voice-commands D1).
+    private func time(of input: MachineInput) -> Duration {
+        switch input {
+        case .keyDown(let ticks, _):
+            press = (clock.now, ticks)
+        case .commandJoined(let ticks):
+            guard let press else { break }
+            let elapsed = ticks > press.ticks ? ticks - press.ticks : 0
+            return press.handled + .nanoseconds(timebase.nanoseconds(elapsed))
+        default: break
+        }
+        return clock.now
     }
 
     private func perform(_ effect: MachineEffect) {
@@ -1152,7 +1183,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func beginCommand(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
         session.isCommand = true
-        lastCommandID = session.id
+        commandIDs.insert(session.id)
         historyEnded(session, keepingAudio: false)
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()

@@ -74,12 +74,14 @@ struct CalendarDictationClusterView: View {
 
     var body: some View {
         let items = rows.items
+        let timeWidth = CalendarListTime.width(of: items.map(time))
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             if let first = items.first, let last = items.last {
                 Text(
                     "\(items.count) dictations, \(CalendarTimeText.range(first.start, last.start, calendar: rows.calendar))"
                 )
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
             }
             ScrollViewReader { proxy in
@@ -91,9 +93,11 @@ struct CalendarDictationClusterView: View {
                                 open(item.id)
                             } label: {
                                 HStack(spacing: HaloTokens.Spacing.sm) {
-                                    Text(CalendarTimeText.time(item.start, calendar: rows.calendar))
+                                    Text(time(item))
                                         .haloTextStyle(HaloTokens.Typography.monoMeta)
                                         .foregroundStyle(HaloTokens.Color.ink2.color)
+                                        .fixedSize()
+                                        .frame(width: timeWidth, alignment: .leading)
                                     Text(verbatim: String(item.title.prefix(while: { !$0.isNewline })))
                                         .haloTextStyle(HaloTokens.Typography.callout)
                                         .foregroundStyle(HaloTokens.Color.ink.color)
@@ -102,7 +106,7 @@ struct CalendarDictationClusterView: View {
                                 .padding(.horizontal, HaloTokens.Spacing.xs)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frame(height: rowHeight)
-                                .background(selected ? HaloTokens.Color.selection.color : .clear)
+                                .modifier(CalendarRowSelection(isSelected: selected, isFocused: focused == .list))
                                 .modifier(CalendarRowHover(reduceMotion: rows.model.reduceMotion, isSelected: selected))
                                 .contentShape(Rectangle())
                             }
@@ -117,6 +121,7 @@ struct CalendarDictationClusterView: View {
                 .frame(idealHeight: height(for: items.count), maxHeight: height(for: items.count))
                 .focusable(interactions: .edit)
                 .focused($focused, equals: .list)
+                .focusEffectDisabled()
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Dictations")
                 .accessibilityIdentifier("calendar-cluster-list")
@@ -148,6 +153,10 @@ struct CalendarDictationClusterView: View {
         .onChange(of: focused) { _, stop in
             if let stop { rows.stop = stop }
         }
+    }
+
+    private func time(_ item: CalendarHaloItem) -> String {
+        CalendarTimeText.time(item.start, calendar: rows.calendar)
     }
 
     private func height(for count: Int) -> CGFloat { CGFloat(min(8, count)) * rowHeight }

@@ -33,12 +33,16 @@ enum TaintRuns {
     }
 
     /// `claimed == nil` keeps each unchanged unit's label and labels inserted or replaced units by author.
-    /// An empty claimed list is not that default: it claims every unit is first-party.
+    /// An empty claimed list is not that default: it claims every unit is first-party. `added` is Ask's own way to label
+    /// an edit, without a claimed list: its label goes on the inserted units. With a range the edit replaced one passage,
+    /// so no diff has to guess: the text around the range keeps its labels, and the range takes the label, or the higher
+    /// one of the passage it replaced.
     static func stored(
         previousBody: String,
         previousRuns: [TaintRun],
         nextBody: String,
         claimed: [TaintRun]?,
+        added: NoteEdit.AgentWords? = nil,
         author: ChangeAuthor,
         preservingClippedLines: Bool = false
     ) throws -> [TaintRun] {
@@ -47,13 +51,21 @@ enum TaintRuns {
         if let claimed {
             try validate(claimed, count: nextUnits.count, allowFirstParty: true)
         }
+        if let added {
+            guard author == .agent, claimed == nil else { throw StoreError.invalidJournal }
+            if let range = added.range {
+                return try replaced(
+                    previousUnits, labels: labelValues(count: previousUnits.count, runs: previousRuns), by: nextUnits,
+                    at: range, label: added.label)
+            }
+        }
         let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
         let oldIndex =
             try (preservingClippedLines ? anchoredMatch(previous: previousUnits, next: nextUnits) : nil)
             ?? matchedOldIndex(previous: previousUnits, next: nextUnits)
         var nextLabels = Array(repeating: TaintLabel.firstParty, count: nextUnits.count)
         if claimed?.isEmpty != true {
-            let inserted: TaintLabel = author == .owner ? .firstParty : .thirdParty
+            let inserted = added?.label ?? (author == .owner ? .firstParty : .thirdParty)
             for index in nextLabels.indices {
                 if let old = oldIndex[index] {
                     nextLabels[index] = previousLabels[old]
@@ -74,11 +86,25 @@ enum TaintRuns {
                 if rank(nextLabels[index]) < rank(previousLabels[old]) {
                     throw StoreError.invalidJournal
                 }
-            } else if author == .agent && nextLabels[index] == .firstParty {
+            } else if author == .agent, nextLabels[index] == .firstParty, added?.label != .firstParty {
                 throw StoreError.invalidJournal
             }
         }
         return coalesce(nextLabels)
+    }
+
+    /// `next` is `previous` with one passage replaced by `range` of it.
+    private static func replaced(
+        _ previous: [UInt16], labels: [TaintLabel], by next: [UInt16], at range: Range<Int>, label: TaintLabel
+    ) throws -> [TaintRun] {
+        let after = next.count - range.upperBound
+        guard range.upperBound <= next.count, range.lowerBound + after <= previous.count,
+            previous[..<range.lowerBound].elementsEqual(next[..<range.lowerBound]),
+            previous.suffix(after).elementsEqual(next[range.upperBound...])
+        else { throw StoreError.invalidJournal }
+        let highest = labels[range.lowerBound..<(previous.count - after)].reduce(label, maximum)
+        return coalesce(
+            labels[..<range.lowerBound] + Array(repeating: highest, count: range.count) + labels.suffix(after))
     }
 
     /// Sets one span to first-party without a text diff. The caller has already rejected an agent author.

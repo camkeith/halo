@@ -42,13 +42,15 @@ import Testing
         let session = await Self.session(runner)
         let updates = await Self.feed(session, seconds: 13)
         #expect(updates.prefix(12).allSatisfy { $0.confirmed.isEmpty && $0.volatile.isEmpty })
+        #expect(updates.prefix(12).allSatisfy { $0.transcribed.isEmpty })
         let update = try #require(updates.last)
+        #expect(update.transcribed == 0..<11_000)
         #expect(
             update.confirmed == [
                 LiveTranscriptSegment(startMilliseconds: 1_000, endMilliseconds: 2_100, text: "hello everyone")
             ])
         #expect(update.confirmed.allSatisfy { $0.startMilliseconds >= 0 && $0.endMilliseconds <= 11_000 })
-        #expect(update.volatile == "later")
+        #expect(update.volatile == "later" && update.volatileStartMilliseconds == 11_500)
         // The first window has no left context: 11 s center plus 2 s right context.
         #expect(runner.calls.withLock { $0.wordInputs.map(\.count) } == [13 * Self.second])
         let next = await session.append([Float](repeating: 0.5, count: Self.second))
@@ -68,6 +70,22 @@ import Testing
             updates.last?.confirmed == [
                 LiveTranscriptSegment(startMilliseconds: 11_500, endMilliseconds: 12_000, text: "second.")
             ])
+    }
+
+    /// A window that fails leaves a hole: the stretch starts anew behind it, and its tentative words go
+    /// (add-notch-meetings D13).
+    @Test func aFailedWindowIsNotTranscribed() async throws {
+        let runner = FakeRunner(words: { call, _ in
+            if call == 1 { throw SpeechServiceError.sessionNotFound }
+            return [TimedWord(text: "later", startMilliseconds: 11_500, endMilliseconds: 11_900)]
+        })
+        let session = await Self.session(runner)
+        let updates = await Self.feed(session, seconds: 35)
+        #expect(updates[12].transcribed == 0..<11_000 && updates[12].volatile == "later")
+        #expect(updates[22].transcribed == 0..<11_000)
+        #expect(updates[23].transcribed == 22_000..<22_000 && updates[23].volatile.isEmpty)
+        #expect(updates[23].volatileStartMilliseconds == nil)
+        #expect(updates[34].transcribed == 22_000..<33_000)
     }
 
     @Test func decodeInsideTheSlot() async throws {

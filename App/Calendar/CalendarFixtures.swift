@@ -241,12 +241,12 @@
                         && event.fields.start < interval.end && event.fields.end > interval.start
                 }
                 .sorted { $0.fields.start < $1.fields.start }
-                .map { CalendarFixtureRecord(event: $0) }
+                .map { CalendarFixtureRecord(event: $0, backend: self) }
         }
 
         func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {
             deliveredEvents.filter { $0.fields.itemID == itemID }.min { $0.fields.start < $1.fields.start }
-                .map { CalendarFixtureRecord(event: $0) }
+                .map { CalendarFixtureRecord(event: $0, backend: self) }
         }
 
         /// The events as EventKit hands them over on this Mac (`CalendarSnapshotData.delivered`).
@@ -275,10 +275,12 @@
 
     nonisolated final class CalendarFixtureRecord: CalendarEventRecord {
         let event: CalendarFixtureBackend.Event
+        private let backend: CalendarFixtureBackend
         var fields: EventKitEventFields { event.fields }
 
-        init(event: CalendarFixtureBackend.Event) {
+        init(event: CalendarFixtureBackend.Event, backend: CalendarFixtureBackend) {
             self.event = event
+            self.backend = backend
         }
 
         func participantSummary() -> EventKitParticipantSummary {
@@ -302,7 +304,8 @@
 
         func notes() -> String? { event.notes }
         func alarms() -> [CalendarAlert] { event.alarms }
-        func refresh() -> Bool { true }
+        /// False once the event is gone, as `EKEvent.refresh()` answers (`calendar-popover-deleted-elsewhere`).
+        func refresh() -> Bool { backend.eventList.contains { $0.fields.itemID == event.fields.itemID } }
     }
 
     /// Opens nothing: Calendar.app and the browser resolve to fixed paths, so tooltips are the same on every Mac.
@@ -580,6 +583,13 @@
             Event(fields: fields("trip", "Trip to Tahoe", calendar: "family", start: at(7), allDay: true, days: 3)),
         ]
 
+        /// An all-day event of `days` days from December `first`, for the entries whose bar goes on past the days shown.
+        static func longAllDayEvent(_ title: String, from first: Int, days: Int, calendar: String = "family") -> Event {
+            Event(
+                fields: fields(
+                    "all-day-\(days)", title, calendar: calendar, start: at(first), allDay: true, days: days))
+        }
+
         /// Dictations on Monday: a cluster of three in the morning and two on their own.
         static var dictations: [CalendarHaloItem] {
             let words = [
@@ -743,6 +753,11 @@
                 guard let section = section(of: window), let backend = backends[ObjectIdentifier(window)] else {
                     throw CalendarSnapshotError.missingObject
                 }
+                // The open popover follows the event it has read: one that is gone before that read is neither moved
+                // nor deleted.
+                for _ in 0..<50 where section.model.presentedEventDetail?.key.itemID != itemID {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
                 change(backend)
                 section.model.service.refreshCommand()
                 return close
@@ -855,15 +870,17 @@
             }
         }
 
-        /// Opens `open`, then moves keyboard focus once inside the popover as Tab does.
+        /// Opens `open`, then gives the popover's first button the focus that Tab gives it with Keyboard navigation on;
+        /// the capture Mac has that setting off, where Tab passes over the buttons.
         static func tabbing(
             after open: @escaping @MainActor (NSWindow) async throws -> (@MainActor () -> Void)
         ) -> @MainActor (NSWindow) async throws -> (@MainActor () -> Void) {
             { window in
                 let close = try await open(window)
                 try await Task.sleep(for: .milliseconds(300))
-                guard let popover = window.childWindows?.first else { throw CalendarSnapshotError.missingObject }
-                popover.selectNextKeyView(nil)
+                guard let popover = window.childWindows?.first, let root = popover.contentView,
+                    let button = CalendarPopoverController.buttons(in: root).first, popover.makeFirstResponder(button)
+                else { throw CalendarSnapshotError.missingObject }
                 return close
             }
         }

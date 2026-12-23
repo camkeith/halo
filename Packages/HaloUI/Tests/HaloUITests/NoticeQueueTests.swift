@@ -436,6 +436,31 @@ import Testing
         #expect(queue.visible == nil)
     }
 
+    /// A feature toast that closed while the user was away keeps its token until the return, so its buttons still work
+    /// when it shows again (add-notch-meetings D11).
+    @Test func aFeatureToastMissedWhileAwayKeepsItsActions() {
+        var queue = restingQueue()
+        let id = UUID()
+        let ready = C.feature(
+            id: id, key: "meeting.summary", title: "Meeting summary ready", detail: nil, tier: .p2,
+            actionVerb: "Open")
+        queue.post(ready, at: 10)
+        queue.tick(at: 16, idleSeconds: 100)
+        #expect(queue.visible == nil)
+        #expect(queue.containsFeatureNotice(id))
+        queue.tick(at: 40, idleSeconds: 0.4)
+        #expect(queue.visible?.notice == ready)
+        queue.tick(at: 46, idleSeconds: 0)
+        #expect(!queue.containsFeatureNotice(id), "seen once by the user, it is done")
+        // Retired while it waits for the user: it never shows again.
+        queue.post(C.feature(id: id, key: "meeting.summary", title: "Again", detail: nil, tier: .p2), at: 60)
+        queue.tick(at: 66, idleSeconds: 100)
+        queue.resolve(key: ready.key, at: 67)
+        queue.tick(at: 90, idleSeconds: 0.4)
+        #expect(queue.visible == nil)
+        #expect(!queue.containsFeatureNotice(id))
+    }
+
     @Test func unlockRepostsAP2MissedWhileIdle() {
         var queue = restingQueue()
         queue.post(C.h2(), at: 10)

@@ -7,21 +7,55 @@ public enum AgentToolName: String, CaseIterable, Sendable {
     case listItems = "list_items"
     case createNote = "create_note"
     case addToNote = "add_to_note"
+    case editNote = "edit_note"
+    case rename
+    case moveNotes = "move_notes"
+    case tagNotes = "tag_notes"
+    case moveToTrash = "move_to_trash"
+    case changeActionItem = "change_action_item"
+    case savePerson = "save_person"
+    case saveWord = "save_word"
+    case findMemories = "find_memories"
+    case offerToRemember = "offer_to_remember"
 
-    /// Whether it changes the library.
+    /// Whether it changes the library. `offer_to_remember` does not: it only offers a card.
     public var changes: Bool {
         switch self {
-        case .searchLibrary, .openItem, .listItems: false
-        case .createNote, .addToNote: true
+        case .searchLibrary, .openItem, .listItems, .findMemories, .offerToRemember: false
+        case .createNote, .addToNote, .editNote, .rename, .moveNotes, .tagNotes, .moveToTrash, .changeActionItem,
+            .savePerson, .saveWord:
+            true
+        }
+    }
+
+    /// The slice of add-agent-tools that ships it. `AgentOffer.writers` has one list of models per slice.
+    public var slice: Int {
+        switch self {
+        case .searchLibrary, .openItem, .listItems, .createNote, .addToNote: 1
+        case .editNote, .rename, .moveNotes, .tagNotes, .moveToTrash: 2
+        case .changeActionItem, .savePerson, .saveWord: 3
+        case .findMemories, .offerToRemember: 4
         }
     }
 }
 
 /// What the model is told about the tools. Their text is read in every round, so it stays short (D3).
 public enum AgentTools {
-    /// The tools of one run. `changes` is Let Ask change your library.
-    public static func offered(changes: Bool) -> [LLMTool] {
-        AgentToolName.allCases.filter { changes || !$0.changes }.map(tool)
+    /// The tools of one run: every read tool, and the tools of `slices` that change the library (`AgentOffer.writers`).
+    /// `memory` is Memory read by this model: `find_memories` follows it, and `offer_to_remember` needs its slice too.
+    public static func offered(slices: Set<Int>, memory: Bool = false) -> [LLMTool] {
+        AgentToolName.allCases.filter { name in
+            switch name {
+            case .findMemories: memory
+            case .offerToRemember: memory && slices.contains(name.slice)
+            default: !name.changes || slices.contains(name.slice)
+            }
+        }.map(tool)
+    }
+
+    /// Every tool that changes the library, or none: Let Ask change your library with a model that passed every slice.
+    public static func offered(changes: Bool, memory: Bool = false) -> [LLMTool] {
+        offered(slices: changes ? Set(AgentToolName.allCases.map(\.slice)) : [], memory: memory)
     }
 
     /// What the tool list costs in every round: about 200 tokens of the template's own text, then each tool (D3).
@@ -57,7 +91,7 @@ public enum AgentTools {
         case .listItems:
             (
                 "Lists items, newest first, and gives each a number.",
-                #""kind":{"type":"string","enum":["notes","meetings","dictations","folders"]},"#
+                #""kind":{"type":"string","enum":["notes","meetings","dictations","folders","action items","people"]},"#
                     + #""folder":{"type":"string","description":"A folder's name."},"#
                     + #""when":{"type":"string","description":"A time, such as last week."}"#,
                 #""kind""#
@@ -76,6 +110,81 @@ public enum AgentTools {
                     + #""text":{"type":"string","description":"Markdown. A to-do is - [ ] text."},"#
                     + #""heading":{"type":"string","description":"The section's heading."}"#,
                 #""item","text""#
+            )
+        case .editNote:
+            (
+                "Replaces one passage of a note. The passage must stand in it exactly once.",
+                #""item":{"type":"integer","description":"The note's number."},"#
+                    + #""find":{"type":"string","description":"The words to replace, exactly as the note has them."},"#
+                    + #""replace":{"type":"string","description":"What goes there. Empty removes them."}"#,
+                #""item","find","replace""#
+            )
+        case .rename:
+            (
+                "Renames a note or a folder. Links to the note follow.",
+                #""item":{"type":"integer","description":"The note's number."},"#
+                    + #""folder":{"type":"string","description":"A folder's name, in place of item."},"#
+                    + #""name":{"type":"string","description":"The new name."}"#,
+                #""name""#
+            )
+        case .moveNotes:
+            (
+                "Moves notes into a folder, which is created when there is none.",
+                #""items":{"type":"array","items":{"type":"integer"},"description":"The notes' numbers."},"#
+                    + #""folder":{"type":"string","description":"The folder's name. Empty takes them out of one."}"#,
+                #""items","folder""#
+            )
+        case .tagNotes:
+            (
+                "Adds or removes tags of notes.",
+                #""items":{"type":"array","items":{"type":"integer"},"description":"The notes' numbers."},"#
+                    + #""add":{"type":"array","items":{"type":"string"},"description":"Tags to add."},"#
+                    + #""remove":{"type":"array","items":{"type":"string"},"description":"Tags to remove."}"#,
+                #""items""#
+            )
+        case .moveToTrash:
+            (
+                "Moves items to Trash, where the owner can put them back.",
+                #""items":{"type":"array","items":{"type":"integer"},"description":"The items' numbers."}"#,
+                #""items""#
+            )
+        case .changeActionItem:
+            (
+                "Changes one action item of a meeting. Give only the fields that change.",
+                #""item":{"type":"integer","description":"The action item's number."},"#
+                    + #""text":{"type":"string"},"owner":{"type":"string"},"#
+                    + #""due":{"type":"string","description":"A day, such as next Friday. Empty clears it."},"#
+                    + #""status":{"type":"string","enum":["open","waiting","done","dismissed"]}"#,
+                #""item""#
+            )
+        case .savePerson:
+            (
+                "Saves a person or a company the owner named.",
+                #""name":{"type":"string"},"#
+                    + #""other_name":{"type":"string","description":"Another name they go by."},"#
+                    + #""company":{"type":"string","description":"Where a person works."},"#
+                    + #""kind":{"type":"string","enum":["person","company"]}"#,
+                #""name","kind""#
+            )
+        case .saveWord:
+            (
+                "Saves a word for dictation, or a snippet when replaced_text is given.",
+                #""word":{"type":"string","description":"The spelling the owner wants, or a snippet's trigger."},"#
+                    + #""heard_as":{"type":"string","description":"What dictation heard instead."},"#
+                    + #""replaced_text":{"type":"string","description":"What the snippet writes."}"#,
+                #""word""#
+            )
+        case .findMemories:
+            (
+                "Looks in what the owner asked Halo to remember.",
+                #""words":{"type":"string","description":"What to look for."}"#,
+                #""words""#
+            )
+        case .offerToRemember:
+            (
+                "Offers to remember something the owner said about themselves. They choose Save.",
+                #""words":{"type":"string","description":"Their own words, as they wrote them."}"#,
+                #""words""#
             )
         }
     }
@@ -153,7 +262,12 @@ public struct AgentArguments: Equatable, Sendable {
                     ("boolean", .boolean):
                     true
                 case ("array", .list(let values)):
-                    values.allSatisfy { if case .text = $0 { items?.type == "string" } else { false } }
+                    values.allSatisfy { value in
+                        switch (items?.type, value) {
+                        case ("string", .text), ("integer", .integer): true
+                        default: false
+                        }
+                    }
                 default: false
                 }
             }
@@ -195,4 +309,19 @@ public struct AgentArguments: Equatable, Sendable {
     public func integer(_ key: String) -> Int? {
         if case .integer(let integer) = values[key] { integer } else { nil }
     }
+
+    /// The strings of an array argument. Nil when the key is absent, empty when the list is.
+    public func texts(_ key: String) -> [String]? {
+        guard case .list(let values) = values[key] else { return nil }
+        return values.compactMap { if case .text(let text) = $0 { text } else { nil } }
+    }
+
+    /// The whole numbers of an array argument.
+    public func integers(_ key: String) -> [Int]? {
+        guard case .list(let values) = values[key] else { return nil }
+        return values.compactMap { if case .integer(let value) = $0 { value } else { nil } }
+    }
+
+    /// Whether the call named the key at all, however empty its value.
+    public func has(_ key: String) -> Bool { values[key] != nil }
 }

@@ -31,7 +31,7 @@ public final class SystemAudioTap: SystemAudioSource {
     private static let chunkSize = 1_600
 
     /// A gap between IO cycles longer than this starts a new run with a discontinuity.
-    private static let gapSeconds = 0.020
+    static let gapSeconds = 0.020
     /// A host-time deviation longer than this re-anchors the run silently (clock drift).
     private static let driftSeconds = 0.001
 

@@ -126,6 +126,16 @@ public struct KeyMapper: Sendable {
         return [.keyUp(at: machTime)]
     }
 
+    /// This event is the command key going down during the hold, by the event's own flags, so `map(_:)` answers
+    /// `commandJoined`. Never the hold's own keys: one of those going down again means its key-up was lost.
+    public func joinsCommand(_ event: KeyEvent) -> Bool {
+        guard case .flags(let keyCode, _, _) = event else { return false }
+        let keys = chordStarted ? [kVK_Command, kVK_RightCommand] : [kVK_Control, kVK_RightControl]
+        var next = self
+        guard keys.contains(Int(keyCode)), case .input(.commandJoined) = next.map(event) else { return false }
+        return true
+    }
+
     /// The chord counts when the fallback is on or Control and Option is the key itself, and
     /// never while VoiceOver runs.
     private var chordAllowed: Bool { (controlOption || key == .controlOption) && !voiceOverRunning }

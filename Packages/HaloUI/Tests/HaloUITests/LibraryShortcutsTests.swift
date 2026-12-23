@@ -30,7 +30,6 @@ import Testing
             (KeyChord("s", [.option, .command]), "add-notes-editor"),
             (KeyChord("n", [.shift, .command]), "add-meeting-capture"),
             (KeyChord("p", [.option, .command]), "add-meeting-capture"),
-            (KeyChord("b", [.option, .command]), "add-meeting-capture"),
             (KeyChord("1", .control), "add-meeting-notes"),
             (KeyChord("2", .control), "add-meeting-notes"),
             (KeyChord("3", .control), "add-meeting-notes"),
@@ -111,16 +110,19 @@ import Testing
             global.map(\.chord) == [
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
+                KeyChord("b", [.option, .command]),
                 KeyChord("k", [.control, .command]), KeyChord("n", [.control, .shift, .command]),
                 KeyChord("h", [.control, .shift, .command]),
             ])
         #expect(
             global.map(\.owner) == [
-                "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "add-ask",
+                "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "add-notch-meetings",
+                "add-ask",
                 "improve-notch-island", "improve-notch-island",
             ])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H"])
+        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌥⌘B", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
+        #expect(global.map(\.meaning)[4] == "Mark Moment")
     }
 
     @Test func boundSetWithoutNotes() {

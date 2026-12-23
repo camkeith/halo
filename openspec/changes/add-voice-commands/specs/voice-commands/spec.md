@@ -11,6 +11,10 @@ Halo SHALL treat a held dictation session as a command only when Control is held
 - **WHEN** Control is pressed after the dictation key has been held for more than one second
 - **THEN** the session stays a dictation and its words are typed
 
+#### Scenario: Control in the first second, handled late
+- **WHEN** Control is pressed within the first second of a hold and Halo is too busy to handle it until later, even after every key is up, whatever other key came up before it
+- **THEN** the session is a command and none of its words are typed
+
 #### Scenario: A system shortcut
 - **WHEN** another key is pressed while a command is held
 - **THEN** the command is cancelled, nothing is kept and the other app receives the key, Space included
@@ -96,7 +100,7 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 - **THEN** the panel says that voice commands need one and offers to open Settings
 
 #### Scenario: A write command on a model that does not write new text
-- **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs while the main model, ready or on its way, is not one that passed D16 and its held-out set (Qwen3.5-9B and Qwen4 4-bit)
+- **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs while the main model, ready or on its way, is neither Qwen3.5-9B nor Qwen4 4-bit
 - **THEN** no request is sent, and the panel says "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model." and offers Open Settings
 - **AND** a change command (shorter, formal, fix) runs on every model, and a write runs on Qwen3.5-9B and Qwen4 4-bit whatever the Mac's memory
 
@@ -151,6 +155,11 @@ Before a result can be accepted Halo SHALL list, for newly written text, each nu
 - **THEN** only the envelope's text is used, or the whole reply after a line such as "The new text is:" is, nothing is shown while such a reply streams, and every other check still applies
 - **AND** a reply with no envelope is shown whole, the model's talk around the text included, so nothing the person cannot see is cut; it gets the line "The model did not mark its text. Check where it starts and ends before you insert it." and Copy first, and a reply that is only a framing line is empty
 - **AND** text after the envelope, a second envelope, an envelope that never closes, a closing tag without an opening one (also before the opening one) or reasoning that never ends is still rejected; an opening tag quoted inside reasoning opens nothing
+
+#### Scenario: A text that is slow to check
+- **WHEN** a note or a reply is made so that checking it takes more than ten seconds of processor time, or cannot be read to its end
+- **THEN** the reply is refused like an unusable one, also when the person stopped it, and none of it is offered as checked
+- **AND** a long run without spaces, such as 10,000 underscores or hexadecimal digits, is checked in full, and Esc, Stop's own check and a new command end a check that is still going on
 
 #### Scenario: Hidden characters
 - **WHEN** the note or a result holds characters nobody sees, such as a run of variation selectors or tag characters that spell words

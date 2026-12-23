@@ -45,12 +45,17 @@ public struct DictationSummary: Equatable, Sendable {
     public let corrected: Bool
     /// The full saved text has content that Copy can write.
     public let hasCopyText: Bool
+    /// The short title Halo wrote for this dictation, for display only (add-notes-ai D13). It never replaces the
+    /// item's own words: Ask, the graph, exports and the vault read the text. Filled in beside the row, so a store
+    /// that knows nothing of titles returns nil.
+    public var writtenTitle: String?
 
     public init(
         id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
         state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool,
         language: String? = nil, engine: String? = nil, hasAudio: Bool = false, cleanedDiffers: Bool = false,
-        aiEditUndone: Bool = false, corrected: Bool = false, hasCopyText: Bool = true, fieldGroupID: UUID? = nil
+        aiEditUndone: Bool = false, corrected: Bool = false, hasCopyText: Bool = true, fieldGroupID: UUID? = nil,
+        writtenTitle: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -69,6 +74,7 @@ public struct DictationSummary: Equatable, Sendable {
         self.aiEditUndone = aiEditUndone
         self.corrected = corrected
         self.hasCopyText = hasCopyText
+        self.writtenTitle = writtenTitle
     }
 }
 
@@ -110,6 +116,8 @@ public struct DictationRecord: Equatable, Sendable {
     public var wordCount: Int?
     /// Minutes east of UTC at the dictation's start, frozen when the row was created.
     public var timeZoneOffsetMinutes: Int?
+    /// The short title Halo wrote, for display only (add-notes-ai D13); filled in beside the record.
+    public var writtenTitle: String?
 
     public var shownText: String {
         DictationShownText.select(
