@@ -49,6 +49,14 @@ public enum QuickEventParser {
             guard Self.carriesAMarker(phrase), let reading = Self.read(phrase, now: now, resolver: resolver) else {
                 continue
             }
+            // "Jan 5 to 6pm": the phrase would begin inside a date, which says only when the event ends.
+            if first > 0, phrase.first?.isNumber == true,
+                let day = Self.resolve(
+                    String(text[body[first - 1].lowerBound..<body[first].upperBound]), now: now, resolver: resolver),
+                !day.hasTime
+            {
+                return nil
+            }
             // A length only means something next to a time. "Lunch tomorrow for 30 min" names no time, so the
             // parser offers nothing rather than drop the words it cannot place.
             if minutes != nil && reading.isAllDay { return nil }
@@ -92,21 +100,53 @@ public enum QuickEventParser {
 
     private static func read(_ phrase: String, now: Date, resolver: DateResolver) -> Reading? {
         if let range = Self.range(phrase, now: now, resolver: resolver) { return range }
-        guard let resolved = resolver.resolve(phrase, now: now, preference: .upcoming) else { return nil }
+        guard let resolved = Self.resolve(phrase, now: now, resolver: resolver) else { return nil }
         return Reading(start: resolved.date, end: nil, isAllDay: !resolved.hasTime)
+    }
+
+    /// The resolver's reading, except for a month alone, which it takes as the first of that month. Here a month alone
+    /// names no day: "Lunch with May" is a title.
+    private static func resolve(_ text: String, now: Date, resolver: DateResolver) -> ResolvedDate? {
+        guard let resolved = resolver.resolve(text, now: now, preference: .upcoming) else { return nil }
+        var words = text.split(separator: " ")
+        words.insert("1", at: min(1, words.count))
+        let first = resolver.resolve(words.joined(separator: " "), now: now, preference: .upcoming)
+        return first == resolved ? nil : resolved
+    }
+
+    /// A range with its day before it, "tomorrow 9am to 10am", or after it, "9-10am tomorrow". Before a day, numbers
+    /// count as times only when the last one names a time: "Read chapters 3-4 tomorrow" is a title and a day.
+    private static func range(_ phrase: String, now: Date, resolver: DateResolver) -> Reading? {
+        if let reading = times(phrase, now: now, resolver: resolver) { return reading }
+        guard !separatorRanges(in: phrase).isEmpty else { return nil }
+        let words = Self.words(in: phrase)
+        for (last, first) in zip(words, words.dropFirst()) where carriesAMarker(String(phrase[last])) {
+            let day = String(phrase[first.lowerBound...])
+            guard let resolved = Self.resolve(day, now: now, resolver: resolver), !resolved.hasTime else { continue }
+            let times = phrase[..<last.upperBound].trimmingCharacters(in: CharacterSet(charactersIn: ","))
+            return Self.times("\(day) \(times)", now: now, resolver: resolver)
+        }
+        return nil
     }
 
     /// "3 to 4:30", "6-7pm", "tomorrow 9am to 10am": the left side carries the day, the right side is a time on that
     /// same day. An "am" or "pm" on the right alone counts for the start too, unless the other half of the day is
-    /// nearer to the end: "6-7am" starts at 6 AM and "11-1pm" at 11 AM.
-    private static func range(_ phrase: String, now: Date, resolver: DateResolver) -> Reading? {
+    /// nearer to the end: "6-7am" starts at 6 AM and "11-1pm" at 11 AM. After a day alone, a dash joins the day and
+    /// one time: "Jan 5 - 2pm".
+    private static func times(_ phrase: String, now: Date, resolver: DateResolver) -> Reading? {
         for split in separatorRanges(in: phrase) {
             let left = String(phrase[phrase.startIndex..<split.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let right = String(phrase[split.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !left.isEmpty, let time = resolver.resolveTime(right) else { continue }
+            // Before "am" is tried below: "Jan 5am" is January 1.
+            if let day = Self.resolve(left, now: now, resolver: resolver), !day.hasTime {
+                guard separatorCharacters.contains(phrase[split.lowerBound]), carriesAMarker(right) else { return nil }
+                return resolver.calendar.date(time, on: resolver.calendar.startOfDay(for: day.date))
+                    .map { Reading(start: $0, end: nil, isAllDay: false) }
+            }
             func reading(_ start: String) -> Reading? {
-                guard let start = resolver.resolve(start, now: now, preference: .upcoming), start.hasTime,
+                guard let start = Self.resolve(start, now: now, resolver: resolver), start.hasTime,
                     let end = Self.end(
                         at: time, isExact: namesHalfOfDay(right), after: start.date, calendar: resolver.calendar)
                 else { return nil }

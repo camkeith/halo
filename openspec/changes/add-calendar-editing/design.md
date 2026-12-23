@@ -303,7 +303,9 @@ act on.
 **L21. What a typed title offers.** An "am" or "pm" at the end of a range counts for its start too, unless the other half
 of the day is nearer: "6-7am" starts at 6 AM, "11-1pm" at 11 AM. Nothing is offered when the title still needs the date:
 after "for", "to", "until", "by", "every" and the like, as in "Prep for Monday" or "Trip Dec 20 to Dec 24". Spans of days
-are not read.
+are not read. After a day alone, a dash joins the day and one time: "Dentist Jan 5 - 2pm" is January 5 at 2 PM, and
+"Trip Dec 9 - 12" and "Closed Dec 9 until 3pm" offer nothing. The day may follow a range: "Dinner 7-9pm Friday". A month
+alone names no day, so "Lunch with May" is a title.
 
 **L22. Known gap: an event made again has no map place and no alert Halo cannot describe.** `CalendarEventDraft` carries
 neither, so Undo after a delete was written (L11) loses both. Undo inside the 10 seconds loses nothing.

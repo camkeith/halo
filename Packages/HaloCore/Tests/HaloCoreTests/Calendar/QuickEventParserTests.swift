@@ -135,6 +135,76 @@ import Testing
         #expect(read.minutes == minutes, "\(text)")
     }
 
+    /// 11 AM on Wednesday 9 December 2026: "Jan 5am" is January 1 at 5 AM, and "Dec 9am" is December 1 at 9 AM.
+    @Test(arguments: [
+        ("Dentist Dec 9 - 3pm", 12, 9, 15), ("Dentist Jan 5 - 2pm", 1, 5, 14), ("Lunch Dec 11 - 1pm", 12, 11, 13),
+        ("Dentist Dec 28 - 3pm", 12, 28, 15), ("Dentist 1/5 - 2pm", 1, 5, 14), ("Dentist Monday - 3pm", 12, 14, 15),
+        ("Demo March 3 - noon", 3, 3, 12), ("Standup Dec 10 - 9am", 12, 10, 9), ("Dentist Dec 9-3pm", 12, 9, 15),
+        ("Lunch tomorrow \u{2013} 1:30pm", 12, 10, 13), ("Dentist 2026-12-28 - 15:00", 12, 28, 15),
+    ])
+    func aDashJoinsADayAndATime(text: String, month: Int, day: Int, hour: Int) throws {
+        let event = try #require(Self.december(text), "\(text)")
+        #expect(!event.title.contains { $0.isNumber } && event.title.split(separator: " ").count == 1, "\(text)")
+        let start = Self.parts(event.start)
+        #expect([start.month, start.day, start.hour] == [month, day, hour], "\(text)")
+        #expect(event.end.timeIntervalSince(event.start) == 3600, "\(text)")
+    }
+
+    /// Days on both sides, or a day and only the time something ends: nothing here says when it starts.
+    @Test(arguments: [
+        "Trip Dec 9 - 12", "Trip Dec 9-12", "Camp Jan 5 - 9", "Demo Jan 5 to 6pm", "Closed Dec 9 until 3pm",
+        "Open Monday until 5pm",
+    ])
+    func aDayWithoutAStartIsNotOffered(text: String) {
+        #expect(Self.december(text) == nil, "\(text)")
+    }
+
+    private static func december(_ text: String) -> QuickEvent? {
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 11))!
+        return QuickEventParser.parse(text, now: now, resolver: resolver)
+    }
+
+    /// The day may follow the range.
+    @Test(arguments: [
+        ("Dinner 7-9pm Friday", "Dinner", 2, 19, 0, 120),
+        ("Dinner 7 - 9 pm on Friday", "Dinner", 2, 19, 0, 120),
+        ("Call 9am-10am Monday", "Call", 5, 9, 0, 60),
+        ("Gym 6-7am tomorrow", "Gym", 1, 6, 0, 60),
+        ("Party 8pm-1am, Saturday", "Party", 3, 20, 0, 300),
+        ("Review from 2 to 3:30pm Feb 9", "Review", 6, 14, 0, 90),
+        ("Meeting 15:00-16:00 tomorrow", "Meeting", 1, 15, 0, 60),
+    ])
+    func aRangeBeforeItsDay(text: String, title: String, day: Int, hour: Int, minute: Int, minutes: Int) throws {
+        let read = try #require(Self.read(text), "\(text)")
+        #expect(read.title == title, "\(text)")
+        #expect(read.day == day, "\(text)")
+        #expect(read.hour == hour, "\(text)")
+        #expect(read.minute == minute, "\(text)")
+        #expect(read.minutes == minutes, "\(text)")
+    }
+
+    /// Numbers with nothing that makes them times stay in the title.
+    @Test func numbersBeforeADayStayInTheTitle() throws {
+        let event = try #require(Self.parse("Read chapters 3-4 tomorrow"))
+        #expect(event.title == "Read chapters 3-4")
+        #expect(event.isAllDay)
+        #expect(Self.parse("Grades 4 to 5 tomorrow") == nil)
+    }
+
+    /// A month alone names no day, and May, June and April are people too.
+    @Test func aMonthAloneStaysInTheTitle() throws {
+        for text in ["Lunch with May", "Call June", "Budget May 2027", "Lunch with May next"] {
+            #expect(Self.parse(text) == nil, "\(text)")
+        }
+        for text in ["Lunch with May 3pm", "Lunch with May - 3pm", "Lunch with May at 3pm"] {
+            let read = try #require(Self.read(text), "\(text)")
+            #expect(read.title == "Lunch with May" && read.day == 0 && read.hour == 15, "\(text)")
+        }
+        let first = try #require(Self.parse("Rent May 1"))
+        #expect(first.title == "Rent" && first.isAllDay)
+        #expect(Self.parts(first.start).month == 5 && Self.parts(first.start).day == 1)
+    }
+
     /// A date the title still needs is part of the title: Tab would otherwise make "Prep for", all day Monday.
     @Test(arguments: [
         "Trip Dec 20 to Dec 24", "Offsite Monday to Wednesday", "Prep for Monday", "Prep for next Monday",
