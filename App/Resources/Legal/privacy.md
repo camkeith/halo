@@ -340,7 +340,7 @@ Ask is designed to gain an agent that can change things in your library for you.
 
 ### Updates and other paths off your Mac
 
-A later release is designed to check for updates (on by default, with a switch to turn it off, and blocked while Offline is on), to let you search for models on huggingface.co. Each of these would be described in [What leaves your Mac](privacy.md#what-leaves-your-mac) before it ships. Voiceprints stay in Halo.
+A later release is designed to check for updates (on by default, with a switch to turn it off, and blocked while Offline is on), and to let you search for models on huggingface.co. Each of these would be described in [What leaves your Mac](privacy.md#what-leaves-your-mac) before it ships. Voiceprints stay in Halo.
 
 ### Background recording
 
