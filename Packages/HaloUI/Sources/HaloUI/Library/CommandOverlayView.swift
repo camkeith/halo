@@ -71,8 +71,19 @@ public struct CommandOverlay: View {
         .overlay { shape.strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
         .onAppear { fieldFocused = true }
+        .task { await takeKeyboard() }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+    }
+
+    /// macOS drops a request for the keyboard while the window still settles another one (a list that was just clicked, a
+    /// section that just opened), so the field asks again during its first second.
+    private func takeKeyboard() async {
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            if !fieldFocused { fieldFocused = true }
+        }
     }
 
     private func send(_ key: CommandOverlayState.Key) -> KeyPress.Result {
