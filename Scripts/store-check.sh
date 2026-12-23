@@ -85,6 +85,7 @@ while IFS= read -r -d '' f; do
     otool -L "$f" | grep -q Sparkle && p+="$name links Sparkle; "
     strings -a "$f" | grep -qE 'SPUUpdater|SPUStandardUpdater' && p+="$name names Sparkle; "
     strings -a "$f" | grep -q '/usr/bin/fdesetup' && p+="$name runs fdesetup; "
+    strings -a "$f" | grep -qE 'responsibility_spawnattrs|/usr/bin/sandbox-exec' && p+="$name starts programs; "
     nm -u "$f" 2> /dev/null | grep -qE '_(CGS|SLS)[A-Z]' && p+="$name links a private window server symbol; "
     strings -a "$f" | grep -qE '^_?(CGS|SLS)[A-Z][a-z]' && p+="$name names a private window server symbol; "
     strings -a "$f" | grep -qE 'kCGSSession|AppleFnUsageType|screenIs(Unl|L)ocked|beginMenuTrackingNotification' \
