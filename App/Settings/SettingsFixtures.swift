@@ -116,7 +116,7 @@
         /// Scrolls the form to its end, or `down` points from its top, once SwiftUI has measured every row (the
         /// snapshot settles for 1.5 s), because a grouped form's estimated row heights stop a bottom scroll anchor
         /// short of the last footer.
-        private static func scrollToEnd(_ window: NSWindow, down: CGFloat? = nil) {
+        static func scrollToEnd(_ window: NSWindow, down: CGFloat? = nil) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
                 guard let content = window.contentView, let scroll = firstScrollView(in: content),

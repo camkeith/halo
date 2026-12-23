@@ -636,6 +636,8 @@ import Testing
         graph_work: kind source_id revision generation cursor block_id priority
         learn_candidate: id count first_seen_at last_seen_at dismissed
         learned_source: object_kind object_id dictation_id forgotten_at
+        mcp_server: id kind created_at connected_at
+        mcp_tool: server_id digest
         meeting: id created_at started_at ended_at state calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
           retrieval_revision compares_voices
@@ -996,6 +998,16 @@ import Testing
             interval: DateInterval(start: grant.interval.start.addingTimeInterval(60), duration: 60), timeZone: nil,
             inviteeNames: ["\(word) guest"])
         try await store.stageCalendarGraph([event], page: page, refresh: refresh) { true }
+        // A connected tool.
+        try await store.addMCPServer(
+            MCPServerRecord(
+                id: "mcp", name: word, kind: .http, address: "https://\(word).example/mcp", arguments: [word],
+                createdAt: start),
+            tools: [
+                MCPToolRecord(
+                    serverID: "mcp", name: "\(word)_tool", description: word, schema: #"{"title":"\#(word)"}"#,
+                    digest: "d")
+            ])
         // An export.
         _ = try await store.prepareVaultExport(
             VaultExportReceipt(
