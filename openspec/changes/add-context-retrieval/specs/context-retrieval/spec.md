@@ -54,7 +54,7 @@ Halo SHALL resolve time expressions using the local calendar and clock, intersec
 
 - **WHEN** the owner asks on Monday which work is due by Friday
 - **THEN** every date is eligible, and evidence from today is not left out
-- **AND** the same holds for work due on Friday and for a trip from Wednesday to Friday
+- **AND** the same holds for work due on Friday, for a trip from Wednesday to Friday, for an appointment on Thursday or Friday, for a time from Friday on and for a time after this week
 
 #### Scenario: Busy time
 
