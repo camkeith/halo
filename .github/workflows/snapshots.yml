@@ -1,0 +1,45 @@
+# Temporary: renders every registered window of one commit for the lead's review. This branch is never merged.
+name: Snapshots
+on:
+  push:
+    branches: ['snapshots/**']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    env:
+      ONLY: "ask-composer-cards,ask-composer-mic-permission,ask-composer-mic-speech-model,ask-composer-reduce-transparency,ask-composer-width-360,ask-composer-width-760,ask-memory-delete,ask-memory-delete-more,ask-memory-editor,ask-memory-editor-health,ask-memory-editor-problem,ask-memory-health,ask-memory-off,ask-memory-pasted,ask-memory-refused,ask-memory-replace,ask-memory-saved,ask-memory-wish,ask-pasted-text-editor,ask-settings-changes-off,ask-settings-defaults,ask-settings-memory,ask-settings-memory-delete-all,ask-settings-models,ask-thread-downloading,ask-thread-editing,ask-thread-forgotten,ask-thread-history-hint,ask-thread-interrupted,ask-thread-jump-to-latest,ask-thread-paused,ask-thread-reduce-transparency,ask-thread-save-failed,ask-thread-search-only,ask-thread-service-quit,ask-thread-stopped,ask-thread-streaming,ask-thread-too-long,ask-thread-use-smaller,ask-thread-versions,ask-thread-waiting-memory,ask-thread-web-sources,dictations-audio-expired,dictations-audio-unreadable,dictations-changes,dictations-clipboard-missing,dictations-correct,dictations-corrected,dictations-empty,dictations-field-group,dictations-fineness-popover,dictations-history-off,dictations-history-off-recovered,dictations-learned,dictations-list,dictations-list-table,dictations-loading,dictations-locked,dictations-moved-to-trash,dictations-no-matches,dictations-out-of-space,dictations-playing,dictations-recovered,dictations-replacement-popover,dictations-retry-failed,dictations-retrying,dictations-search-results,dictations-unavailable,dictations-untranscribed,floating-bar-command,floating-bar-getting-ready,floating-bar-language,floating-bar-language-paused,floating-bar-language-push-to-talk,floating-bar-language-push-to-talk-hover,floating-bar-language-writing,floating-bar-listening,floating-bar-listening-hour,floating-bar-paused,floating-bar-paused-hover,floating-bar-ptt-hidden-indicator,floating-bar-push-to-talk,floating-bar-ready,floating-bar-recovered,floating-bar-saved-to-dictations,floating-bar-secure-field,floating-bar-writing,quick-ask-after-first-send,quick-ask-at-cap,quick-ask-cards,quick-ask-change,quick-ask-empty,quick-ask-first-summons,quick-ask-increase-contrast,quick-ask-memory,quick-ask-width-360,quick-ask-writing,settings-models,settings-models-ask-get-model,settings-models-boosting,settings-models-boosting-installed,settings-models-catalog,settings-models-check-failed,settings-models-checking,settings-models-cleanup-check-failed,settings-models-cleanup-queued,settings-models-fallback-checking,settings-models-fallback-passed,settings-models-llm,settings-models-llm-16gb,settings-models-llm-8gb,settings-models-llm-checks,settings-models-llm-downloading,settings-models-llm-downloading-lower,settings-models-llm-none,settings-models-llm-offer-off,settings-models-llm-restarted,settings-models-llm-states,settings-models-llm-states-upper,settings-models-repair,settings-models-switch"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          version="$(cat .xcode-version)"; [ -d "/Applications/Xcode_$version.app" ] || version=27.2
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+          system_profiler SPDisplaysDataType | grep -iE 'resolution|retina|ui looks' || true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: none
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-
+      - run: make bootstrap
+      - run: make build
+      - run: caffeinate -dimsu make snapshots ${ONLY:+ONLY="$ONLY"} > snapshots-run.log 2>&1 || { tail -40 snapshots-run.log; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: |
+            build/snapshots
+            build/snapshots.log
+            snapshots-run.log
+          retention-days: 3
