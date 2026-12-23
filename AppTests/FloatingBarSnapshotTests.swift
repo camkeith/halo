@@ -125,12 +125,19 @@
             let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
             defer { panel.orderOutImmediately() }
             let shadow = try #require(panel.childWindows?.first)
-            #expect(shadow.ignoresMouseEvents && shadow.sharingType == .none && !shadow.isVisible)
+            #expect(shadow.ignoresMouseEvents && !shadow.isVisible)
             func isAround() -> Bool { shadow.frame == FloatingBarFrame.shadowFrame(around: panel.frame) }
 
             panel.place(model: FloatingBarModel(kind: .listening(labeled: false)), usableFrame: usable)
             panel.present(reduceMotion: false, interactive: true)
             #expect(shadow.isVisible && shadow.level == panel.level)
+            // The window server's own answer: the property reads `.none` here also for a panel that may be captured.
+            for window in [panel, shadow] {
+                let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window.windowNumber))
+                let state = (list as? [[String: Any]])?.first?[kCGWindowSharingState as String] as? Int
+                #expect(state == Int(NSWindow.SharingType.none.rawValue))
+            }
+            #expect(NSApp.accessibilityWindows()?.contains { ($0 as? NSWindow) === shadow } == false)
             #expect(shadow.alphaValue == panel.alphaValue)
             // The bar rises 2 pt as it comes in, and its shadow with it.
             let bar = FloatingBarFrame.frame(usable: usable, size: CGSize(width: 124, height: 36), avoiding: nil)

@@ -57,7 +57,7 @@
             backdrop.contentView = NSHostingView(rootView: HaloTokens.Color.ground.color)
             let panel = FloatingBarPanel(level: { level(sample) }, pause: {}, hide: {}, open: {})
             panel.update(model: model, level: { level(sample) }, pause: {}, hide: {}, open: {})
-            panel.sharingType = .readOnly
+            panel.allowCapture()
             let content = backdrop.contentLayoutRect
             let bar = CGRect(
                 x: backdrop.frame.minX + content.midX - model.size.width / 2,

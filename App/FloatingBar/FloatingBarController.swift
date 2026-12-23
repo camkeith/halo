@@ -533,10 +533,10 @@ enum RepeatClick {
             panel.hasShadow = false
             panel.animationBehavior = .none
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.sharingType = .none
         }
         becomesKeyOnlyIfNeeded = true
         acceptsMouseMovedEvents = true
-        sharingType = .none
         // Halo stays inactive while you dictate into another app, so the controls' tags need this to show.
         allowsToolTipsWhenApplicationIsInactive = true
         contentView = Self.container(hosting: hosting, size: contentRect(forFrameRect: frame).size)
@@ -546,10 +546,12 @@ enum RepeatClick {
         addChildWindow(shadowPanel, ordered: .below)
     }
 
-    /// The shadow is as private on a shared screen as the bar.
-    override var sharingType: NSWindow.SharingType {
-        didSet { shadowPanel.sharingType = sharingType }
-    }
+    #if DEBUG
+        /// Lets a picture show the bar and its shadow; the live panels keep `sharingType = .none`.
+        func allowCapture() {
+            for panel in [self, shadowPanel] { panel.sharingType = .readOnly }
+        }
+    #endif
 
     /// The bar's material, drawn by AppKit in the always-active state behind the SwiftUI content, which then
     /// draws only the stone tint (`hostMaterial`). SwiftUI glass in this clear, borderless, never-key panel adapts to
