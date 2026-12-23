@@ -109,7 +109,8 @@ import Testing
         _ = try await reader.read(.listItems, list, run: &run).result.get()
         #expect(run.source(1)?.id == meeting && run.source(2) == nil)
         let search = try arguments(.searchLibrary, #"{"words":"\#(Self.word)"}"#)
-        let found = try await reader.read(.searchLibrary, search, run: &run)
+        var searchRun = AgentRun(passages: [])
+        let found = try await reader.read(.searchLibrary, search, run: &searchRun)
         #expect(!found.sources.isEmpty && found.sources.allSatisfy { $0.itemID == meeting })
 
         let open = try arguments(.openItem, #"{"item":1}"#)
