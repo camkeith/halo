@@ -67,6 +67,9 @@ final class VaultRecovery {
         let host = NSHostingController(rootView: root)
         host.sizingOptions = []
         sheet.contentViewController = host
+        // The window took the size of a controller that has none yet, and opened 0 by 1 pt: nobody could see the form,
+        // and it held the window behind it.
+        sheet.setContentSize(VaultRecoverySheet.size)
         return await parent.beginSheet(sheet) == .OK
     }
 }

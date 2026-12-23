@@ -87,11 +87,62 @@ import Testing
         defer { window.close() }
         let finish = try await LibraryFixtures.openLockedVault(in: window)
         #expect(window.attachedSheet?.title == "Enter Recovery Key")
+        #expect(window.attachedSheet?.contentView?.frame.size == NSSize(width: 520, height: 280))
         #expect(window.attachedSheet?.sharingType == .readOnly)
         finish()
         try await waitUntil { window.attachedSheet == nil }
         #expect(!VaultRecovery.allowsSnapshotCapture)
     }
+
+    /// The whole way of a person before the first note, by keyboard: the sheet shows the key, takes a wrong one with a
+    /// message, takes the right one and closes, and the library writes notes.
+    @Test func theRecoverySheetTakesTheKeyAndLetsNotesBeWritten() async throws {
+        let fixture = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = LocalStore(root: fixture.library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
+        try await store.open()
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.createNote(title: "Before", body: "", at: Date())
+        }
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        let recovery = VaultRecovery(store: store)
+        let verified = Task { await recovery.verify(in: window, locked: false) }
+        try await waitUntil { window.attachedSheet?.isKeyWindow == true }
+        let sheet = try #require(window.attachedSheet)
+        let content = try #require(sheet.contentView)
+        #expect(content.frame.size == NSSize(width: 520, height: 280), "the form can be seen")
+        func shows(_ text: String) -> Bool {
+            AXItem.tree(content, includeNativeSubviews: true).contains { $0.label == text || $0.value == text }
+        }
+        func field() -> NSSecureTextField? {
+            ((sheet.firstResponder as? NSTextView)?.delegate as? NSSecureTextField)
+        }
+        try await waitUntil { shows(key) }
+        sheet.sendEvent(Key.returnKey.event(in: sheet))
+
+        for typed in ["WRONG-KEY", key] {
+            try await waitUntil { field()?.stringValue == "" }
+            for character in typed { sheet.sendEvent(Key.character(String(character)).event(in: sheet)) }
+            try await waitUntil { field()?.stringValue == typed }
+            sheet.sendEvent(Key.returnKey.event(in: sheet))
+            if typed != key { try await waitUntil { shows(Self.wrongKey) } }
+        }
+        #expect(await verified.value)
+        #expect(window.attachedSheet == nil)
+        #expect(try await store.vaultRecoveryStatus() == .confirmed)
+        _ = try await store.createNote(title: "After", body: "", at: Date())
+        await store.close()
+    }
+
+    private static let wrongKey =
+        "This key couldn’t open the library. Check the letters, numbers and hyphens in your saved key."
 
     /// Cancelling a review drops the whole batch, writes nothing, and leaves the section ready to import again.
     @Test func cancellingAReviewLeavesNoSourceAndCanStartAgain() async throws {
@@ -221,6 +272,7 @@ import Testing
         try await waitUntil { window.attachedSheet != nil }
         let recovery = try #require(window.attachedSheet)
         #expect(recovery.title == "Verify Recovery Key")
+        #expect(recovery.contentView?.frame.size == NSSize(width: 520, height: 280), "the form can be seen")
         #expect(recovery.sharingType == .none)
         window.endSheet(recovery, returnCode: .cancel)
         await #expect(throws: StoreError.recoveryRequired) { try await refused.value }
