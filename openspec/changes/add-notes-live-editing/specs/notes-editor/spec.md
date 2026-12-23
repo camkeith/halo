@@ -571,7 +571,7 @@ Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, R
 - **THEN** the text reads `Intro`, a blank line and `Plans`, which parse as two paragraphs
 
 ### Requirement: Lists without markers
-In a list item, Return SHALL start the next item with the same marker, the next number or an empty checkbox; Return on an empty item SHALL outdent a nested item, and otherwise end the list, or split it when the item is in its middle; and Tab and Shift-Tab SHALL indent and outdent the item by its parent's content offset, each as one Undo. Where the item above already holds nested items, Tab SHALL put the item at the end of their list, at its column. These keys SHALL not act in code blocks, front matter, while marked text is composing, or while the completion popover is open.
+In a list item, Return SHALL start the next item with the same marker, the next number or an empty checkbox; Return on an empty item SHALL outdent a nested item, and otherwise end the list, or split it when the item is in its middle; and Tab and Shift-Tab SHALL indent and outdent the item by its parent's content offset, each as one Undo. These keys SHALL not act in code blocks, front matter, while marked text is composing, or while the completion popover is open.
 
 #### Scenario: Continue and end a list
 - **WHEN** the owner types `- [ ] Call Jon`, presses Return, types "Email Cameron", presses Return twice
@@ -611,11 +611,7 @@ Tab on a list item with no earlier sibling to nest under, and Shift-Tab on a top
 - **THEN** the note's text is unchanged and no Undo is registered
 
 ### Requirement: Numbered lists renumber
-When a list key adds, removes, indents or outdents an item of a numbered list that counted up by one, the later items of that list SHALL be renumbered within the same edit. A list split around body text SHALL keep its later numbers, and two halves joined again SHALL be renumbered so the second continues the first when it counted up by one. A numbered item that joins a list by Tab, Shift-Tab or Numbered List SHALL go on from the last item of that list, whatever lines that item holds, and a list that repeats one number SHALL go on repeating it.
-
-#### Scenario: Tab into a list whose last item has nested items
-- **WHEN** the caret is in "d" of `1. a`, `   1. b`, `      1. c`, `2. d` and the owner presses Tab, then Return
-- **THEN** "d" reads `   2. d` and the new item reads `   3. `
+When a list key adds, removes, indents or outdents an item of a numbered list that counted up by one, the later items of that list SHALL be renumbered within the same edit. A list split around body text SHALL keep its later numbers, and two halves joined again SHALL be renumbered so the second continues the first when it counted up by one.
 
 #### Scenario: Numbers follow
 - **WHEN** the caret is at the end of the first item of `1. a`, `2. b`, `3. c` and the owner presses Return and types "x"
@@ -625,6 +621,17 @@ When a list key adds, removes, indents or outdents an item of a numbered list th
 - **GIVEN** Live Preview shows the list `1. a`, `2. b`, `3. c` with the caret before "b"
 - **WHEN** the owner presses Backspace
 - **THEN** the text reads `1. a`, a blank line, `b`, a blank line and `3. c`, and "b" parses as a paragraph
+
+### Requirement: Items join the list that is there
+Where the item above already holds nested items, Tab SHALL put the item at the end of their list, at its column. A numbered item that joins a list by Tab, Shift-Tab or Numbered List SHALL go on from the item before it there, whatever lines that item holds, and a list that repeats one number SHALL go on repeating it.
+
+#### Scenario: Tab into a list whose last item has nested items
+- **WHEN** the caret is in "d" of `1. a`, `   1. b`, `      1. c`, `2. d` and the owner presses Tab, then Return
+- **THEN** "d" reads `   2. d` and the new item reads `   3. `
+
+#### Scenario: Tab twice in a list indented with tabs
+- **WHEN** the caret is in "c" of `- a`, a tab and `- b`, `- c` and the owner presses Tab twice
+- **THEN** the first Tab puts "c" beside "b" and the second nests it in "b"
 
 ### Requirement: Numbers under a moved item
 The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it, beside those items and not inside the last of them. An item whose number grows a digit SHALL keep its nested lines.
