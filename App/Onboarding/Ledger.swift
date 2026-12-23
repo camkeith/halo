@@ -155,8 +155,11 @@ extension WaitReason {
     /// model's ledger state and its check.
     static func from(readiness: ModelReadiness?, consent: Bool, engine: String, check: ModelCheckPhase?) -> WaitReason {
         switch readiness ?? .missing {
-        case .missing, .paused: consent ? .downloading : .notDownloaded
-        case .queued, .downloading, .verifying: .downloading
+        case .paused: .downloadPaused
+        case .missing: consent ? .queued : .notDownloaded
+        case .queued: .queued
+        case .verifying: .verifying
+        case .downloading: .downloading
         case .failed: .downloadFailed
         case .ready: from(engine: engine, check: check)
         }

@@ -101,11 +101,11 @@ Onboarding copy SHALL NOT promise more than the product does: it SHALL say "noth
 - **THEN** its paragraph says there is no account and that nothing leaves without asking, and no onboarding text says "nothing you say leaves"
 
 ### Requirement: Typing request on macOS 27.3
-On 27.3 and later, the first press of the typing step's primary action SHALL call `CGRequestPostEventAccess()` and `AXIsProcessTrustedWithOptions` with the prompt option once, then open the `Privacy_Accessibility` pane with a guide that describes the + flow and the option that lets Halo control all apps.
+On 27.3 and later, the first press of the typing step's primary action SHALL call `CGRequestPostEventAccess()` and `AXIsProcessTrustedWithOptions` once each, using the prompt option and the all-applications target when available, then open the `Privacy_Accessibility` pane with a guide that describes the + flow and the option that lets Halo control all apps.
 
 #### Scenario: First press
 - **WHEN** the regime is System & App Protection Override and the user presses Open System Settings on the typing step
-- **THEN** both request calls run once, the pane opens, and the guide lists "Click + below the list" first
+- **THEN** both request calls run once, the pane opens, and the guide points to Recently Requested and Applications under +
 
 ### Requirement: Grants are detected live
 While a permission step, the Settings guide or Diagnostics is visible, Halo SHALL re-check that permission every 500 ms and at once when Halo becomes active, without a relaunch. On a grant Halo SHALL show the granted state within 0.5 seconds, request activation if another app is frontmost, show "Allowed" with Back to Halo in the guide, and advance 0.6 seconds later (at most 1.2 seconds after the grant), except on the Microphone step.
@@ -385,3 +385,19 @@ Every onboarding step and state named in design.md D15, the Settings guide panel
 #### Scenario: Snapshot run
 - **WHEN** `make snapshots` runs
 - **THEN** `build/snapshots` holds 90 PNGs; the onboarding PNGs, including `onboarding-try-result-light.png` and `onboarding-try-result-dark.png`, are 1520 by 1040 pixels and the Diagnostics PNGs are 1280 by 1120 pixels on a 2x display
+
+
+### Requirement: Speech exercise readiness
+Try it and Any app SHALL show the required speech engine's state before inviting dictation. A blocked exercise SHALL offer Skip. The exercise download SHALL request only speech, independently of the optional model checklist.
+
+#### Scenario: Speech is missing
+- **WHEN** only cleanup is selected and no installed engine can serve the language
+- **THEN** the exercise offers Download Speech Model and Skip, and the checklist keeps its own download action
+
+#### Scenario: Speech is pending
+- **WHEN** the speech model is queued, downloading, paused, verifying or starting
+- **THEN** the exercise describes the current state and does not invite recording
+
+#### Scenario: Speech is usable
+- **WHEN** the routed speech engine can serve the exercise language and its required check passes
+- **THEN** the exercise displays its recording instructions without waiting on optional cleanup

@@ -66,17 +66,17 @@ import Testing
         let line: String
     }
 
-    nonisolated static let downloadingLine = "Waiting for the speech model to finish downloading."
+    nonisolated static let downloadingLine = "You can skip this step while the download continues."
     nonisolated static let installed = ModelReadiness.ready(URL(filePath: "/Models"))
     nonisolated static let waits: [Wait] = [
         Wait(
             readiness: nil, consent: false, check: nil,
-            line: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."),
-        Wait(readiness: nil, consent: true, check: nil, line: downloadingLine),
+            line: "Download the speech model from Hugging Face to dictate on this Mac, or skip this step."),
+        Wait(readiness: nil, consent: true, check: nil, line: WaitReason.queued.line),
         Wait(
             readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, check: nil,
             line: downloadingLine),
-        Wait(readiness: .verifying, consent: true, check: nil, line: downloadingLine),
+        Wait(readiness: .verifying, consent: true, check: nil, line: WaitReason.verifying.line),
         Wait(
             readiness: .failed(.download(description: "offline")), consent: true, check: nil,
             line: "The speech model didn't download. Try Again starts the download again."),

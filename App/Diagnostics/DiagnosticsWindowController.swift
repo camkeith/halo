@@ -142,7 +142,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             let guide = guide ?? SettingsGuidePanel(anchorWindow: window)
             self.guide = guide
             guide.show(pane: pane, regime: monitor.report.regime)
-            pane.open()
+            pane.requestAndOpen()
             watchGrant(pane)
         case .quitAndReopen:
             Relaunch.quitAndReopen()

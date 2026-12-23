@@ -454,14 +454,15 @@ import Testing
         harness.session.cancel()
     }
 
-    @Test func globeLineMatchesTheCopy() {
+    @Test func globeLineMatchesTheCopy() async {
         let harness = OnboardingModelTests.Harness(
-            step: .tryIt,
+            step: .tryIt, prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) },
             configureDictation: { _, settings in
                 settings.key = .fn
                 settings.controlOption = false
             })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         let tail = " Set it to Do Nothing to use Fn with Halo."
         let cases: [(Int?, String)] = [
             (nil, "Your Globe key may open Emoji or switch input sources." + tail),

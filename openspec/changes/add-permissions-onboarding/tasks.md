@@ -169,3 +169,9 @@ Run each on the dev Mac with a `make build` Debug app at `build/DerivedData/Buil
 ## 15. QA round 1 tail
 
 - [x] 15.1 #189: the engine poll asks `prepare()` once, then reads `status()` while the load runs. Verify: `OnboardingModelTests/aFailedEngineLoadIsNotRestartedByThePoll` fails before the change and passes after it.
+
+## First-run follow-up
+
+- [x] Verify the model check track stays inside its bounds, the grant label stays still and adjacent steps never stack.
+- [x] Verify speech exercises show the current engine state, offer the relevant recovery and allow skipping.
+- [x] Review a native window recording through completion.

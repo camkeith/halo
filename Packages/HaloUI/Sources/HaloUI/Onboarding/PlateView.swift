@@ -337,7 +337,8 @@ private struct StepIndexView: View {
                             (current ? HaloTokens.Color.ink : done ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3)
                                 .color
                         )
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                 }
                 .frame(minHeight: 24)
             }
@@ -427,13 +428,14 @@ private struct LedgerRowView: View {
     private func statusBody(_ row: LedgerRow, elapsed: TimeInterval?) -> some View {
         let checking = elapsed.map(ModelCheckCopy.showsTrack(elapsed:)) == true && row.checkingSince != nil
         let timer = elapsed.flatMap { ModelCheckCopy.showsTimer(elapsed: $0) ? LedgerRow.duration($0) : nil }
+        let checkStatus = checking ? (timer.map { "checking · \($0)" } ?? "checking") : nil
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                     Text(row.name)
                         .haloTextStyle(HaloTokens.Typography.callout)
                         .foregroundStyle(HaloTokens.Color.ink.color)
-                    if let status = row.statusText ?? (row.checkingSince == nil ? nil : timer) {
+                    if let status = row.statusText ?? checkStatus {
                         Text(status)
                             .haloTextStyle(HaloTokens.Typography.monoMeta)
                             .foregroundStyle(HaloTokens.Color.ink2.color)

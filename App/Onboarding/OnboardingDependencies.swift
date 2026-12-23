@@ -99,6 +99,12 @@ extension ResourceCoordinator: ModelInstalling {}
         return true
     }
 
+    /// An exercise can request speech while an earlier checklist install is still using the disk.
+    func hasPendingRequest(_ id: ModelSpec.ID) -> Bool {
+        guard let task, task.requested.contains(id), !skipped.contains(id) else { return false }
+        return (try? egress.check(task.permit)) != nil
+    }
+
     /// Leaves `id` out of the running sequence and out of the next launch. The coordinator still deletes the files.
     func skip(_ id: ModelSpec.ID) {
         skipped.insert(id)

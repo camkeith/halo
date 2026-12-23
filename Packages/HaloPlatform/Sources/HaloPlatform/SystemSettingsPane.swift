@@ -43,7 +43,7 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
                 ["Privacy & Security › Microphone", "Turn on \(appName)"]
             case .typing where regime == .protectionOverride:
                 [
-                    "Click + below the list", "Choose \(appName) in Applications",
+                    "Click + below the list", "Choose \(appName) under Recently Requested or in Applications",
                     "Choose the option that lets \(appName) control all apps", "Click Allow and enter your password",
                 ]
             case .typing:
@@ -91,6 +91,21 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         }
     }
 
+    /// User-initiated repairs outside onboarding, which manages its own prompt and guide sequence.
+    @MainActor public func requestAndOpen() {
+        switch self {
+        case .typing where ControlPermission.liveScope() == .notGranted:
+            #if !HALO_APP_STORE
+                if PermissionRegime.current == .protectionOverride { PermissionRequests.requestPostEvent() }
+            #endif
+            PermissionRequests.promptTyping()
+        case .inputMonitoring where !CGPreflightListenEventAccess():
+            PermissionRequests.requestListen()
+        default: break
+        }
+        open()
+    }
+
     /// Opens the pane, or the Privacy & Security root when no handler takes the pane's URL.
     @MainActor public func open() {
         if !NSWorkspace.shared.open(url) {
@@ -112,7 +127,11 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         #if HALO_APP_STORE
             requestPostEvent()
         #else
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            var options: [String: Any] = ["AXTrustedCheckOptionPrompt": true]
+            if let key = ControlPermission.targetKey, let all = ControlPermission.allApplications {
+                options[key] = all
+            }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         #endif
     }
 

@@ -7,8 +7,9 @@ extension EnvironmentValues {
 }
 
 /// A model check's in-between state (add-model-self-test D8): the plate's 2 pt `sunken` track with a solid graphite
-/// segment a quarter of the track wide that travels left to right in 1.2 s with ease-in-out and starts over. It
-/// says "working" without a percentage the check cannot know. No gradient, highlight, glow or pulse; graphite only.
+/// segment a quarter of the track wide that comes in at the left end, crosses in 1.2 s at a steady speed, leaves at the
+/// right end and starts over. It says "working" without a percentage the check cannot know. No gradient, highlight,
+/// glow or pulse; graphite only.
 /// Under Reduce Motion the segment is not drawn and the track stays still. The 300 ms and 3 s thresholds belong
 /// to the row that shows it (`ModelCheckCopy`).
 public struct CheckTrack: View {
@@ -28,13 +29,13 @@ public struct CheckTrack: View {
         !reduceMotion && !frozen
     }
 
-    /// The segment's leading edge as a fraction of the track at `time` seconds: 0 at the start of each pass,
-    /// easing in and out to 0.75, where its trailing edge meets the end of the track.
+    /// The segment's leading edge as a fraction of the track at `time` seconds. A pass starts at -0.25, just before the
+    /// track, and ends at 1, just past it, so the segment never stops or jumps in
+    /// sight. An easing would slow it down to a sliver at each end.
     public nonisolated static func segmentOffset(at time: TimeInterval) -> Double {
         let phase = time.truncatingRemainder(dividingBy: period) / period
         let t = phase < 0 ? phase + 1 : phase
-        let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-        return eased * (1 - segmentWidth)
+        return t * (1 + segmentWidth) - segmentWidth
     }
 
     public var body: some View {
@@ -43,25 +44,27 @@ public struct CheckTrack: View {
                 ProgressBar(fraction: 0)
             } else if Self.drawsSegment(reduceMotion: reduceMotion, frozen: frozen) {
                 TimelineView(.animation) { context in
-                    track(offset: Self.segmentOffset(at: context.date.timeIntervalSinceReferenceDate))
+                    Self.track(offset: Self.segmentOffset(at: context.date.timeIntervalSinceReferenceDate))
                 }
             } else {
-                track(offset: 0)
+                Self.track(offset: 0)
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func track(offset: Double) -> some View {
+    /// The track with the part of the segment that is on it.
+    static func track(offset: Double) -> some View {
         ProgressBar(fraction: 0)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
                     Rectangle()
                         .fill(HaloTokens.Color.graphite.color)
-                        .frame(width: proxy.size.width * Self.segmentWidth)
+                        .frame(width: proxy.size.width * segmentWidth)
                         .offset(x: proxy.size.width * offset)
                 }
             }
+            .clipped()
     }
 }
 

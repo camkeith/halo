@@ -29,9 +29,18 @@ struct PermissionRow: View {
     var body: some View {
         if let name = state.permissionName, let value = state.permissionValue {
             HStack(spacing: HaloTokens.Spacing.sm) {
-                StatusGlyph(state.permissionStatus)
-                    .id(state.permissionStatus)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
+                ZStack {
+                    StatusGlyph(state.permissionStatus)
+                        .id(state.permissionStatus)
+                        .transition(
+                            .asymmetric(
+                                insertion: reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity),
+                                removal: .identity))
+                }
+                .animation(
+                    .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.stamp),
+                    value: state.permissionStatus
+                )
                 Text(name)
                     .haloTextStyle(HaloTokens.Typography.label)
                     .foregroundStyle(HaloTokens.Color.ink.color)
@@ -41,10 +50,6 @@ struct PermissionRow: View {
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
             .frame(minHeight: 24)
-            .animation(
-                .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.stamp),
-                value: state.permissionStatus
-            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(name)
             .accessibilityValue(value)

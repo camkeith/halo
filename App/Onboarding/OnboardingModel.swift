@@ -196,7 +196,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             cleanup: TryItCleanup(
                 settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
             preferredEngine: { [selfTests, settings = dictation.settings] in
-                selfTests.preferredEngine(pin: settings.speechPin)
+                selfTests.speechRoute(pin: settings.speechPin, language: settings.mainLanguage).preferred
             },
             clock: clock, voiceOver: dictation.voiceOver)
         anywhere = AnywhereStep(
@@ -280,7 +280,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
     private var anywhereWait: WaitReason? {
         let conditions = tryItConditions
-        return conditions.status?.canServe(dictation.settings.mainLanguage) == true ? nil : conditions.wait
+        return conditions.engineChecked ? nil : conditions.wait
     }
 
     /// The plate's ledger, one row per model first run offers (not the word boosting model, add-personalization D6),
@@ -290,10 +290,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let pin = dictation.settings.speechPin
         return DownloadChoice.firstRunModels.map { spec in
             LedgerRow.make(
-                spec: spec, readiness: installer.readiness[spec.id], consent: consented(spec.id),
+                spec: spec, readiness: installer.readiness[spec.id], consent: requested(spec.id),
                 meter: meters[spec.id], check: selfTests.checks[spec.id],
                 route: selfTests.route(for: spec.id, pin: pin),
-                checked: choice.contains(spec.id), withheld: removedModels.contains(spec.id))
+                checked: choice.contains(spec.id) || installs.hasPendingRequest(spec.id),
+                withheld: removedModels.contains(spec.id))
         }
     }
 
@@ -307,14 +308,18 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         return names
     }
 
+    private var exerciseLanguage: DictationLanguage {
+        step == .anywhere ? dictation.settings.language : tryIt.language
+    }
+
     /// The engine Try it records with and waits on (add-model-self-test D9): the one `SpeechRoute` asks for (the
     /// user's choice, or the way around a failed check), else a model on this Mac or still on its way (the choice, then
     /// Parakeet Ultra, then Parakeet TDT v2 for English), else the engine that serves dictation now. With none, the
     /// model whose download stopped, which Try Again starts again, or Parakeet Ultra, which Try it offers to download.
     private var routedEngine: SpeechEngineID {
-        let language = step == .anywhere ? dictation.settings.mainLanguage : tryIt.language
+        let language = exerciseLanguage
         let pin = dictation.settings.speechPin
-        let route = selfTests.speechRoute(pin: pin)
+        let route = selfTests.speechRoute(pin: pin, language: language)
         if let preferred = route.preferred,
             selfTests.speechStatus != nil || preferred == .appleSpeech || arriving(preferred)
         {
@@ -340,10 +345,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         switch installer.readiness[id] {
         case .ready?, .downloading?, .verifying?, .queued?: return true
         case .paused?, .failed?: return false
-        case .missing?: return consented(id) && choice.contains(id)
+        case .missing?: return requested(id)
         case nil:
             if let state = selfTests.speechStatus?.engines[engine], state != .notInstalled { return true }
-            return consented(id) && choice.contains(id)
+            return requested(id)
         }
     }
 
@@ -363,20 +368,28 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let check = selfTests.checks[id]
         let wait: WaitReason
         let checked: Bool
-        if engine == .appleSpeech {
+        let language = exerciseLanguage
+        let status = selfTests.speechStatus
+        let installed = if case .ready? = installer.readiness[id] { true } else { false }
+        if engine == .appleSpeech, let status, !status.appleLanguages.contains(language) {
+            wait = .languageUnavailable
+            checked = false
+        } else if case .failed? = status?.engines[engine], engine == .appleSpeech || installed {
+            wait = .engineFailed(engine: engine.displayName, failure: .couldNotStart)
+            checked = false
+        } else if engine == .appleSpeech {
             wait = WaitReason.from(engine: engine.displayName, check: check)
             checked = check == nil || check?.isPassed == true
         } else {
             wait = WaitReason.from(
-                readiness: installer.readiness[id], consent: consented(id), engine: engine.displayName, check: check)
+                readiness: installer.readiness[id], consent: requested(id),
+                engine: engine.displayName, check: check)
             checked = check?.isPassed == true
         }
-        // While that engine loads, the service may still hand a session to an engine that failed its check.
-        let now = selfTests.speechRoute(pin: dictation.settings.speechPin).engine
-        let nowFailed = if let now, case .failed? = selfTests.speechChecks[now] { true } else { false }
+        let now = selfTests.speechRoute(pin: dictation.settings.speechPin, language: language).engine
         return TryItConditions(
             microphone: monitor.report.microphone, status: selfTests.speechStatus, engine: engine, wait: wait,
-            engineChecked: checked && !nowFailed)
+            engineChecked: checked && now == engine)
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }
@@ -399,6 +412,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             checkModelAgain: { [weak self] in self?.selfTests.checkAgain($0) },
             useFallback: { [weak self] in self?.selfTests.useFallback(for: $0) },
             removeModel: { [weak self] in self?.removeModel($0) },
+            downloadSpeech: { [weak self] in self?.downloadSpeech() },
             downloadModels: { [weak self] in self?.downloadModels() },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
@@ -484,6 +498,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         removedModels.subtract(ids)
     }
 
+    /// Exercise consent covers only the missing speech engine, even when cleanup is checked.
+    private func downloadSpeech() {
+        guard state.primaryButton == .downloadModels else { return }
+        let id = ModelSelfTests.modelID(for: routedEngine)
+        if installs.download([id], resumesChecklist: false) { removedModels.remove(id) }
+    }
+
     private func toggleModel(_ id: String) {
         choice.toggle(id)
         selectionTick += 1
@@ -495,6 +516,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         removedModels.insert(id)
         installs.skip(id)
         Task { await installer.remove(id) }
+    }
+
+    private func requested(_ id: ModelSpec.ID) -> Bool {
+        installs.hasPendingRequest(id) || (consented(id) && choice.contains(id))
     }
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
@@ -602,7 +627,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         guard let status = selfTests.speechStatus else { return true }
         let engine = routedEngine
         if case .failed = status.engines[engine] { return false }
-        let language = step == .anywhere ? dictation.settings.mainLanguage : tryIt.language
+        let language = exerciseLanguage
         return !SpeechServiceStatus.canServe(
             engine, language: language, ultra: status.engines[.ultra] ?? .notInstalled,
             v2: status.engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(status.appleLanguages))
@@ -869,6 +894,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             case .full:
                 advance()
             case .chosenAppsOnly:
+                effects.promptTyping()
                 openWithGuide(.typing, lines: SystemSettingsPane.allAppsGuideLines(appName: appName))
             case .notGranted:
                 requestTyping()
@@ -908,10 +934,14 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             acceptWelcomeTerms()
             advance()
         case .microphone: advance()
-        case .typing: openWithGuide(.typing)
-        case .hotkey: openWithGuide(.inputMonitoring)
+        case .typing: requestTyping(openPane: true)
+        case .hotkey: requestInputMonitoring()
         case .anywhere:
-            if case .copied = state.anywherePhase { openWithGuide(.typing) } else { practiceNote.create() }
+            if case .copied = state.anywherePhase {
+                requestTyping(openPane: true)
+            } else {
+                practiceNote.create()
+            }
         case .tryIt, .shortcuts, .complete: break
         }
     }
@@ -942,18 +972,15 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Before 27.3 the first press shows the system prompt (which offers its own Open System Settings) with the
     /// guide, and later presses open the pane. On 27.3 the request calls run once (they may list Halo under
     /// "Recently Requested"), then every press opens the pane with the guide.
-    private func requestTyping() {
+    private func requestTyping(openPane: Bool = false) {
         let regime = monitor.report.regime
-        if regime == .protectionOverride {
-            if !typingRequested {
-                effects.requestPostEvent()
-                effects.promptTyping()
-                typingRequested = true
-            }
-            openWithGuide(.typing)
-        } else if !typingRequested {
+        let firstRequest = !typingRequested && monitor.report.scope == .notGranted
+        if firstRequest {
             typingRequested = true
+            if regime == .protectionOverride { effects.requestPostEvent() }
             effects.promptTyping()
+        }
+        if firstRequest && regime != .protectionOverride && !openPane {
             guide.show(.typing, regime, nil)
             awaitingReturn = true
         } else {

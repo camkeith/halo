@@ -23,6 +23,23 @@ import Testing
         return state
     }
 
+    @Test func offlineSpeechRecoveryKeepsSkipAvailable() {
+        for reason in [WaitReason.notDownloaded, .downloadPaused, .downloadFailed] {
+            let exercise = state(.tryIt) {
+                $0.tryPhase = .waitingForModel(reason)
+                $0.modelDownloadsOffline = true
+            }
+            #expect(!exercise.primaryEnabled)
+            #expect(exercise.secondaryButtons == [.skip])
+            let anywhere = state(.anywhere) {
+                $0.anywherePhase = .waitingForModel(reason)
+                $0.modelDownloadsOffline = true
+            }
+            #expect(!anywhere.primaryEnabled)
+            #expect(anywhere.secondaryButtons == [.skip])
+        }
+    }
+
     /// Every D13 headline and primary title, word for word.
     @Test func headlinesAndPrimaryTitles() {
         let cases: [(OnboardingViewState, String, String?)] = [
@@ -77,7 +94,8 @@ import Testing
                 }, "The speech model needs another try.", "Check Again"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) },
+                "The speech model needs another try.",
                 "Try Again"
             ),
             (
@@ -87,10 +105,10 @@ import Testing
                         LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
                         LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
                     ]
-                }, "Hold Fn and say hello.", "Download 2 models (1.1 GB)"
+                }, "Set up speech recognition.", "Download Speech Model"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Hold Fn and say hello.",
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Downloading the speech model.",
                 "Hold to Talk"
             ),
             (
@@ -172,11 +190,11 @@ import Testing
         #expect(state(.tryIt).secondaryButtons == [.skip])
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }.paragraph
-                == "Waiting for the speech model to finish downloading."
+                == "You can skip this step while the download continues."
         )
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.notDownloaded) }.paragraph
-                == "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
+                == "Download the speech model from Hugging Face to dictate on this Mac, or skip this step."
         )
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }.paragraph
@@ -309,12 +327,12 @@ import Testing
         }
         #expect(state(.microphone) { $0.ledger = cleared }.ledgerDownloadTitle == "Select a model")
         #expect(!state(.microphone) { $0.ledger = cleared }.ledgerDownloadEnabled)
-        // On Try it the download is the primary, so the ledger does not repeat it.
+        // The checklist and the speech-only exercise have different download actions.
         #expect(
             state(.tryIt) {
                 $0.ledger = rows
                 $0.tryPhase = .waitingForModel(.notDownloaded)
-            }.ledgerDownloadTitle == nil)
+            }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
         let queued = rows.map { LedgerRow(id: $0.id, name: $0.name, phase: .queued(totalBytes: 1)) }
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
@@ -606,10 +624,10 @@ import Testing
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
             (any(.microphoneNeeded(denied: true)), "Halo can't hear you yet.", "Open System Settings", [.skip]),
-            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Now try it in any app.", "Skip", []),
+            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Getting speech ready.", "Skip", []),
             (
                 any(.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))),
-                "Now try it in any app.", "Try Again", [.skip]
+                "The speech model needs another try.", "Try Again", [.skip]
             ),
         ]
         for (state, headline, primary, secondary) in cases {

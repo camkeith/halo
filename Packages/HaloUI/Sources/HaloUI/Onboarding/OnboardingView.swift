@@ -38,13 +38,14 @@ private struct OnboardingColumn: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            // A departing page must neither occupy a second row nor paint over the incoming instructions.
+            ZStack(alignment: .topLeading) {
                 content
                     .id(state.currentStep)
                     .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
+                        .asymmetric(
+                            insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)),
+                            removal: .identity)
                     )
             }
             // The same width with and without a scroll bar that always shows, which stands in the trailing inset.

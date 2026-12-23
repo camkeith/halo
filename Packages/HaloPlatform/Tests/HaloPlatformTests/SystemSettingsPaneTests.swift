@@ -40,7 +40,7 @@ struct SystemSettingsPaneTests {
     @Test func typingLinesOn27Point3() {
         #expect(
             SystemSettingsPane.typing.guideLines(regime: .protectionOverride, appName: "Halo") == [
-                "Click + below the list", "Choose Halo in Applications",
+                "Click + below the list", "Choose Halo under Recently Requested or in Applications",
                 "Choose the option that lets Halo control all apps", "Click Allow and enter your password", end,
             ])
     }

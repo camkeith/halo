@@ -27,8 +27,12 @@ import Testing
             configure: {
                 $0.listen = true
                 configure($0)
-            }, prepare: { Self.ready })
-        _ = await eventually { harness.model.state.anywherePhase != .waitingForModel(.notDownloaded) }
+            }, readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            prepare: { Self.ready }, passed: [OnboardingModelTests.ultraID])
+        _ = await eventually {
+            harness.selfTests.speechStatus != nil
+                && harness.model.state.anywherePhase != .waitingForModel(.loading(engine: "Parakeet Ultra"))
+        }
         return harness
     }
 
@@ -149,6 +153,7 @@ import Testing
         #expect(state.primaryTitle == "Continue")
         #expect(state.secondaryButtons == [.allowTyping])
         harness.model.actions.perform(.allowTyping, asPrimary: false)
+        #expect(harness.recorder.prompts == 1)
         #expect(harness.recorder.opened == [.typing])
         harness.model.actions.perform(.continue, asPrimary: true)
         let row = try #require(harness.model.state.completion.first { $0.name == "Any app" })
@@ -247,6 +252,19 @@ import Testing
         #expect(harness.recorder.opened == [.inputMonitoring])
     }
 
+    @Test func readyServiceStillWaitsForSpeechCheck() async {
+        let gate = OnboardingModelTests.SampleGate()
+        let harness = Harness(
+            step: .anywhere, configure: { $0.listen = true },
+            readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            prepare: { Self.ready }, makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.speechStatus == Self.ready })
+        #expect(harness.model.state.anywherePhase == .waitingForModel(.loading(engine: "Parakeet Ultra")))
+        gate.release()
+        #expect(await eventually { harness.model.state.anywherePhase == .ready })
+    }
+
     @Test func microphoneAndModelWaitUseTryItsCopy() async {
         let harness = await harness { $0.microphone = .notDetermined }
         defer { harness.cleanUp() }
@@ -255,7 +273,7 @@ import Testing
         let waiting = Harness(step: .anywhere, configure: { $0.listen = true })
         defer { waiting.cleanUp() }
         #expect(waiting.model.state.anywherePhase == .waitingForModel(.notDownloaded))
-        #expect(waiting.model.state.primaryTitle == "Download 2 models (1.1 GB)")
+        #expect(waiting.model.state.primaryTitle == "Download Speech Model")
         #expect(waiting.model.state.secondaryButtons == [.skip])
     }
 

@@ -518,7 +518,7 @@ import Testing
         #expect(harness.model.state.guideLines.first?.hasPrefix("Click + below the list") == true)
     }
 
-    /// macOS 27.3 Choose Apps: Allow All Apps opens the typing pane with the all-apps guide, without a request.
+    /// macOS 27.3 Choose Apps: Allow All Apps explicitly requests the broader scope before opening the pane.
     @Test func chosenAppsOnlyOpensTheTypingPane() {
         let harness = Harness(
             step: .typing,
@@ -531,7 +531,7 @@ import Testing
         harness.model.actions.primary()
         #expect(harness.recorder.opened == [.typing])
         #expect(harness.recorder.guides == [.typing])
-        #expect(harness.recorder.prompts == 0)
+        #expect(harness.recorder.prompts == 1)
         #expect(harness.recorder.postEventRequests == 0)
         #expect(harness.model.state.guideLines == SystemSettingsPane.allAppsGuideLines(appName: "Halo"))
     }
@@ -1502,7 +1502,42 @@ import Testing
 
     // MARK: Try it recovery (D10 "Readiness")
 
-    /// After Download Later, Try it's primary downloads the models; after a failed download, Try Again installs
+    @Test func unavailableAppleLanguageDoesNotOfferAnUnrelatedModel() async {
+        let harness = Harness(
+            step: .tryIt, prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) },
+            configureDictation: { _, settings in settings.language = .ja })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .waitingForModel(.languageUnavailable) })
+        #expect(!harness.model.state.primaryEnabled)
+        #expect(harness.model.state.secondaryButtons == [.skip])
+    }
+
+    @Test func failedServiceOverridesAnEarlierPass() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .failed(description: "load")], appleLanguages: []) },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.primaryButton == .checkAgain })
+        harness.model.actions.toggleRecording()
+        #expect(harness.speech.requests.isEmpty)
+    }
+
+    @Test func uncheckedSpeechDoesNotWaitOnCleanupConsent() async {
+        let harness = Harness(step: .tryIt, readiness: [Self.ultraID: .missing])
+        defer { harness.cleanUp() }
+        harness.model.actions.toggleModel(Self.ultraID)
+        harness.model.downloadModels()
+        #expect(harness.progress.downloadConsent)
+        #expect(harness.model.state.tryPhase == .waitingForModel(.notDownloaded))
+        #expect(harness.model.state.primaryEnabled)
+        harness.model.actions.perform(.downloadModels, asPrimary: true)
+        #expect(harness.model.state.tryPhase == .waitingForModel(.queued))
+        #expect(!harness.model.state.primaryEnabled)
+        #expect(await eventually { harness.installer.installed.last == Self.ultraID })
+    }
+
+    /// After Download Later, Try it's primary downloads speech alone; after a failed download, Try Again installs
     /// Parakeet Ultra again.
     @Test func tryItWaitingActionsRecover() async {
         let ultra = ModelRegistry.parakeetUltra.id
@@ -1510,17 +1545,17 @@ import Testing
         defer { harness.cleanUp() }
         #expect(harness.model.state.tryPhase == .waitingForModel(.notDownloaded))
         #expect(harness.model.state.primaryButton == .downloadModels)
-        #expect(harness.model.state.primaryTitle == "Download 2 models (1.1 GB)")
+        #expect(harness.model.state.primaryTitle == "Download Speech Model")
         harness.model.actions.perform(.downloadModels, asPrimary: true)
-        #expect(harness.progress.downloadConsent)
-        #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+        #expect(!harness.progress.downloadConsent)
+        #expect(await eventually { harness.installer.installed == [ultra] })
 
         harness.installer.readiness[ultra] = .failed(.download(description: "offline"))
         #expect(await eventually { harness.model.state.tryPhase == .waitingForModel(.downloadFailed) })
         #expect(harness.model.state.primaryButton == .tryAgain)
         harness.model.actions.perform(.tryAgain, asPrimary: true)
         #expect(harness.installer.installed.last == ultra)
-        #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
+        #expect(harness.installer.installed.count == 2)
     }
 
     // MARK: The routed engine's check (add-model-self-test D9)
@@ -1582,7 +1617,7 @@ import Testing
             await eventually {
                 harness.capture.started > 0 && harness.selfTests.speechStatus?.engines[.ultra] == .ready
             })
-        #expect(harness.model.state.tryPhase == .waitingForModel(.downloading))
+        #expect(harness.model.state.tryPhase == .waitingForModel(.verifying))
         harness.model.actions.toggleRecording()
         #expect(harness.capture.recordings == 0)
         harness.model.actions.cancelRecording()
@@ -2190,15 +2225,17 @@ import Testing
 
     /// Fn with the Control and Option fallback: VoiceOver blocks the fallback, so Try it names Fn (issue #134).
     /// Turning VoiceOver off restores the usual Control and Option instruction without changing the stored key.
-    @Test func voiceOverAdvertisesFnWhenControlAndOptionIsOnlyTheFallback() {
+    @Test func voiceOverAdvertisesFnWhenControlAndOptionIsOnlyTheFallback() async {
         let harness = Harness(
             step: .tryIt, configure: { $0.fnUsage = 2 },
+            prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) },
             configureDictation: { dictation, settings in
                 dictation.voiceOver = true
                 settings.key = .fn
                 settings.controlOption = true
             })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         #expect(harness.settings.key == .fn)
         #expect(harness.model.state.headline == "Hold Fn and say hello.")
         harness.dictation.voiceOver = false
@@ -2208,14 +2245,16 @@ import Testing
     }
 
     /// Right Option still starts dictation while VoiceOver runs (issue #134).
-    @Test func voiceOverKeepsARightOptionInstruction() throws {
+    @Test func voiceOverKeepsARightOptionInstruction() async throws {
         let harness = Harness(
             step: .tryIt,
+            prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) },
             configureDictation: { dictation, settings in
                 dictation.voiceOver = true
                 settings.key = .rightOption
             })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         #expect(harness.settings.key == .rightOption)
         #expect(harness.model.state.headline == "Hold Right Option and say hello.")
         harness.model.actions.perform(.skip, asPrimary: false)
@@ -2333,9 +2372,12 @@ import Testing
 
     // MARK: Starting key (add-onboarding-shortcuts D20)
 
-    @Test func globeActingStartsOnControlAndOption() {
-        let harness = Harness(step: .tryIt, configure: { $0.fnUsage = 2 })
+    @Test func globeActingStartsOnControlAndOption() async {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.fnUsage = 2 },
+            prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         #expect(harness.settings.hasStoredKey)
         #expect(harness.settings.key == .controlOption)
         #expect(harness.model.state.headline == "Hold Control and Option and say hello.")
@@ -2347,22 +2389,27 @@ import Testing
         #expect(harness.settings.key == .controlOption)
     }
 
-    @Test func builtInKeyboardStartsOnFn() {
-        let harness = Harness(step: .tryIt, configureDictation: { dictation, _ in dictation.hasFnKeyboard = true })
+    @Test func builtInKeyboardStartsOnFn() async {
+        let harness = Harness(
+            step: .tryIt, prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) },
+            configureDictation: { dictation, _ in dictation.hasFnKeyboard = true })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         #expect(harness.settings.hasStoredKey)
         #expect(harness.settings.key == .fn)
         #expect(harness.model.state.headline == "Hold Fn and say hello.")
     }
 
-    @Test func aStoredKeyIsNeverReplaced() {
+    @Test func aStoredKeyIsNeverReplaced() async {
         let harness = Harness(
             step: .tryIt, configure: { $0.fnUsage = 2 },
+            prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) },
             configureDictation: { dictation, settings in
                 dictation.hasFnKeyboard = false
                 settings.key = .rightCommand
             })
         defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
         #expect(harness.settings.key == .rightCommand)
         #expect(harness.model.state.headline == "Hold Right Command and say hello.")
     }

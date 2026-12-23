@@ -1275,7 +1275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let guide = commandGuide ?? SettingsGuidePanel(anchorWindow: nil)
         commandGuide = guide
         guide.show(pane: .typing, regime: healthMonitor?.report.regime ?? .current)
-        SystemSettingsPane.typing.open()
+        SystemSettingsPane.typing.requestAndOpen()
     }
 
     /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
@@ -2313,7 +2313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         InAppShortcuts.recorder(action) { self?.shortcutsDidChange() })
                 },
                 shortcuts: { DictationShortcuts.live.lookup },
-                openPane: { $0.open() },
+                openPane: { $0.requestAndOpen() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
                 showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
                 downloadModels: { [weak self] in
@@ -2806,7 +2806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeNotices(_ wiring: DictationWiring) -> NoticeCenter {
         let controller = wiring.controller
         var effects = NoticeCenter.Effects()
-        effects.openPane = { $0.open() }
+        effects.openPane = { $0.requestAndOpen() }
         effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
         effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
         effects.openToday = { [weak self] in self?.openDictatedToday() }

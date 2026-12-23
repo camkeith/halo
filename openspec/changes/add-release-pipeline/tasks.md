@@ -152,3 +152,7 @@ Part of the 0.0.2 release. Do 8.1 to 8.5 after the store edition, model selectio
 - [ ] 8.6 Turn on the download button once the notarized installer is on the published release, and set the website link once the site is live. Verify: both links work while signed out.
 
 Claims: use Halo's own published measurements with a link to the method. Never show clone counts as popularity; on 2026-12-18 there were 1,503 unique cloners but 18 unique visitors, which points to automation. Add a star badge only after a few hundred stars, and a download count only after the installer is public.
+
+## First-run installer
+
+- [x] Give the mounted disk a drag instruction and verify the app, Applications link and notices on a local image.

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -35,7 +36,7 @@ import Testing
     @Test("queued row has no timer") func queuedRowHasNoTimer() {
         let queued = row(.checkQueued)
         #expect(queued.checkingSince == nil)
-        #expect(queued.statusText == nil)
+        #expect(queued.statusText == "waiting to check")
         #expect(queued.measured == nil)
         #expect(queued.accessibilityValue == "Waiting to check on this Mac")
     }
@@ -102,14 +103,40 @@ import Testing
         #expect(CheckTrack.drawsSegment(reduceMotion: false, frozen: false))
     }
 
-    @Test("the segment travels left to right with ease-in-out and starts over") func segmentPath() {
-        #expect(CheckTrack.segmentOffset(at: 0) == 0)
+    @Test("the segment comes in at the left, leaves at the right and starts over") func segmentPath() {
+        #expect(CheckTrack.segmentOffset(at: 0) == -0.25)
         #expect(abs(CheckTrack.segmentOffset(at: 0.6) - 0.375) < 1e-9)
-        #expect(CheckTrack.segmentOffset(at: 1.2) == 0)
-        #expect(CheckTrack.segmentOffset(at: 0.1) < 0.375 * 0.1 / 0.6)
+        #expect(CheckTrack.segmentOffset(at: 1.2) == -0.25)
+        #expect(CheckTrack.segmentOffset(at: 1.1999) > 0.99)
         let samples = stride(from: 0.0, to: 1.2, by: 0.05).map(CheckTrack.segmentOffset(at:))
-        #expect(zip(samples, samples.dropFirst()).allSatisfy { $0 <= $1 })
-        #expect(samples.allSatisfy { (0...0.75).contains($0) })
+        let steps = zip(samples, samples.dropFirst()).map { $1 - $0 }
+        #expect(steps.allSatisfy { abs($0 - steps[0]) < 1e-9 }, "it never slows down or stops")
+    }
+
+    /// Where the segment is drawn, as parts of the track's width: cut at both ends, never beside the track.
+    @Test(
+        "the segment is cut off at the ends of its track",
+        arguments: [
+            (-0.25, 0.0, 0.0), (-0.1, 0.0, 0.15), (0.375, 0.375, 0.625), (0.9, 0.9, 1.0), (1.0, 0.0, 0.0),
+        ]) @MainActor func segmentStaysOnItsTrack(offset: Double, from: Double, to: Double) throws
+    {
+        let track = 200.0
+        let side = 60.0
+        let renderer = ImageRenderer(
+            content: CheckTrack.track(offset: offset).frame(width: track).padding(.horizontal, side)
+                .environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        try #require(bitmap.pixelsWide == Int(track + 2 * side))
+        // Graphite is dark, the light track is not, and beside the track nothing is drawn.
+        var dark: [Int] = []
+        for x in 0..<bitmap.pixelsWide {
+            let color = try #require(bitmap.colorAt(x: x, y: 1)?.usingColorSpace(.sRGB))
+            if x < Int(side) || x >= Int(side + track) { #expect(color.alphaComponent == 0, "x \(x)") }
+            if color.alphaComponent > 0.5, color.brightnessComponent < 0.5 { dark.append(x - Int(side)) }
+        }
+        #expect(dark.count == Int(((to - from) * track).rounded()), "\(dark.first ?? -1) to \(dark.last ?? -1)")
+        if let first = dark.first { #expect(first == Int((from * track).rounded())) }
     }
 
     @Test("the check timeline redraws at 300 ms and then each second") func checkSchedule() {
