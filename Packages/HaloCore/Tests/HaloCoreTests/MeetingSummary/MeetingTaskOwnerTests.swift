@@ -421,6 +421,7 @@ import Testing
         Row("\(ask) / Jon: Sure, I'll draft it and send it to Cameron.", "Jon Park"),
         Row("\(ask) / Jon: Okay. / S3: Thanks. / Jon: The venue is booked.", "Jon Park"),
         Row("\(ask) / Jon: Okay. / S3: Is the venue booked? / Jon: No, not yet.", "Jon Park"),
+        Row("\(ask) / Jon: Okay. / S3: Could you also book the venue? / S3: Actually, never mind.", "Jon Park"),
         Row("\(ask) / Jon: Yes, will do.", "Jon Park"), Row("\(ask) / Jon: Sure, I'll take a look.", "Jon Park"),
         Row("\(ask) / Jon: Sure, leave it to me.", "Jon Park"), Row("\(ask) / Jon: Sure, we can.", "Jon Park"),
         Row("\(ask) / Jon: Okay. / S3: I still need the gate code. / Cameron: I'm on it.", "Jon Park"),
