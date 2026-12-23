@@ -62,6 +62,24 @@ public enum CalendarWriteTimes {
         return (span.firstDay, last ?? span.firstDay)
     }
 
+    /// The last second of `day`: where a repeat ends whose last day is `day`. EventKit repeats an event up to and
+    /// including that moment, so the start of the day would leave the day itself out.
+    public static func lastMoment(of day: Date, in calendar: Calendar) -> Date {
+        calendar.dateInterval(of: .day, for: day)?.end.addingTimeInterval(-1) ?? day
+    }
+
+    /// `recurrence` with its end date at the same wall clock in another zone, for a floating or all-day event, so its
+    /// last day stays the day that was picked.
+    public static func movingEnd(of recurrence: CalendarRecurrence?, from sourceZone: TimeZone, to zone: TimeZone)
+        -> CalendarRecurrence?
+    {
+        guard case .rule(var rule)? = recurrence, case .date(let date)? = rule.end,
+            let moved = CalendarTimeRules.wallClockDate(date, from: sourceZone, to: zone)
+        else { return recurrence }
+        rule.end = .date(moved)
+        return .rule(rule)
+    }
+
     /// An absolute alert moves with the event's start (D7 step 6). A relative one needs nothing, and an alert Halo
     /// cannot describe is never touched.
     public static func shifting(_ alerts: [CalendarAlert], by seconds: TimeInterval) -> [CalendarAlert] {

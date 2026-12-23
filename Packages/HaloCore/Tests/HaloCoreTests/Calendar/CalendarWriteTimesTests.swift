@@ -55,6 +55,34 @@ import Testing
         #expect(interval.duration == 3600)
     }
 
+    // MARK: Repeat ends
+
+    /// Both clock changes are inside: a day of 23 hours and one of 25.
+    @Test(arguments: [(3, 14), (11, 7), (12, 12)]) func theLastMomentIsTheLastSecondOfTheDay(month: Int, day: Int) {
+        let calendar = Self.calendar(Self.display)
+        for hour in [0, 9, 23] {
+            let end = CalendarWriteTimes.lastMoment(
+                of: Self.date(month, day, hour, in: Self.display), in: calendar)
+            #expect(end == Self.date(month, day, 23, 59, in: Self.display).addingTimeInterval(59))
+        }
+    }
+
+    /// New York's last second of the day is 8:59:59 PM in Los Angeles. An all-day event there keeps its last day.
+    @Test func aRepeatEndKeepsItsWallClockInAnotherZone() {
+        let end = CalendarWriteTimes.lastMoment(
+            of: Self.date(12, 12, 0, in: Self.display), in: Self.calendar(Self.display))
+        let shown = CalendarRepeatChoice.daily.recurrence(end: .onDate(end))
+        let stored = CalendarWriteTimes.movingEnd(of: shown, from: Self.display, to: Self.fetch)
+        #expect(
+            CalendarRepeatEnd(of: stored)
+                == .onDate(Self.date(12, 12, 23, 59, in: Self.fetch).addingTimeInterval(59)))
+        #expect(CalendarWriteTimes.movingEnd(of: stored, from: Self.fetch, to: Self.display) == shown)
+        let counted = CalendarRepeatChoice.daily.recurrence(end: .afterCount(3))
+        for other in [counted, .custom, nil] {
+            #expect(CalendarWriteTimes.movingEnd(of: other, from: Self.display, to: Self.fetch) == other)
+        }
+    }
+
     // MARK: Stored dates
 
     @Test func aZonedEventKeepsItsInstant() {

@@ -76,6 +76,46 @@ import Testing
         #expect(model.draft.end == Self.date(23))
     }
 
+    @Test(arguments: [8, 7]) func anAllDayEndBeforeTheStartShowsWhatWasPickedAndStopsSave(day: Int) {
+        let model = editor()
+        model.setAllDay(true)
+        model.lastDay = Self.date(day)
+        #expect(model.lastDay == Self.date(day))
+        #expect(model.problemText == "The event ends before it starts.")
+        #expect(!model.canSave)
+        model.lastDay = Self.date(9)
+        #expect(model.problemText == nil)
+        #expect(model.canSave)
+    }
+
+    /// EventKit takes the end as the moment after which nothing repeats, so it is the end of the picked day.
+    @Test(arguments: [0, 9]) func aRepeatThatEndsOnADayHasItsEventOnThatDay(hour: Int) throws {
+        let model = editor()
+        model.setRepeat(.daily)
+        // The date field hands over midnight; End Repeat's first choice keeps the time of day.
+        model.setRepeatEnd(.onDate(Self.date(12, hour)))
+        func end() throws -> Date {
+            guard case .rule(let rule)? = model.result.recurrence, case .date(let end)? = rule.end else {
+                throw CocoaError(.coderValueNotFound)
+            }
+            return end
+        }
+        #expect(try end() == Self.date(12, 23, 59).addingTimeInterval(59))
+        // Another kind of repeat keeps the end.
+        model.setRepeat(.weekly)
+        #expect(try end() == Self.date(12, 23, 59).addingTimeInterval(59))
+    }
+
+    @Test func aRepeatCannotEndBeforeTheEventStarts() {
+        let model = editor()
+        model.setRepeat(.daily)
+        model.setRepeatEnd(.onDate(Self.date(8)))
+        #expect(model.problemText == "The repeat ends before the event starts.")
+        #expect(!model.canSave)
+        model.setRepeatEnd(.onDate(Self.date(9)))
+        #expect(model.canSave)
+    }
+
     @Test func theFooterNamesWhereTheEventGoes() {
         #expect(editor().footer == "Saves to iCloud · Work")
         #expect(

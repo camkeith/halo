@@ -219,7 +219,7 @@ struct CalendarEventEditorView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            if let problem = model.problemText { notice(problem) }
+            if let problem = model.problemText ?? model.refusal { notice(problem) }
             if model.conflict != nil {
                 notice("This event changed in another app.")
                 HStack(spacing: HaloTokens.Spacing.sm) {

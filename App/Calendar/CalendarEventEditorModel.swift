@@ -21,7 +21,11 @@ nonisolated enum CalendarEditorTarget: Hashable, Sendable {
     /// The event as it was read, which Save compares the draft with.
     private(set) var base: CalendarEventDraft
     var draft: CalendarEventDraft {
-        didSet { if draft != oldValue { onChange?() } }
+        didSet {
+            guard draft != oldValue else { return }
+            refusal = nil
+            onChange?()
+        }
     }
     /// The URL as typed. Text that is not a link stays here and leaves the draft's link alone.
     var urlText: String {
@@ -46,7 +50,9 @@ nonisolated enum CalendarEditorTarget: Hashable, Sendable {
     /// The event was deleted in another app: only Close is left.
     var isGone = false
     /// A save or delete is under way, so a second press does nothing.
-    var isSaving = false
+    var isSaving = false { didSet { if isSaving { refusal = nil } } }
+    /// Why the last Save did not go through, until the next one or the next change.
+    var refusal: String?
     /// The draft or the target changed; the section redraws the block.
     @ObservationIgnored var onChange: (() -> Void)?
 
@@ -96,6 +102,9 @@ nonisolated enum CalendarEditorTarget: Hashable, Sendable {
     var problemText: String? {
         if draft.validate() == .endsBeforeStart { return "The event ends before it starts." }
         if !urlIsValid { return "That link doesn't look right." }
+        if draft.recurrence != base.recurrence, case .onDate(let end) = repeatEnd, end < draft.start {
+            return "The repeat ends before the event starts."
+        }
         return nil
     }
 
@@ -176,7 +185,7 @@ nonisolated enum CalendarEditorTarget: Hashable, Sendable {
 
     /// The last day an all-day event covers, which the Ends field shows; the stored end is the midnight after it.
     var lastDay: Date {
-        get { calendar.date(byAdding: .day, value: -1, to: draft.end).map { max($0, draft.start) } ?? draft.start }
+        get { calendar.date(byAdding: .day, value: -1, to: draft.end) ?? draft.start }
         set {
             let day = calendar.startOfDay(for: newValue)
             draft.end = calendar.date(byAdding: .day, value: 1, to: day) ?? day
@@ -275,7 +284,11 @@ nonisolated enum CalendarEditorTarget: Hashable, Sendable {
     }
 
     func setRepeatEnd(_ end: CalendarRepeatEnd) {
-        setRecurrence(repeatChoice, end: end)
+        if case .onDate(let day) = end {
+            setRecurrence(repeatChoice, end: .onDate(CalendarWriteTimes.lastMoment(of: day, in: calendar)))
+        } else {
+            setRecurrence(repeatChoice, end: end)
+        }
     }
 
     private func setRecurrence(_ choice: CalendarRepeatChoice, end: CalendarRepeatEnd) {
