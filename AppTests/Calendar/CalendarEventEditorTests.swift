@@ -321,16 +321,23 @@ import Testing
         #expect(mounted.calls == ["cancel"])
     }
 
-    @Test func returnAcceptsATypedTimeBeforeItSaves() async throws {
+    /// Return and Tab take the typed time. The next one saves or moves on.
+    @Test(arguments: [(36, "\r"), (48, "\t")] as [(UInt16, String)])
+    func aKeyAcceptsATypedTimeFirst(code: UInt16, text: String) async throws {
         let model = editor()
         model.draft.title = "Lunch with Jon tomorrow at noon"
         let mounted = Mounted(model)
         defer { mounted.window.close() }
         try #require(await eventually { mounted.field("New Event") != nil })
-        try #require(mounted.window.makeFirstResponder(mounted.field("New Event")))
-        try mounted.press(36, "\r")
+        let title = try #require(mounted.field("New Event"))
+        try #require(mounted.window.makeFirstResponder(title))
+        try mounted.press(code, text)
         try #require(await eventually { model.draft.title == "Lunch with Jon" })
+        #expect(model.draft.start == Self.date(9, 12))
         #expect(mounted.calls.isEmpty)
+        #expect(title.currentEditor() != nil)
+        try mounted.press(code, text)
+        #expect(await eventually { code == 36 ? mounted.calls == ["save"] : title.currentEditor() == nil })
     }
 
     @Test func anExistingEventsTitleIsNeverReadForATime() {
