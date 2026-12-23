@@ -13,8 +13,10 @@ import AppKit
         levels.isEmpty ? [] : (0..<columns).map { levels[$0 % levels.count] }
     }
 
+    var ticks: [PlayerTick]?
+
     func rulerTicks(width: Double) -> [PlayerTick] {
-        [PlayerTick(x: 0, isMajor: true, label: "0:00"), PlayerTick(x: width / 2, isMajor: false, label: nil)]
+        ticks ?? [PlayerTick(x: 0, isMajor: true, label: "0:00"), PlayerTick(x: width / 2, isMajor: false, label: nil)]
     }
 
     func spokenWords(near seconds: Double) -> [String] { words }
