@@ -1114,6 +1114,77 @@ public enum AskQueryTerms {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    // MARK: - Stored text
+
+    /// The main words of a sentence that Halo keeps, such as a memory, with the words that only say when ("Tuesday",
+    /// "March", "2025", "10am") apart in `dates`. Nothing is dropped for being a date, so the caller decides what a date
+    /// is worth, and the answer is the same on every day. "April" is a main word where it is a person.
+    ///
+    /// `parse` has another job: it reads a question, where a date is the time to search in and its words are nothing to
+    /// search for. In stored text the date is often what tells the sentence from others ("I got sober on Tuesday"), so
+    /// `parse` must not describe it.
+    ///
+    /// Texts and the search index are split at an apostrophe, so the words here are too: "O'Brien" is "brien", and "I've"
+    /// and "haven't" are no main words. With `joinsApostrophes` they are "obrien", "ive" and "havent", as a text that was
+    /// typed without the apostrophe has them. A quoted name of short or common words, such as "Al" or "The Who", is one
+    /// main word.
+    public static func mainTerms(
+        _ text: String, calendar: Calendar, joinsApostrophes: Bool = false
+    ) -> (words: [AskQuery.Term], dates: [AskQuery.Term]) {
+        let names = dateNames(calendar)
+        let times = dateWords.union(["tomorrow"]).union(timesOfDay).union(lengths).union(rangeFillers)
+            .union(names.months.keys).union(names.weekdays.keys)
+            .subtracting(MemoryQuestion.peopleNamedLikeMonths(text))
+        func isDate(_ word: String, after last: String) -> Bool {
+            times.contains(word) && (!wordsLikeWeekdays.contains(word) || weekdayLeads.contains(last))
+                || last == "o" && word == "clock"
+                || word.wholeMatch(of: /(19|20)\d\d|\d{1,2}(st|nd|rd|th)|\d{1,4}(am|pm)/) != nil
+        }
+        var terms: (words: [AskQuery.Term], dates: [AskQuery.Term]) = ([], [])
+        var seen: Set<String> = []
+        let words = joinsApostrophes ? tokens(text) : splitWords(text)
+        for (last, word) in zip([""] + words, words) where hasTerms([word]) && seen.insert(word).inserted {
+            let term = AskQuery.Term(text: word, prefix: word.count >= prefixLetters ? stem(word) : nil)
+            if isDate(word, after: last) { terms.dates.append(term) } else { terms.words.append(term) }
+        }
+        var phrases: [String] = []
+        _ = extractPhrases(text, into: &phrases)
+        for phrase in phrases
+        where !hasTerms(splitWords(phrase)) && phrase.contains(where: { $0.isLetter || $0.isNumber }) {
+            terms.words.append(AskQuery.Term(text: phrase.lowercased(), isPhrase: true))
+        }
+        return terms
+    }
+
+    /// The names of months and weekdays, long and short, each with its number. Months are also in the calendar's language.
+    public static func dateNames(_ calendar: Calendar) -> (months: [String: Int], weekdays: [String: Int]) {
+        let short = weekdays.flatMap { name, day in
+            shortWeekdays.filter { name.hasPrefix($0.prefix(3)) }.map { ($0, day) }
+        }
+        // The calendar only has "Sep".
+        let months = monthNumbers(calendar).merging(["sept": 9]) { month, _ in month }
+        return (months, weekdays.merging(short) { day, _ in day })
+    }
+
+    /// Short weekdays that are also words, so they are a day only right after a word such as "on": "I sat with Jon".
+    public static let wordsLikeWeekdays: Set<String> = ["mon", "wed", "sat", "sun"]
+    private static let weekdayLeads = boundWords.union(["on", "by", "last", "next", "this", "every"])
+
+    /// The words split at each apostrophe, without contractions. What is left of "I've" or "we'll" is too short to count,
+    /// and "haven't" would leave "haven", so such a word goes.
+    private static func splitWords(_ text: String) -> [String] {
+        let text = text.lowercased().replacing(/[\u{2018}\u{2019}\u{02BC}\u{FF07}]/, with: "'")
+        return tokens(text.replacing(/\w+n't(?!\w)/, with: " ").replacing("'", with: " "))
+            .filter { !joinedContractions.contains($0) }
+    }
+
+    /// Without those that are also a word, such as "well" and "were".
+    private static let joinedContractions: Set<String> = [
+        "aint", "arent", "cannot", "cant", "couldnt", "didnt", "doesnt", "dont", "hadnt", "hasnt", "havent", "hes",
+        "isnt", "ive", "mustnt", "neednt", "shes", "shouldnt", "thats", "theres", "theyll", "theyre", "theyve", "til",
+        "wasnt", "werent", "weve", "whats", "wont", "wouldnt", "youll", "youre", "youve",
+    ]
+
     // MARK: - Stop words
 
     /// Function words, question words and the words that only say what to do or where to look.
