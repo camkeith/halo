@@ -170,6 +170,8 @@
             let shadow = try #require(panel.childWindows?.first)
             panel.place(model: FloatingBarModel(kind: .listening(labeled: false)), usableFrame: usable)
             panel.present(reduceMotion: false, interactive: true)
+            // The rise has to run before a new size can meet it.
+            try await Task.sleep(for: .milliseconds(50))
             let notice = FloatingBarModel(kind: .notice(NoticeCatalog.b1()))
             panel.place(model: notice, usableFrame: usable)
             // Longer than the rise (140 ms), which used to put the old size back.
