@@ -261,9 +261,14 @@ import SwiftUI
     }
 
     /// The period title; in Day and Week it follows the strip live (D27).
-    var title: String {
-        CalendarHeaderText.title(
-            view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar)
+    var title: String { titles[0] }
+
+    /// The title in each form, the whole one first, for a header with less room.
+    var titles: [String] {
+        CalendarHeaderText.TitleForm.allCases.map {
+            CalendarHeaderText.title(
+                view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar, form: $0)
+        }
     }
 
     /// The events the period shows, for the toolbar subtitle (D3).

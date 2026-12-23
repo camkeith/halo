@@ -16,27 +16,33 @@ extension Calendar {
 /// The header's words (add-calendar-views D3): the period title, the toolbar subtitle, the hidden button's label and
 /// the week number. Pure, so tests read them without drawing.
 nonisolated enum CalendarHeaderText {
+    /// The title's words, from the most to the fewest: as they are, with the month and the weekday abbreviated, and
+    /// then without the year of a day or a week.
+    enum TitleForm: CaseIterable { case whole, abbreviated, yearless }
+
     /// The title for `days` (Day and Week: the days at least half visible) or the period (Month, Year).
-    static func title(view: CalendarViewKind, days: [Date], period: DateInterval, calendar: Calendar) -> String {
+    static func title(
+        view: CalendarViewKind, days: [Date], period: DateInterval, calendar: Calendar, form: TitleForm = .whole
+    ) -> String {
         let format = calendar.dateText
+        let month = Date.FormatStyle.dateTime.month(form == .whole ? .wide : .abbreviated)
+        let yearless = form == .yearless
         switch view {
         case .day:
-            let day = days.first ?? period.start
-            return format(day, .dateTime.weekday(.wide).month(.wide).day().year())
+            let day = month.day().weekday(form == .whole ? .wide : .abbreviated)
+            return format(days.first ?? period.start, yearless ? day : day.year())
         case .week:
             let first = days.first ?? period.start
             let last = days.last ?? first
             let sameYear = calendar.isDate(first, equalTo: last, toGranularity: .year)
             if calendar.isDate(first, equalTo: last, toGranularity: .month) {
-                return "\(format(first, .dateTime.month(.wide).day())) to \(format(last, .dateTime.day())), "
-                    + format(last, .dateTime.year())
+                return "\(format(first, month.day())) to \(format(last, .dateTime.day()))"
+                    + (yearless ? "" : ", \(format(last, .dateTime.year()))")
             }
-            let start =
-                sameYear
-                ? format(first, .dateTime.month(.wide).day()) : format(first, .dateTime.month(.wide).day().year())
-            return "\(start) to \(format(last, .dateTime.month(.wide).day().year()))"
+            let start = format(first, sameYear || yearless ? month.day() : month.day().year())
+            return "\(start) to \(format(last, yearless ? month.day() : month.day().year()))"
         case .month:
-            return format(period.start, .dateTime.month(.wide).year())
+            return format(period.start, month.year())
         case .year:
             return format(period.start, .dateTime.year())
         }
@@ -131,8 +137,12 @@ extension CalendarViewKind {
 
 /// The Calendar header (D3): previous, Today and next as a fixed-width group; the period title in Archivo with a
 /// small chevron, opening Go to Date; trailing, the hidden button when anything is hidden, the time zone menu when
-/// Time zone support is on, and the Day, Week, Month, Year segments.
+/// Time zone support is on, and the Day, Week, Month, Year segments. Nothing leaves the column in a small window: the
+/// hidden button and the title give up words first, then the segments turn into a menu (the layout priorities).
 struct CalendarSectionHeader: View {
+    /// The room the segments ask for, theirs and a week's title: with less, the views are a menu.
+    static let segmentsRoom: CGFloat = 414
+
     @Bindable var section: CalendarSection
     @State private var titleAnchor = CalendarAnchor()
     @State private var hiddenAnchor = CalendarAnchor()
@@ -211,20 +221,24 @@ struct CalendarSectionHeader: View {
             .help("Next \(section.model.period.view.segmentTitle)")
             .accessibilityLabel("Next \(section.model.period.view.segmentTitle)")
         case .title:
-            if let provider = section.datePicker as? SharedCalendarDatePickerProvider {
-                sharedPeriodTitle(provider)
-            } else {
-                periodTitle
+            Group {
+                if let provider = section.datePicker as? SharedCalendarDatePickerProvider {
+                    sharedPeriodTitle(provider)
+                } else {
+                    periodTitle
+                }
             }
+            .layoutPriority(2)
         case .hidden:
             let label = section.hiddenLabel
             Button {
                 section.showHiddenList()
             } label: {
                 // The short form where the title, the time zone and the segments leave too little room for the whole one.
+                // It keeps its width, so the title gives way before this button is cut.
                 ViewThatFits(in: .horizontal) {
                     Text(label ?? "Nothing hidden")
-                    if label != nil { Text(section.hiddenShortLabel) }
+                    Text(section.hiddenShortLabel).fixedSize()
                 }
             }
             .controlSize(.small)
@@ -232,6 +246,7 @@ struct CalendarSectionHeader: View {
             .background(CalendarAnchorView(anchor: hiddenAnchor))
             .help(label.map { "\($0). Choose which calendars show" } ?? "Choose which calendars show")
             .accessibilityLabel(label ?? "Nothing hidden")
+            .layoutPriority(1)
         case .timeZone:
             Menu(
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)
@@ -247,20 +262,27 @@ struct CalendarSectionHeader: View {
             .fixedSize()
             .help("Time zone")
         case .views:
-            Picker("View", selection: Binding(get: { section.model.period.view }, set: { section.showView($0) })) {
-                ForEach(CalendarViewKind.allCases, id: \.self) { kind in
-                    Text(kind.segmentTitle).tag(kind).help(kind.chordHelp)
-                }
+            ViewThatFits(in: .horizontal) {
+                viewPicker.pickerStyle(.segmented).frame(idealWidth: Self.segmentsRoom)
+                viewPicker.pickerStyle(.menu)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            .layoutPriority(3)
         }
     }
 
+    private var viewPicker: some View {
+        Picker("View", selection: Binding(get: { section.model.period.view }, set: { section.showView($0) })) {
+            ForEach(CalendarViewKind.allCases, id: \.self) { kind in
+                Text(kind.segmentTitle).tag(kind).help(kind.chordHelp)
+            }
+        }
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+    }
+
     private var periodTitle: some View {
-        CalendarPeriodTitleButton(title: section.title, focus: $titleFocused) {
+        CalendarPeriodTitleButton(titles: section.titles, focus: $titleFocused) {
             section.activatePeriodTitle?()
         }
         .onKeyPress(.space, phases: .down) { _ in
@@ -269,7 +291,7 @@ struct CalendarSectionHeader: View {
             return .handled
         }
         .background(CalendarAnchorView(anchor: titleAnchor))
-        .help("Go to Date")
+        .help("\(section.title). Go to Date")
         .accessibilityLabel(section.title)
         .accessibilityHint("Go to Date")
     }
@@ -293,10 +315,11 @@ struct CalendarSectionHeader: View {
 /// The period title (D3): Archivo with a small chevron, opening Go to Date. Keyboard focus draws the calendar's own
 /// focus mark, a 2 pt `graphite` ring with rounded corners inside the title (as on blocks and "+N more"), never the
 /// system's square ring (issue #201); the pointer steps the fill as the other header controls do (HOVER STATES).
+/// It draws the first of `titles` that fits; the last one shrinks a little before it is cut.
 struct CalendarPeriodTitleButton: View {
     static let ringWidth: CGFloat = 2
 
-    let title: String
+    let titles: [String]
     let focus: FocusState<Bool>.Binding
     let activate: () -> Void
 
@@ -307,10 +330,13 @@ struct CalendarPeriodTitleButton: View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
         Button(action: activate) {
             HStack(spacing: HaloTokens.Spacing.xs) {
-                Text(title)
-                    .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
-                    .foregroundStyle(HaloTokens.Color.ink.color)
-                    .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    ForEach(titles.indices, id: \.self) { Text(titles[$0]) }
+                }
+                .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(HaloTokens.Color.ink3.color)
