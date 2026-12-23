@@ -55,7 +55,7 @@ public struct HomeOverviewState: Equatable, Sendable {
     /// An action item due today or earlier: the row Action items draws, plus its due words.
     public struct DueItem: Equatable, Sendable, Identifiable {
         public var row: ActionItemsViewState.Row
-        /// "Today", else the due day ("Fri, Dec 18").
+        /// "today", else the due day ("Fri, Dec 18").
         public var due: String
         public var id: String { row.id }
 
@@ -64,7 +64,11 @@ public struct HomeOverviewState: Equatable, Sendable {
             self.due = due
         }
 
-        /// "Send the pricing deck, due Today, Weekly planning · Dec 18".
+        /// "Weekly planning · Dec 18 · due Fri, Dec 18": the meeting's own day stands before it, so the word says
+        /// which day is which.
+        public var caption: String { "\(row.meeting) \u{00B7} due \(due)" }
+
+        /// "Send the pricing deck, due today, Weekly planning · Dec 18".
         public var accessibilityLabel: String {
             "\(row.action.line.text), due \(due), \(row.meeting)"
         }
@@ -219,7 +223,7 @@ public struct HomeOverviewState: Equatable, Sendable {
             .map { row in
                 let day = row.action.dueDay ?? ""
                 let label = row.action.dueLabel(locale: calendar.locale ?? .current) ?? day
-                return DueItem(row: row, due: day == today ? "Today" : label)
+                return DueItem(row: row, due: day == today ? "today" : label)
             }
     }
 

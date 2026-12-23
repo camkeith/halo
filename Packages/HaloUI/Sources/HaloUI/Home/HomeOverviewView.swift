@@ -186,7 +186,7 @@ public struct HomeOverviewView: View {
                                 .haloTextStyle(HaloTokens.Typography.body)
                                 .foregroundStyle(HaloTokens.Color.ink.color)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("\(item.row.meeting) \u{00B7} \(item.due)")
+                            Text(item.caption)
                                 .haloTextStyle(HaloTokens.Typography.callout)
                                 .foregroundStyle(HaloTokens.Color.ink2.color)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -227,7 +227,7 @@ public struct HomeOverviewView: View {
             }
             showAll(
                 today.remaining > 0 ? "\(today.remaining) more in Timeline" : "See everything in Timeline",
-                action: { state.setMode(.timeline) })
+                action: { state.showWholeTimeline() })
         }
     }
 

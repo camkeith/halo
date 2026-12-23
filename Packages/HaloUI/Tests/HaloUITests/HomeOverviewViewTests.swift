@@ -218,6 +218,22 @@ import Testing
         }
     }
 
+    /// A range, a tag or a kind left on the Timeline would hide the very items the button counts.
+    @Test func seeEverythingShowsTodayWhateverTheTimelineWasNarrowedTo() throws {
+        let box = box()
+        box.state.modes[.home] = .timeline
+        box.state.lens.range = DateInterval(start: morning.addingTimeInterval(-9 * 86_400), duration: 86_400)
+        box.state.lens.tagPaths = ["work"]
+        box.state.kinds.choose(.kind(.note), in: .home)
+        #expect(box.state.timelineRail.rowIDs.isEmpty)
+        box.state.modes[.home] = .overview
+        try withElements(box) { elements in
+            press(try control("See everything in Timeline", in: elements))
+        }
+        #expect(box.state.mode == .timeline)
+        #expect(box.state.timelineRail.rowIDs.contains(LibraryWindowState.rowID(.dictation, "t1")))
+    }
+
     private func index(in elements: [Element], _ matching: (Element) -> Bool) throws -> Int {
         let found = elements.firstIndex(where: matching)
         let tree = dump(elements)

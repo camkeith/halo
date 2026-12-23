@@ -150,8 +150,10 @@ import Testing
                 action("f", due: "2026-12-02", status: .done),
             ])
         #expect(state.due.map(\.id) == ["e", "b", "a"])
-        #expect(state.due.last?.due == "Today")
+        #expect(state.due.last?.due == "today")
         #expect(state.due.first?.due == "Mon, Nov 30")
+        // The meeting's own day is in the row too: the word says which one is due.
+        #expect(state.due.first?.caption == "\(state.due[0].row.meeting) \u{00B7} due Mon, Nov 30")
         #expect(state.dueRemaining == 0)
     }
 

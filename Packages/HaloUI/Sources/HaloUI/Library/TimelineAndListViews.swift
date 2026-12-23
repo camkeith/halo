@@ -39,10 +39,9 @@ struct DayHeaderLabel: View {
     }
 }
 
-/// Home's header above its Timeline: the dictation key as a keycap with how to use it, and this week's dictations
-/// and time spoken in the right-hand Martian Mono column, so Home is where dictating starts, not a second copy of
-/// the Dictations list. It sits in the Timeline's top inset above the Lens bar, not in the list (improve-timeline
-/// D2), so it stays in view whatever the scroll position.
+/// Home's header at the top of its Overview: the dictation key as a keycap with how to use it, and this week's
+/// dictations and time spoken in the right-hand Martian Mono column, so Home is where dictating starts, not a second
+/// copy of the Dictations list. It is the first row of the Overview and scrolls with the page (add-home-dashboard D3).
 struct HomeHeaderRow: View {
     let header: HomeHeader
 

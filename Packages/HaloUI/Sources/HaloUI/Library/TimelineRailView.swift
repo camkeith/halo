@@ -4,7 +4,7 @@ import SwiftUI
 /// Timeline (improve-timeline D2 to D11): the library's items as a chronological rail in one `List` with native
 /// selection, arrow keys, Return and type-select. Older days sit above, the list opens with the now line centered and
 /// loads older pages as the user scrolls up. Day headers are plain rows (not floating section headers, which would
-/// draw a band); Home's header and the Lens bar are one pinned inset on opaque `ground`. Named so SwiftUI's
+/// draw a band); the Lens bar is a pinned inset on opaque `ground`. Named so SwiftUI's
 /// `TimelineView` stays visible inside HaloUI.
 struct LibraryTimelineView: View {
     @Binding var state: LibraryWindowState
@@ -52,8 +52,8 @@ struct LibraryTimelineView: View {
             }
             .opacity(positioned ? 1 : 0)
             .libraryListChrome()
-            // The list's frame is already the readable area: `safeAreaInset` below insets it by Home's header and
-            // the Lens bar, and the toolbar's safe area is outside it, though its safe area reports the same top
+            // The list's frame is already the readable area: `safeAreaInset` below insets it by the Lens bar, and the
+            // toolbar's safe area is outside it, though its safe area reports the same top
             // again. Subtracting that top as well put the center 71 pt low (snapshot review).
             .onGeometryChange(for: CGRect.self) { geometry in
                 geometry.frame(in: .global)

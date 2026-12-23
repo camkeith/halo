@@ -117,7 +117,7 @@ public struct LibraryFooter: Equatable, Sendable {
     }
 }
 
-/// Home's header above its Timeline: the dictation key and this week's dictations and time spoken.
+/// Home's header at the top of its Overview: the dictation key and this week's dictations and time spoken.
 public struct HomeHeader: Equatable, Sendable {
     public static let instruction = "Hold to dictate in any app"
     public static let weekTitle = "This week"
@@ -593,6 +593,15 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func setMode(_ mode: LibraryViewMode) {
         guard availableModes.contains(mode) else { return }
         modes[section] = mode
+    }
+
+    /// Overview's way to the Timeline: everything, at now. A range, a tag or a kind left on the Timeline would hide
+    /// the very items the Overview counted (add-home-dashboard D3).
+    mutating func showWholeTimeline() {
+        lens = Lens(query: lens.query)
+        kinds.choose(.all, in: section)
+        resetTimelinePosition()
+        setMode(.timeline)
     }
 
     // MARK: Navigation
