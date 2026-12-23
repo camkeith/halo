@@ -221,7 +221,7 @@ struct CalendarSectionHeader: View {
             Button {
                 section.showHiddenList()
             } label: {
-                // Never cut: the short form where the title, the time zone and the segments leave too little room.
+                // The short form where the title, the time zone and the segments leave too little room for the whole one.
                 ViewThatFits(in: .horizontal) {
                     Text(label ?? "Nothing hidden")
                     if label != nil { Text(section.hiddenShortLabel) }

@@ -561,7 +561,9 @@ import Testing
         let header = NSHostingView(rootView: CalendarSectionHeader(section: section)).fittingSize.width
         #expect(abs(try drawn(header + 60) - ideal("1 calendar hidden")) <= 1)
         #expect(abs(try drawn(header + 1) - ideal("1 calendar hidden")) <= 1, "it fits, so the spacer takes nothing")
-        #expect(abs(try drawn(header - 20) - ideal("1 hidden")) <= 1)
+        // A small button gives up 5 pt of its padding a side before its label changes.
+        let short = try drawn(header - 20)
+        #expect(short <= ideal("1 hidden") && short >= ideal("1 hidden") - 11, "\(short)")
     }
 
     private func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
