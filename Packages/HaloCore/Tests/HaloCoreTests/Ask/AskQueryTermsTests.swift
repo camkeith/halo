@@ -455,7 +455,8 @@ import Testing
             ("who wrote the gutter plan on Friday", "2026-12-04", "2026-12-05"),
             ("what did Jon promise about the gutter for Friday", "2026-12-04", "2026-12-05"),
             ("is the gutter done by the meeting on Friday", "2026-12-04", "2026-12-05"),
-            ("what gutter work is due by Friday", nil, nil), ("is Jon free for the gutter Thursday or Friday", nil, nil),
+            ("what gutter work is due by Friday", nil, nil),
+            ("is Jon free for the gutter Thursday or Friday", nil, nil),
             ("who does the gutter after this week", nil, nil), ("what about the gutter on Friday", nil, nil),
             ("the gutter except this week", nil, nil), ("the gutter", nil, nil),
         ] as [(String, String?, String?)])

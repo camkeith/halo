@@ -539,7 +539,7 @@ import Testing
             ("summarize the launch plan this week", Self.tuesday), ("what is the launch plan this week", Self.tuesday),
             ("what is new on the launch plan this week", Self.tuesday),
             ("is there a new launch plan this week", Self.tuesday),
-            ("what is due for the launch this month", Self.tuesday),
+            ("what is the launch plan this month", Self.tuesday),
             ("is there anything about the launch on Friday", Self.friday),
             ("are there any notes about the launch on Friday", Self.friday),
             ("do I have any notes about the launch on Friday", Self.friday),
