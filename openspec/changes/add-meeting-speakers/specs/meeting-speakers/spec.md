@@ -112,7 +112,7 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 - **THEN** the lines read "Speaker N", and neither the speaker nor the record of its changes holds the name. Summaries already written keep their words, as notes do
 
 ### Requirement: Names in summaries, tasks and Ask
-Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it is known. An unnamed speaker SHALL never own a task.
+Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it is known. An unnamed speaker SHALL never own a task. In a meeting whose people were told apart, a task that names a person SHALL be theirs only when they are the next to speak after the one who asked and say yes, or when a person says of themself that they will do it. In every other case it SHALL have no owner, except that a request without a name can become the owner's when they say yes.
 
 #### Scenario: A named person takes a task
 - **WHEN** Jon says "I'll send the plan" and the speaker is named Jon
@@ -126,53 +126,33 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 - **WHEN** Speaker 2 says "I'll send the plan"
 - **THEN** the suggested task has no owner
 
-#### Scenario: Another voice takes what a person was asked
-- **WHEN** Cameron asks "Jon, could you send the plan?", a speaker is named Jon, and Speaker 2, or a line nobody could place, answers "Sure, I'll send it"
-- **THEN** the suggested task has no owner, and no sentence of the summary says that Jon will send it
+#### Scenario: The person asked says yes
+- **WHEN** Speaker 2 asks "Jon, could you send the plan?" or says "Jon will send the plan", and the next to speak is the speaker named Jon, who says "Sure"
+- **THEN** the suggested task has the owner Jon
 
-#### Scenario: A known person takes what somebody else was asked
-- **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron, or the owner, answers "Okay, I'll send it tonight", "I'm on it" or "Leave it with me"
-- **THEN** the suggested task is Cameron's, or the owner's, and no sentence of the summary says that Jon will send it
+#### Scenario: Another voice answers
+- **WHEN** Speaker 2 asks "Jon, could you send the plan?" and the next to speak is Cameron, the owner, a speaker without a name, or a line nobody could place, whatever they say ("Sure, I'll send it", "I'm on it", "Yes, please")
+- **THEN** the suggested task has no owner, and no sentence of the summary says that Jon or Cameron will send it
 
-#### Scenario: Another person only agrees or goes on
-- **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron answers "Okay, next topic", "Yes, please" or "I'll book the venue"
-- **THEN** the suggested task is Jon's
-
-#### Scenario: An answer that may mean something else
-- **WHEN** Speaker 2 asks "Jon, could you draft the plan?", a speaker is named Jon, and Cameron answers "Okay, I'll send it tonight" or only "Sure"
+#### Scenario: The person asked does not say yes
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?" and Jon answers "When do you need it?" or "Cameron, could you?", or "Okay." and then "Sorry, I can't."
 - **THEN** the suggested task has no owner
+
+#### Scenario: A request without a name
+- **WHEN** Speaker 2 asks "Could you draft the plan?" and Cameron answers "Sure", "I'll draft it" or "I can send you the numbers"
+- **THEN** the suggested task has no owner; when the owner of the Mac is the one who answers "Sure", it is theirs
 
 #### Scenario: Two people are asked in a row
 - **WHEN** Speaker 2 says "Jon, could you draft the plan?" and then "Cameron, please book the venue", both have a speaker, and Cameron answers "Sure"
-- **THEN** the plan is Jon's and the venue is Cameron's
+- **THEN** the venue is Cameron's and the plan has no owner
 
-#### Scenario: An answer to a request without a name
-- **WHEN** Speaker 2 asks "Could you draft the plan?" and Cameron answers "I can send you the numbers", or Speaker 2 goes on with "Cameron, could you review it?" and Cameron answers "Sure"
+#### Scenario: Two people come up for one task
+- **WHEN** Speaker 2 says "Jon will send the plan" and Cameron, now or later, says "I'll send the plan"
 - **THEN** the suggested task has no owner
 
-#### Scenario: The name is corrected
-- **WHEN** Speaker 2 asks "Jon, could you draft the plan?" and then says "Sorry, I mean Cameron", or Jon answers "Cameron, could you?"
-- **THEN** the suggested task is no longer Jon's, and it is Cameron's once he says "Sure"
-
-#### Scenario: The next voice may mean something else
-- **WHEN** Speaker 2 asks "Jon, could you draft the plan?", Jon answers "I still need the gate code" and Cameron, or the owner, says "I'm on it"
-- **THEN** the suggested task has no owner
-
-#### Scenario: An answer of two lines
-- **WHEN** Speaker 2 asks "Jon, could you send the plan?", a speaker is named Jon, and Cameron's next lines are "Okay." and "I'm on it."
-- **THEN** the suggested task is Cameron's
-
-#### Scenario: Asked by a name no speaker has
-- **WHEN** Speaker 2 asks "Cameron, could you send the plan?", no speaker is named Cameron, and Jon answers "Yes, please"
-- **THEN** the suggested task has the owner Cameron, not Jon
-
-#### Scenario: Somebody else is on it
-- **WHEN** Speaker 2 says "Jon will send the plan", a speaker is named Jon, and Cameron says "I'm on it"
-- **THEN** the suggested task is Cameron's, and it has no owner when a voice without a name says so
-
-#### Scenario: Nobody is called Jon
-- **WHEN** Cameron asks "Jon, could you send the plan?", no speaker has that name, and Speaker 2 answers "Sure, I'll send it"
-- **THEN** the suggested task has the owner Jon
+#### Scenario: Nobody was told apart
+- **WHEN** the same words are said in a meeting without separated speakers
+- **THEN** every task has the owner it had before speakers were added
 
 #### Scenario: A name given after the summary
 - **WHEN** a speaker is named, linked, joined or a line is moved after a summary was written

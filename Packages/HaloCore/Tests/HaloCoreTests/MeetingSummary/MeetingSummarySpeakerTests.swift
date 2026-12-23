@@ -87,7 +87,7 @@ import Testing
         let said = turns(talk, [Self.two, Self.three])
         #expect(try owner(of: "Draft the harbor budget for finance", [1, 2], in: said) == "nobody")
         let found = MeetingCommitments(turns: said).commitment(to: .init("Draft the harbor budget"), near: [0])
-        #expect(found?.party == .others(id: "c", name: nil))
+        #expect(found != nil && found?.party == nil)
         // One person who goes on talking answers nobody.
         let alone = turns([("b", talk[0].1), ("b", "Sure, that would help.")], [Self.two, Self.three])
         #expect(
@@ -100,14 +100,14 @@ import Testing
             [("d", "Jon, could you draft the harbor budget?"), ("a", "Yes, I'll draft it tonight.")],
             [Self.jon, Self.cameron])
         #expect(try owner(of: "Draft the harbor budget", [1, 2], in: taken) == "Jon Park")
-        // Not answered, it still names the one speaker called Jon.
+        // Not answered, it is nobody's.
         let open = turns([("d", "Jon will draft the harbor budget.")], [Self.jon, Self.cameron])
-        #expect(try owner(of: "Draft the harbor budget", [1], in: taken + open) == "Jon Park")
-        // Somebody whose voice has no name yet answers to the name that was used.
+        #expect(try owner(of: "Draft the harbor budget", [1], in: open) == "nobody")
+        // Nobody can say who a voice without a name is.
         let unnamed = turns(
             [("d", "Jon, could you draft the harbor budget?"), ("b", "Yes, I'll draft it tonight.")],
             [Self.two, Self.cameron])
-        #expect(try owner(of: "Draft the harbor budget", [1, 2], in: unnamed) == "Jon")
+        #expect(try owner(of: "Draft the harbor budget", [1, 2], in: unnamed) == "nobody")
     }
 
     private static let everyone = [jon, two, three, cameron]
@@ -146,189 +146,33 @@ import Testing
         }
     }
 
-    /// The same request, taken by somebody whose name is known: it is theirs, and "Jon" does not stand for them.
-    @Test func aTaskAnotherNamedPersonTakesIsTheirs() throws {
+    /// The same request, taken by somebody whose name is known: a task never moves from one person to another.
+    @Test func aTaskAnotherNamedPersonTakesIsNobodys() throws {
         let said = turns(
             [
                 ("a", "Good morning everyone."), ("b", "Jon, could you draft the harbor budget?"),
                 ("d", "Sure, I'll draft it tonight."),
             ], Self.everyone)
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: said) == "Cameron")
-        func isKept(_ text: String) throws -> Bool {
-            !check(said).lines(try line("topic", text, [2, 3])).kept.isEmpty
+        for refs in [[2, 3], [2], [3]] {
+            #expect(try owner(of: "Draft the harbor budget", refs, in: said) == "nobody", "\(refs)")
         }
-        #expect(try isKept("Cameron will draft the harbor budget."))
-        #expect(try !isKept("Jon will draft the harbor budget."), "Cameron took it")
-    }
-
-    /// Speaker 3 asks Jon by name, and `voice` answers.
-    private func asked(
-        _ voice: String?, _ answer: String, _ request: String = "Jon, could you draft the harbor budget?"
-    ) -> [MeetingSummaryTurn] {
-        turns([("a", "Good morning everyone."), ("c", request), (voice, answer)], Self.everyone)
-    }
-
-    /// Whatever word opens the line: the promise, or "leave it with me", says who has the task. A mere yes does not
-    /// (`anAnswerThatMayTakeTheTaskLeavesItWithNobody`).
-    @Test(arguments: [
-        "Okay, I'll draft it tonight.", "Okay, I'll do it.", "Okay, I can do that.", "Right, I'll draft it.",
-        "Great, I'll draft it tonight.", "Fine, I'll draft the harbor budget tonight.", "Perfect, I will draft it.",
-        "Oh, I'll draft it.", "Well, I can draft the harbor budget.", "Sounds good, I'll take care of it.",
-        "Okay, let me draft it.", "Great. Thanks. I'll draft it tonight.", "Okay, I'll draft tonight.",
-        "I'll draft it.", "No, I'll draft it.", "Will do that today.", "Okay, will do.", "I've got this one.",
-        "Okay, I'll draft the budget.", "Okay, I can handle that.",
-        "I'm on it.", "Okay, I'm on it.", "On it.", "Leave it with me.", "Great, leave that to me.",
-        "Don't worry, leave it with me.", "No, leave it with me.", "Jon is away, so leave it with me.",
-        "Consider it done.", "Right, consider it done.",
-    ])
-    func aNamedPersonWhoTakesATaskOutLoudHasIt(_ answer: String) throws {
-        for (voice, name) in [("d", "Cameron"), ("me", "Me")] {
-            let said = asked(voice, answer)
-            for refs in [[2, 3], [2], [3]] {
-                #expect(try owner(of: "Draft the harbor budget", refs, in: said) == name, "\(name) \(refs)")
-            }
-            #expect(try owner(of: "Draft the harbor budget", [2, 3], in: said, proposed: "Jon Park") == name)
-            func isKept(_ text: String) throws -> Bool {
-                !check(said).lines(try line("topic", text, [2, 3])).kept.isEmpty
-            }
-            #expect(try isKept("\(name) will draft the harbor budget."), "\(name)")
-            #expect(try !isKept("Jon will draft the harbor budget."), "\(name) took it")
-            #expect(try !isKept("Jon Park will draft the harbor budget."), "\(name) took it")
-        }
-        // The same words from a voice without a name, or one nobody could place, leave it without an owner.
-        for voice in ["b", nil] {
-            #expect(try owner(of: "Draft the harbor budget", [2, 3], in: asked(voice, answer)) == "nobody")
-        }
-        // Said by Jon himself, it is his.
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: asked("a", answer)) == "Jon Park")
-    }
-
-    /// Another person who agrees, goes on or promises other work takes nothing from the one who was asked.
-    @Test(arguments: [
-        "Okay, next topic.", "Great, I'll book the venue.", "I'll book the venue.", "Yes, please.",
-        "Yes, that would help a lot.", "Yes, Jon knows the numbers.", "Sounds good.", "The weather is lovely.",
-        "Okay, I'll draft the invitation.", "Okay, I'll ask Jon to draft it.",
-    ])
-    func anAnswerThatTakesNothingLeavesTheTaskWithThePersonAsked(_ answer: String) throws {
-        for voice in ["d", "me"] {
-            let said = asked(voice, answer)
-            #expect(try owner(of: "Draft the harbor budget", [2, 3], in: said) == "Jon Park", "\(voice)")
-            let claim = try line("topic", "Jon will draft the harbor budget.", [2, 3])
-            #expect(check(said).lines(claim).kept.count == 1, "\(voice)")
+        for name in ["Jon", "Jon Park", "Cameron"] {
+            let claim = try line("topic", "\(name) will draft the harbor budget.", [2, 3])
+            #expect(check(said).lines(claim).kept.isEmpty, "\(name)")
         }
     }
 
-    /// "I'll send it" may mean the work or what comes after it, and "Yes" or "Sure" that it should be done: a doubt means
-    /// nobody, not Jon and not Cameron.
-    @Test(arguments: [
-        "Okay, I'll send it tonight.", "Great, I'll review it tomorrow.", "Okay, maybe I'll draft it.",
-        "Yes, the budget is overdue.", "Sure, I agree.", "Perfect, I'll take it from there.", "Okay, we'll do it.",
-        "Okay, I'll have a draft ready tonight.", "Sure.", "Sure, no problem.", "Okay, sure.", "Gladly.",
-        "Sure, I'll send it tonight.",
-    ])
-    func anAnswerThatMayTakeTheTaskLeavesItWithNobody(_ answer: String) throws {
-        for voice in ["d", "me"] {
-            #expect(
-                try owner(of: "Draft the harbor budget", [2, 3], in: asked(voice, answer)) == "nobody", "\(voice)")
-        }
-    }
-
-    /// Two people are asked in one line. "I'll do it" from one of them says nothing about the other's part.
-    @Test func oneYesDoesNotAnswerForTwoPeople() throws {
-        let request = "Jon, could you draft the harbor budget? Cameron, could you book the venue?"
-        for answer in ["Okay, I'll do it.", "I'm on it.", "Sure."] {
-            let said = asked("d", answer, request)
-            #expect(try owner(of: "Draft the harbor budget", [2, 3], in: said) == "Jon Park", "\(answer)")
-            #expect(try owner(of: "Book the venue", [2, 3], in: said) == "Cameron", "\(answer)")
-        }
-        let given = asked("d", "I'm on it.", "Jon will draft the harbor budget. Cameron will book the venue.")
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: given) == "Jon Park")
-        #expect(try owner(of: "Book the venue", [2, 3], in: given) == "Cameron")
-        let named = asked("d", "Okay, I'll draft the harbor budget too.", request)
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: named) == "Cameron")
-    }
-
-    /// "Jon will draft it" and another voice says "I'm on it": that voice has it.
-    @Test func whoeverSaysTheyAreOnItHasWhatSomebodyElseWasGiven() throws {
-        for given in ["Jon will draft the harbor budget.", "Jon needs to draft the harbor budget."] {
-            for answer in [
-                "I'm on it.", "Okay, leave it with me.", "No, leave it with me.", "Consider it done.", "Will do.",
-                "Okay, I'll draft it.", "Okay, I'll draft the budget.",
-            ] {
-                func owner(_ voice: String?) throws -> String? {
-                    try self.owner(of: "Draft the harbor budget", [2, 3], in: asked(voice, answer, given))
-                }
-                #expect(try owner("d") == "Cameron", "\(given) \(answer)")
-                #expect(try owner("me") == "Me", "\(given) \(answer)")
-                #expect(try owner("a") == "Jon Park", "\(given) \(answer)")
-                #expect(try owner("b") == "nobody", "\(given) \(answer)")
-                #expect(try owner(nil) == "nobody", "\(given) \(answer)")
-            }
-            // In doubt it is nobody's. Not every "I'm on" and "I've got" takes it.
-            for answer in [
-                "I'm on that call tomorrow.", "I've got that in my notes.", "Okay, I'll get it done.",
-                "Perfect, I'll take it from there.",
-            ] {
-                #expect(
-                    try owner(of: "Draft the harbor budget", [2, 3], in: asked("d", answer, given)) == "nobody",
-                    "\(given) \(answer)")
-            }
-            // Agreeing that Jon does it takes nothing.
-            for answer in ["Sure.", "Okay, next topic.", "Sounds good.", "And I'll draft the invitation."] {
-                #expect(
-                    try owner(of: "Draft the harbor budget", [2, 3], in: asked("d", answer, given)) == "Jon Park",
-                    "\(given) \(answer)")
-            }
-        }
-        for request in ["Jon will draft the harbor budget.", "Jon, could you draft the harbor budget?"] {
-            let refused = asked("d", "Don't leave it with me.", request)
-            #expect(try owner(of: "Draft the harbor budget", [2, 3], in: refused) == nil, "\(request)")
-        }
-        // Two lines nobody could place may be two people.
-        let unplaced = turns(
-            [("a", "Good morning."), (nil, "Jon will draft the harbor budget."), (nil, "I'm on it.")], Self.everyone)
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: unplaced) == "nobody")
-        // Nobody here is called Jon: the voice without a name may be his.
-        let unknown = turns(
-            [("d", "Jon will draft the harbor budget."), ("b", "I'm on it.")], [Self.two, Self.cameron])
-        #expect(try owner(of: "Draft the harbor budget", [1, 2], in: unknown) == "Jon")
-    }
-
-    /// The one who asked goes on before anybody answers.
-    @Test func aYesAfterTheAskerWentOnStillAnswers() throws {
-        func owner(_ asker: String?, _ rest: Talk) throws -> String? {
-            let opening: Talk = [
-                ("a", "Good morning everyone."), (asker, "Jon, could you draft the harbor budget?"),
-            ]
-            return try self.owner(of: "Draft the harbor budget", [2, 3], in: turns(opening + rest, Self.everyone))
-        }
-        for asker in ["d", "c", "me"] {
-            #expect(try owner(asker, [(asker, "It is for finance."), ("b", "Sure, no problem.")]) == "nobody")
-            #expect(try owner(asker, [(asker, "It is for finance."), ("a", "Sure, no problem.")]) == "Jon Park")
-            // No yes to the request: a question came between, or the voice speaks of something else.
-            #expect(try owner(asker, [(asker, "Is the venue booked?"), ("b", "Yes, since Monday.")]) == "Jon Park")
-            #expect(try owner(asker, [(asker, "It is for finance."), ("b", "The gate is late.")]) == "Jon Park")
-            #expect(try owner(asker, [(asker, "Okay, next topic."), ("b", "Okay, the gate is late.")]) == "Jon Park")
-            #expect(try owner(asker, [(asker, "Okay, next topic.")]) == "Jon Park", "\(asker)")
-        }
-        #expect(try owner("c", [("c", "It is for finance."), ("d", "Sure, no problem.")]) == "nobody")
-        #expect(try owner("c", [("c", "It is for finance."), ("d", "I'm on it.")]) == "Cameron")
-        // Nobody can say whether the second line is the asker's.
-        #expect(try owner(nil, [(nil, "Okay, next topic.")]) == "nobody")
-        // Taken back by the one who asked.
-        #expect(try owner("d", [("d", "Actually, never mind."), ("b", "Sure, no problem.")]) == nil)
-    }
-
-    /// A long meeting is checked in parts: a speaker heard only in an earlier one is still there.
-    @Test func aSpeakerHeardOnlyBeforeThisPartIsStillThere() async throws {
+    /// A long meeting is checked in parts. In one where nobody could be placed the people are still told apart, so "Sure"
+    /// from anybody gives Jon nothing.
+    @Test func aPartWithoutPlacedLinesIsStillToldApart() async throws {
         let crates: Talk = (1...8).map {
             ("a", "Topic number \($0) covers shipping crates to harbor station \($0) without delay.")
         }
         let asked: Talk = [
-            ("d", "Jon, could you draft the harbor budget?"), ("b", "Sure, I'll draft it tonight."),
-            ("me", "Jon will order the lunch boxes."),
+            (nil, "Jon, could you draft the harbor budget?"), (nil, "Sure, I'll draft it tonight."),
+            ("me", "I'll order the lunch boxes."),
         ]
-        let rest: Talk = (1...5).map { ("d", "The gate at station \($0) opens early.") }
+        let rest: Talk = (1...5).map { (nil, "The gate at station \($0) opens early.") }
         let said = turns(crates + asked + rest, Self.everyone)
         // The first reply cannot be read, so each half of the meeting is asked about alone.
         let output = try await MeetingSummaryWriter { messages, _ in
@@ -338,10 +182,10 @@ import Testing
                     (1...4).map { "{\"note\":\($0),\"ok\":true}" }.joined(separator: "\n")
                 } else if prompt.contains("[16]") {
                     "not json"
-                } else if prompt.contains("[1] Cameron: Jon, could you") {
+                } else if prompt.contains("[1] Others: Jon, could you") {
                     """
                     {"kind":"action","text":"Draft the harbor budget","owner":"Jon","due":null,"refs":[1,2]}
-                    {"kind":"action","text":"Order the lunch boxes","owner":"Jon","due":null,"refs":[3]}
+                    {"kind":"action","text":"Order the lunch boxes","owner":null,"due":null,"refs":[3]}
                     """
                 } else {
                     "{\"kind\":\"overview\",\"text\":\"Shipping crates to harbor station\",\"refs\":[1]}"
@@ -353,14 +197,14 @@ import Testing
                 calendar: .init(identifier: .gregorian)), template: .general)
         let tasks = output.lines.filter { $0.kind == .action }
         #expect(tasks.map(\.text) == ["Draft the harbor budget", "Order the lunch boxes"])
-        #expect(tasks.map(\.owner) == [nil, "Jon Park"])
+        #expect(tasks.map(\.owner) == [nil, "Me"])
     }
 
     /// People on one track are told apart where an answer, a doubt or an "it" depends on who speaks.
     @Test func peopleOfOneTrackAnswerEachOther() throws {
         let offered = turns(
             [("a", "I could draft the harbor budget."), ("d", "Yes, that would be great.")], Self.everyone)
-        #expect(try owner(of: "Draft the harbor budget", [1, 2], in: offered) == "Jon Park")
+        #expect(try owner(of: "Draft the harbor budget", [1, 2], in: offered) == "nobody")
         let doubted = turns(
             [("d", "Jon will draft the harbor budget."), ("b", "I'm not sure.")], Self.everyone)
         #expect(try owner(of: "Draft the harbor budget", [1, 2], in: doubted) == "nobody")
@@ -378,21 +222,14 @@ import Testing
         let said = turns(
             [
                 ("a", "I'll send the pricing plan to finance."), ("r", "I'll book the harbor venue."),
-                ("me", "Jon will order the lunch boxes."),
+                ("me", "Jon will order the lunch boxes."), ("r", "Sure, no problem."),
             ], [Self.jon, rivera])
         #expect(try owner(of: "Send the pricing plan to finance", [1], in: said) == "Jon Park")
         #expect(try owner(of: "Book the harbor venue", [2], in: said) == "Jon Rivera")
-        #expect(try owner(of: "Order the lunch boxes", [3], in: said) == "Jon", "nobody can say which one")
-        // One of the two who were meant answers: he is not somebody else.
-        let answered = turns(
-            [
-                ("r", "Good morning."), ("d", "Jon, could you draft the harbor budget?"),
-                ("a", "Okay, I'll send it tonight."),
-            ], [Self.jon, rivera, Self.cameron])
-        #expect(try owner(of: "Draft the harbor budget", [2, 3], in: answered) == "Jon")
+        #expect(try owner(of: "Order the lunch boxes", [3], in: said) == "Jon Rivera", "that Jon said yes")
         // Jon Park speaks of another Jon.
         let other = turns([("a", "Jon will draft the harbor budget."), ("d", "Good.")], [Self.jon, Self.cameron])
-        #expect(try owner(of: "Draft the harbor budget", [1], in: other) == "Jon")
+        #expect(try owner(of: "Draft the harbor budget", [1], in: other) == "nobody")
     }
 
     /// The microphone hears everyone in a room, so its track is not the owner's own voice once they were told apart.
@@ -495,8 +332,7 @@ import Testing
         #expect(try !isKept("b", Self.everyone))
         #expect(try !isKept(nil, Self.everyone))
         #expect(try !isKept("d", Self.everyone))
-        // Nobody here is called Jon: the voice without a name may be his.
-        #expect(try isKept("b", [Self.two, Self.cameron]))
+        #expect(try !isKept("b", [Self.two, Self.cameron]), "nobody can say who a voice without a name is")
         #expect(try !isKept("d", [Self.two, Self.cameron]))
     }
 

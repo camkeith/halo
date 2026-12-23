@@ -25,15 +25,6 @@ struct MeetingTalk: Equatable, Sendable {
         case plan
         /// "I could book it", "shall I book it?": work only once somebody says "please do".
         case offer
-
-        /// Who is asked or given the work by name.
-        var person: String? {
-            switch self {
-            case .request(of: let name): name
-            case .assignment(to: let name): name
-            case .promise, .need, .plan, .offer: nil
-            }
-        }
     }
 
     struct Act: Equatable, Sendable {
@@ -231,23 +222,7 @@ struct MeetingTalk: Equatable, Sendable {
     /// "Jon, can you book it?" and "Can you book it, Jon?" The name stands right before the request, or alone between
     /// commas or at an end. Two such names are nobody in particular.
     private static func vocative(_ words: [Word], before start: Int, isPerson: (String) -> Bool) -> String? {
-        // "Jon, could you book it, or Cameron?"
-        if let last = words.last, isPerson(last.text), words.count > start + 4,
-            words[words.count - 2].plain == "or", words[words.count - 3].endsClause
-        {
-            return nil
-        }
-        if start > 0, words[start - 1].endsClause, isPerson(words[start - 1].text) {
-            // "Jon and Cameron, could you" and "Jon, Cameron, could you" ask two people.
-            let before = words[..<(start - 1)]
-            let isPaired =
-                before.last.map { word in
-                    (word.endsClause && isPerson(word.text))
-                        || (["and", "or"].contains(word.plain)
-                            && before.dropLast().last.map { isPerson($0.text) } == true)
-                } == true
-            return isPaired ? nil : words[start - 1].text
-        }
+        if start > 0, words[start - 1].endsClause, isPerson(words[start - 1].text) { return words[start - 1].text }
         var names: [String] = []
         for index in words.indices where isPerson(words[index].text) {
             let opens =
@@ -256,11 +231,7 @@ struct MeetingTalk: Equatable, Sendable {
                     && ["hi", "hey", "okay", "ok", "so", "and", "now", "then", "thanks", "well"]
                         .contains(words[index - 1].plain))
             let closes = words[index].endsClause || index == words.count - 1
-            // "Could you draft it, Cameron, could you review it?" The name belongs to the request after it.
-            let isNext =
-                index + 2 < words.count && ["can", "could", "would", "will"].contains(words[index + 1].plain)
-                && words[index + 2].plain == "you"
-            if opens, closes, !isNext { names.append(words[index].text) }
+            if opens, closes { names.append(words[index].text) }
         }
         return names.count == 1 ? names[0] : nil
     }
