@@ -152,7 +152,7 @@ Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contai
 | Dictation: hold, hands-free, toggle, pause; cleanup with Undo AI Edit | Telling speakers apart on a call |
 | Dictionary, names on screen, learning from corrections, Teach Halo, snippets | An agent that edits and uses tools, with Undo |
 | History with replay, crash recovery, full-text search, open at login | Meeting chapters, Command Mode |
-| Notes: Markdown, links both ways, versions, import of a folder or vault, export | |
+| Notes: Markdown, links both ways, versions, import of a folder or vault, export | Home's overview of the day (add-home-dashboard) |
 | Meetings: no bot, two tracks, live captions, transcript, replay | |
 | Ask and Quick Ask: numbered sources, dated questions, approved web search | |
 | People and companies, the Graph, the Inbox for names, suggestions from Contacts | |

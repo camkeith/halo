@@ -67,6 +67,7 @@ export const next = {
   graph: false, // Graph: ships in 0.0.2
   meaning: false, // Search by meaning: ships in 0.0.2
   summaries: false, // Meeting summaries: ships in 0.0.2
+  overview: true, // Home opens on an overview of the day: ships after 0.0.2
   speakers: true, // telling speakers apart on a call: planned
   tools: true, // an agent that edits and uses tools, with Undo: planned
 };
