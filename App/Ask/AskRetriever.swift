@@ -92,6 +92,8 @@ nonisolated struct AskRetriever: Sendable {
         async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
         let asked = query
+        // The score of the passage nearest in meaning at every date that was searched.
+        var closestOfAll: Float = 0
         result.evidence.dates = AskSearchedDates(query, calendar: calendar)
         while true {
             // The newest dictations of a time, up to `limit` passages. Nil once there are no more.
@@ -140,6 +142,7 @@ nonisolated struct AskRetriever: Sendable {
                 let found = try await near(
                     vector, query: query, scope: scope, space: space, remembered: result.remembered)
                 let best = found.first?.score ?? 0
+                closestOfAll = best
                 let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
                 // No word matches in those dates, so a much closer passage from another date may be the answer.
                 var elsewhere: [SemanticHit] = []
@@ -185,8 +188,8 @@ nonisolated struct AskRetriever: Sendable {
             if let vector = await vector, let space = embedder?.space {
                 let found = try await near(
                     vector, query: day, scope: scope, space: space, remembered: result.remembered)
-                let best = found.first?.score ?? 0
-                let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
+                // As near as Ask asks of any date: what else was said that day must not take the places of the answer.
+                let close = found.filter { $0.score >= closestOfAll - SemanticSearch.askMargin }
                 if !close.isEmpty { fuse(close, query: day, time: time, now: now, into: &named) }
             }
             share(with: named, in: &result)

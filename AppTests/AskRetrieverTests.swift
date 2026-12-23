@@ -597,6 +597,31 @@ import Testing
         }
     }
 
+    /// What was said that day about something else takes no place, however near it is to the rest of that day.
+    @Test(arguments: [false, true]) func aNamedDayWithoutAMatchTakesNoPlaces(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let answer = "The gutter man is here on December 11 at nine."
+        for number in 0..<9 {
+            try await fixture.store.insertDictation(
+                rawText: "Jon and the gutter, part \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(11, 2 + number))
+        }
+        try await fixture.store.insertDictation(
+            rawText: answer, cleanedText: nil, bundleID: nil, createdAt: try at(12, 2))
+        for number in 0..<7 {
+            try await fixture.store.insertDictation(
+                rawText: "The house needs paint, part \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(12, 4))
+        }
+        let concepts = ConceptEmbedder(concepts: [["gutter"], ["gutter", "house"]])
+        if byMeaning { try await concepts.index(fixture.store) }
+        let result = try await AskRetriever(store: fixture.store, embedder: byMeaning ? concepts : nil).retrieve(
+            "does Jon come for the gutter on Friday", scope: dictations, now: try at(12, 9), calendar: calendar)
+        #expect(result.passages.contains { $0.text == answer })
+        #expect(result.passages.allSatisfy { $0.text.localizedCaseInsensitiveContains("gutter") })
+    }
+
     /// Halo cannot tell a wrong date from a right one. When the asked days hold the word, the answer comes from them and
     /// the line names them, so the owner sees where Halo looked. Another day's words never pass for theirs.
     @Test(arguments: [false, true]) func aWrongDateThatHoldsTheWordStaysOnThatDate(byMeaning: Bool) async throws {
