@@ -46,6 +46,10 @@ Now SHALL show the meeting being recorded or paused with the time it began, and 
 
 Overview SHALL list each cause that makes the status menu say "Halo Needs Attention", with one button that leads to the fix.
 
+#### Scenario: Microphone never asked for
+- **WHEN** the person chose Not Now for the microphone in setup, so macOS never asked
+- **THEN** the row says Halo doesn't have microphone access yet and its button, Allow Microphone, makes macOS ask
+
 #### Scenario: Skipped step
 - **WHEN** the person skipped the typing step in setup
 - **THEN** neither place mentions typing
@@ -53,6 +57,10 @@ Overview SHALL list each cause that makes the status menu say "Halo Needs Attent
 ### Requirement: Due
 
 Due SHALL list open and waiting action items whose due day is today or earlier, oldest due day first, at most five, then the number left. Opening one SHALL show its line without playing the recording.
+
+#### Scenario: Home drawn before meetings open
+- **WHEN** Halo launches and Home is on screen before the library's meetings are ready
+- **THEN** Due appears once they are, without leaving Overview
 
 #### Scenario: No due day
 - **WHEN** an open action item has spoken due words and no day
@@ -65,6 +73,14 @@ Since yesterday SHALL be drawn before noon until hidden, with yesterday's counts
 #### Scenario: Only dictations today
 - **WHEN** there are 3 dictations and no meetings today
 - **THEN** the figures name dictations and do not mention meetings
+
+#### Scenario: Hide Until Tomorrow
+- **WHEN** the person hides Since yesterday, quits Halo and opens it again the same morning
+- **THEN** Since yesterday is not drawn, and it is drawn the next morning
+
+#### Scenario: The rest of today
+- **WHEN** the Timeline was left on an earlier range, a tag or one kind, and the person presses the button under Today so far
+- **THEN** the Timeline shows all kinds for all time, at now
 
 #### Scenario: Back
 - **WHEN** the person opens an item from Overview and goes back
