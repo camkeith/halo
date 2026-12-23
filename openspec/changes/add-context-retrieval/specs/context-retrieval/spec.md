@@ -56,6 +56,12 @@ Halo SHALL resolve time expressions using the local calendar and clock, intersec
 - **THEN** every date is eligible, and evidence from today is not left out
 - **AND** the same holds for work due on Friday, for a trip from Wednesday to Friday, for an appointment on Thursday or Friday, for a time from Friday on and for a time after this week
 
+#### Scenario: Named day on a busy topic
+
+- **WHEN** the owner asks what changed in the launch plan this week, and more evidence from earlier weeks matches than an answer has places
+- **THEN** every date is eligible, and the best evidence from this week keeps up to half of the places
+- **AND** the same holds for a question that may mean the next Friday, such as whether there is anything about the launch on Friday
+
 #### Scenario: Busy time
 
 - **WHEN** a question asks for a whole time that holds 1,140 items and 12 passages fit
