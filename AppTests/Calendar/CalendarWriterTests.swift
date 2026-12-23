@@ -603,6 +603,77 @@ final class CalendarWaitGate: Sendable {
         fixture.gate.fire()
     }
 
+    /// Undo during the write of an add takes that event back, not the one added before.
+    @Test func undoWhileAnEventIsAddedTakesItBack() async throws {
+        let fixture = CalendarWriterFixture()
+        await fixture.writer.create(fixture.draft("First"))
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let adding = Task { await fixture.writer.create(fixture.draft("Second")) }
+        try #require(await eventually { fixture.writer.hasUnfinishedWork })
+        fixture.undo.undo()
+        release.signal()
+        #expect(await adding.value == .saved)
+        await fixture.settle()
+        #expect(fixture.titles == ["First"])
+        #expect(fixture.seen.toasts.map(\.title) == ["Event added"])
+        fixture.undo.redo()
+        await fixture.settle()
+        #expect(Set(fixture.titles) == ["First", "Second"])
+    }
+
+    /// The account refuses the change after Undo, and Redo, were pressed: neither may try it again.
+    @Test(arguments: ["add", "move"], [false, true])
+    func undoOfAChangeThatIsRefusedWritesNothing(change: String, redoes: Bool) async throws {
+        let fixture = CalendarWriterFixture([single()])
+        let event = try await fixture.first()
+        let from = CalendarEventDraft(occurrence: event)
+        var to = from
+        to.start = from.start.addingTimeInterval(3600)
+        to.end = from.end.addingTimeInterval(3600)
+        fixture.backend.counters.withLock { $0.failNextWrite = .refused(code: 5) }
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let saving = Task {
+            if change == "add" {
+                await fixture.writer.create(fixture.draft())
+            } else {
+                await fixture.writer.save(event, from: from, to: to, moved: true)
+            }
+        }
+        try #require(await eventually { fixture.writer.hasUnfinishedWork })
+        fixture.undo.undo()
+        if redoes { fixture.undo.redo() }
+        release.signal()
+        #expect(await saving.value == .failed(.refused(code: 5)))
+        await fixture.settle()
+        #expect(fixture.backend.writes.isEmpty)
+        #expect(fixture.titles == ["Event"])
+        #expect(fixture.seen.toasts.map(\.title) == ["Your calendar account didn't accept the change."])
+        #expect(!fixture.undo.canUndo && !fixture.undo.canRedo)
+        #expect(fixture.service.pending.isEmpty)
+    }
+
+    /// The block of an event still being added is deleted once the calendar has the event.
+    @Test func anEventDeletedWhileItIsAddedIsDeleted() async throws {
+        let fixture = CalendarWriterFixture()
+        let release = DispatchSemaphore(value: 0)
+        fixture.service.store.queue.async { release.wait() }
+        let adding = Task { await fixture.writer.create(fixture.draft()) }
+        try #require(await eventually { fixture.writer.hasUnfinishedWork })
+        let drawn = try #require(fixture.service.applyingPending(to: [:], in: fixture.week).values.first)
+        let deleting = Task { await fixture.writer.delete(drawn) }
+        for _ in 0..<20 { await Task.yield() }
+        release.signal()
+        #expect(await adding.value == .saved)
+        #expect(await deleting.value == .saved)
+        #expect(fixture.service.applyingPending(to: [:], in: fixture.week).isEmpty)
+        await fixture.settle()
+        #expect(fixture.titles.isEmpty)
+        #expect(fixture.seen.toasts.map(\.title) == ["Event added", "Event deleted"])
+        fixture.gate.fire()
+    }
+
     @Test func editUndoTakesTheToastWithItSoItsUndoCannotRunAgain() async throws {
         let fixture = CalendarWriterFixture()
         await fixture.writer.create(fixture.draft())

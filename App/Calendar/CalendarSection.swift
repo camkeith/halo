@@ -381,9 +381,14 @@ import SwiftUI
         // would bring the event back.
         let unmoved = nudge.flatMap { $0.occurrence.key == key ? $0.occurrence : nil }
         if unmoved != nil { _ = cancelNudge() }
-        guard let occurrence = unmoved ?? model.occurrences[key] else { return }
+        guard let drawn = unmoved ?? model.occurrences[key] else { return }
         if model.openPopover == .event(key) { dismissGridPopovers() }
-        Task { await writer.delete(occurrence) }
+        let moving = savingNudges.last { $0.occurrence.key == key }
+        Task {
+            // Moves made before are saved first, with their questions; one of this event would draw it again.
+            await saveNudge()
+            await writer.delete(moving.map { $0.saved ?? $0.occurrence } ?? drawn)
+        }
     }
 
     // MARK: Editor
@@ -394,6 +399,8 @@ import SwiftUI
     @ObservationIgnored var isEditingAvailable: () -> Bool = { CalendarEditing.isAvailable }
     @ObservationIgnored private var openingEditor = false
     @ObservationIgnored private var nudge: CalendarNudge?
+    /// Presses being saved, oldest first.
+    @ObservationIgnored private var savingNudges: [CalendarNudge] = []
     @ObservationIgnored var nudgeDelay = Duration.milliseconds(600)
     /// While VoiceOver runs, Control-Option is its own chord and the nudges do nothing (D18).
     @ObservationIgnored var isVoiceOverRunning: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
@@ -425,6 +432,7 @@ import SwiftUI
         Task {
             defer { openingEditor = false }
             guard await writer.ensureAllowed() else { return }
+            await saveNudge()
             guard let calendarID = await newEventCalendarID() else { return }
             popovers.dismissGridPopovers()
             model.openPopover = nil
@@ -533,16 +541,14 @@ import SwiftUI
         return occurrence.readOnlyReason == nil
     }
 
-    /// The event as the calendar holds it. Arrow presses waiting on it are saved first, with their question, because
-    /// the editor compares with what it opened on; nil when they were not saved.
+    /// The event as the calendar holds it. Waiting arrow presses are saved first, with their question: the editor
+    /// compares with what it opened on, and a question about another event would come up over it. Nil when presses on
+    /// this event were not saved.
     private func settledEvent(_ key: OccurrenceKey) async -> CalendarOccurrence? {
-        guard let waiting = nudge, waiting.occurrence.key == key else {
-            guard let drawn = model.occurrences[key] else { return nil }
-            return await writer.written(drawn)
-        }
-        guard await saveNudge() else { return nil }
-        // A moved series has a new key.
-        return model.service.pending.entries[key]?.value ?? waiting.occurrence
+        let moved = nudge?.occurrence.key == key ? nudge : savingNudges.last { $0.occurrence.key == key }
+        await saveNudge()
+        guard let event = moved == nil ? model.occurrences[key] : moved?.saved else { return nil }
+        return await writer.written(event)
     }
 
     private func shownDraft(_ occurrence: CalendarOccurrence) -> CalendarEventDraft {
@@ -648,23 +654,24 @@ import SwiftUI
 
     /// ⌃⌥ arrows: the block moves at once and one save follows the last press (D18, 5.4).
     func nudgeSelection(minutes: Int = 0, days: Int = 0, fromKeyboard: Bool = true) {
-        guard !fromKeyboard || !isVoiceOverRunning() else { return }
+        guard !openingEditor, !fromKeyboard || !isVoiceOverRunning() else { return }
         let selected: OccurrenceKey? =
             if case .event(let key)? = model.openPopover ?? model.selection { key } else { nil }
-        var next: CalendarNudge
+        let next: CalendarNudge
         if let nudge, nudge.occurrence.key == selected {
             next = nudge
             next.timer.cancel()
         } else {
             guard let occurrence = changeableSelection else { return }
-            let shown = shownDraft(occurrence)
-            next = CalendarNudge(occurrence: occurrence, from: shown, to: shown)
-            if let before = nudge {
-                before.timer.cancel()
-                next.earlier = Task { [weak self] in _ = await self?.save(before) }
-            }
+            next = CalendarNudge(occurrence: occurrence, from: shownDraft(occurrence))
+            if let nudge { startSaving(nudge) }
         }
         next.to = CalendarDragMath.move(next.to, byMinutes: minutes, days: days, calendar: calendar)
+        if next.undo == nil, next.to != next.from {
+            next.undo = writer.registerPresses(on: next.occurrence) { [weak self, weak next] in
+                if let next { self?.takeBack(next) }
+            }
+        }
         let block = writer.block(next.occurrence, shownAs: next.to)
         model.service.updatePending {
             $0.set(
@@ -679,44 +686,65 @@ import SwiftUI
         nudge = next
     }
 
-    /// False when the presses were not saved.
+    /// Saves the waiting presses and lets those before them finish. False when the last ones were not saved.
     @discardableResult func saveNudge() async -> Bool {
-        guard let pending = nudge else { return true }
-        nudge = nil
+        if let pending = nudge {
+            nudge = nil
+            startSaving(pending)
+        }
+        return await savingNudges.last?.save?.value ?? true
+    }
+
+    /// Presses are saved one event after the other, so their questions come one at a time.
+    private func startSaving(_ pending: CalendarNudge) {
         pending.timer.cancel()
-        return await save(pending)
+        let earlier = savingNudges.last?.save
+        savingNudges.append(pending)
+        pending.save = Task {
+            _ = await earlier?.value
+            let saved = await save(pending)
+            savingNudges.removeAll { $0 === pending }
+            return saved
+        }
     }
 
     private func save(_ pending: CalendarNudge) async -> Bool {
-        await pending.earlier?.value
-        let outcome = await writer.save(pending.occurrence, from: pending.from, to: pending.to, moved: true)
+        let key = pending.occurrence.key
+        let outcome = await writer.save(
+            pending.occurrence, from: pending.from, to: pending.to, moved: true, presses: pending.undo)
         // Nothing was written, because of an answer or because the presses cancelled out, so no write will settle the
-        // drawn block. A write that failed took it away itself, and by now a delete may hide the event.
+        // drawn block. A write that failed took it away itself, and so did Undo.
         if outcome == .cancelled || pending.from == pending.to {
-            model.service.updatePending { $0.discard(pending.occurrence.key) }
+            if pending.undo?.isUsed != true { model.service.updatePending { $0.discard(key) } }
+            writer.removeUndo(pending.undo)
         }
-        return outcome == .saved
+        guard outcome == .saved else { return false }
+        // A moved series has a new key.
+        pending.saved = model.service.pending.entries[key]?.value ?? pending.occurrence
+        return true
     }
 
     /// Escape before the save.
     func cancelNudge() -> Bool {
         guard let pending = nudge else { return false }
-        nudge = nil
+        writer.removeUndo(pending.undo)
+        takeBack(pending)
+        return true
+    }
+
+    /// The block goes back and nothing is written. The writer stops presses that already wait for their save.
+    private func takeBack(_ pending: CalendarNudge) {
+        if nudge === pending { nudge = nil }
         pending.timer.cancel()
         model.service.updatePending { $0.discard(pending.occurrence.key) }
-        return true
     }
 
     var hasNudge: Bool { nudge != nil }
 
     /// Saves the waiting presses when nobody can answer a question anymore: a move that would ask one goes back.
     func settleNudge() async {
-        guard let nudge else { return }
-        if settings.editing, !CalendarWriter.asks(before: nudge.occurrence) {
-            await saveNudge()
-        } else {
-            _ = cancelNudge()
-        }
+        if let nudge, !settings.editing || CalendarWriter.asks(before: nudge.occurrence) { _ = cancelNudge() }
+        await saveNudge()
     }
 
     /// The window closes or editing is turned off: write what is waiting, then take the entries out of Undo, so
@@ -1198,14 +1226,24 @@ import SwiftUI
     }
 }
 
-/// Arrow presses not yet saved: the event, what it was and where it is drawn now.
-struct CalendarNudge {
+/// Arrow presses on one event until they are saved: what it was and where it is drawn now.
+final class CalendarNudge {
     let occurrence: CalendarOccurrence
     let from: CalendarEventDraft
     var to: CalendarEventDraft
     var timer: Task<Void, Never> = Task {}
-    /// The save of the event moved before this one, which asks its question first.
-    var earlier: Task<Void, Never>?
+    /// Their entry in Edit > Undo, from the first press that moves the event.
+    var undo: CalendarWriter.UndoToken?
+    /// Runs from the moment they are being saved. False when they were not.
+    var save: Task<Bool, Never>?
+    /// The event as the save left it.
+    var saved: CalendarOccurrence?
+
+    init(occurrence: CalendarOccurrence, from: CalendarEventDraft) {
+        self.occurrence = occurrence
+        self.from = from
+        to = from
+    }
 }
 
 /// A drawn Month pill: where its popover points, how it opens and how it takes keyboard focus.

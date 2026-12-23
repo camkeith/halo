@@ -55,7 +55,7 @@ struct CalendarWriterEnvironment {
 /// Event text stays in memory here and is never logged or put in a toast.
 @MainActor @Observable final class CalendarWriter {
     /// One event across its changes: earlier Undo steps still find it after its key changes or it is made again.
-    private final class Record {
+    fileprivate final class Record {
         var occurrence: CalendarOccurrence
         var draft: CalendarEventDraft
         /// False once a removal was written, so an Undo of a removal the account refused makes no second event.
@@ -88,8 +88,8 @@ struct CalendarWriterEnvironment {
     /// A delete inside its Undo wait.
     private final class Waiting {
         let record: Record
-        /// The event as it was hidden, whose key an earlier write can still change in `record`.
-        let hidden: CalendarOccurrence
+        /// The event as it is hidden, whose key an earlier write can still change in `record`.
+        var hidden: CalendarOccurrence
         let span: CalendarSpan
         var timer: Task<Void, Never>?
         var written = false
@@ -101,11 +101,19 @@ struct CalendarWriterEnvironment {
         }
     }
 
-    private final class UndoToken {
-        let record: Record
+    /// One entry in Edit > Undo. A change has its entry from the moment it is drawn, so Undo takes back the last thing
+    /// done, never the one before it. What it does follows the change: before the write it only takes the drawing back.
+    final class UndoToken {
+        fileprivate var record: Record
+        fileprivate var run: (UndoToken) -> Void
+        /// Undo or Redo has used it.
+        fileprivate(set) var isUsed = false
+        /// The change was not written, so there is nothing to undo.
+        fileprivate var isRefused = false
 
-        init(_ record: Record) {
+        fileprivate init(_ record: Record, run: @escaping (UndoToken) -> Void) {
             self.record = record
+            self.run = run
         }
     }
 
@@ -181,20 +189,23 @@ struct CalendarWriterEnvironment {
         let stored = stored(draft)
         serial += 1
         let key = OccurrenceKey(itemID: "halo.pending.\(serial)", instance: .single)
+        let record = Record(optimistic(stored, key: key))
+        // A delete of the drawn block finds the write under way.
+        records[key] = record
         service.updatePending {
-            $0.set(.init(value: optimistic(stored, key: key), after: CalendarPendingOverlay.writing), for: key)
+            $0.set(.init(value: record.occurrence, after: CalendarPendingOverlay.writing), for: key)
         }
-        return await enqueue { [self] () async -> CalendarSaveOutcome in
+        let undo = Step.remove(refusingGuests: true)
+        let token = register("Add Event", undo, record)
+        return await enqueue(record) { [self] () async -> CalendarSaveOutcome in
             let started = ContinuousClock.now
             do throws(CalendarWriteError) {
                 let result = try await service.store.create(stored)
-                guard let occurrence = result.occurrence else { return .failed(.gone) }
+                guard let occurrence = result.occurrence else { throw .gone }
                 service.updatePending { $0.set(.init(value: occurrence, after: result.generation), for: key) }
                 service.didWrite()
                 log(.add, since: started)
-                let record = remember(occurrence)
-                let undo = Step.remove(refusingGuests: true)
-                let token = register("Add Event", undo, record)
+                adopt(occurrence, record)
                 let hidden = service.hiddenCalendarIDs.contains(occurrence.calendarID)
                 post(CalendarToastCopy.added, detail: hidden ? CalendarToastCopy.addedHidden : nil, token: token) {
                     [weak self] in self?.perform(undo, record)
@@ -202,15 +213,19 @@ struct CalendarWriterEnvironment {
                 return .saved
             } catch {
                 service.updatePending { $0.discard(key) }
+                records[key] = nil
+                record.exists = false
+                if let token { refuse(token) }
                 return fail(error, action: .add)
             }
         }.value
     }
 
     /// Saves the fields that differ between `from` and `to`, both as shown, to exactly `occurrence`. `moved`: a drag
-    /// or a nudge, which is named "Move".
+    /// or a nudge, which is named "Move". `presses`: the Undo entry the move already has.
     @discardableResult func save(
-        _ occurrence: CalendarOccurrence, from: CalendarEventDraft, to: CalendarEventDraft, moved: Bool = false
+        _ occurrence: CalendarOccurrence, from: CalendarEventDraft, to: CalendarEventDraft, moved: Bool = false,
+        presses: UndoToken? = nil
     ) async -> CalendarSaveOutcome {
         guard await ensureAllowed() else { return .cancelled }
         // Only what the person changed, converted to stored dates; an untouched time keeps its stored value.
@@ -244,6 +259,8 @@ struct CalendarWriterEnvironment {
         } else if guests {
             guard await ask(.guests(deleting: false)) == .confirm else { return .cancelled }
         }
+        // Undo took the presses back while they waited for an earlier save.
+        if presses?.isUsed == true { return .cancelled }
         // Splitting a series from a later occurrence cannot be put back (D10).
         let undoable = span == .this || first
         let inverseSpan: CalendarSpan =
@@ -258,15 +275,17 @@ struct CalendarWriterEnvironment {
                 .init(original: record.occurrence, value: value, after: CalendarPendingOverlay.writing),
                 for: record.occurrence.key)
         }
+        let inverse = Step.apply(change.inverse, inverseSpan)
+        if !undoable { removeUndo(presses) }
+        let token = undoable ? register(name, inverse, record, as: presses) : nil
         return await enqueue(record) { [self] () async -> CalendarSaveOutcome in
             let key = record.occurrence.key
             let outcome = await write(change, record, span: span, action: moved ? .move : .change)
             guard case .saved = outcome else {
                 service.updatePending { $0.discard(key) }
+                if let token { refuse(token) }
                 return outcome
             }
-            let inverse = Step.apply(change.inverse, inverseSpan)
-            let token = undoable ? register(name, inverse, record) : nil
             post(moved ? CalendarToastCopy.moved : CalendarToastCopy.changed, token: token) { [weak self] in
                 self?.perform(inverse, record)
             }
@@ -291,6 +310,8 @@ struct CalendarWriterEnvironment {
     @discardableResult func delete(_ drawn: CalendarOccurrence) async -> CalendarSaveOutcome {
         guard await ensureAllowed() else { return .cancelled }
         guard let occurrence = await written(drawn) else { return .saved }
+        // Delete pressed again before the event has left the grid.
+        guard !waiting.contains(where: { $0.hidden.key == occurrence.key }) else { return .saved }
         let guests = Self.hasGuests(occurrence)
         var span = CalendarSpan.this
         if Self.repeats(occurrence) {
@@ -351,15 +372,7 @@ struct CalendarWriterEnvironment {
     private func schedule(_ record: Record, span: CalendarSpan) -> Waiting {
         let entry = Waiting(record: record, span: span)
         waiting.append(entry)
-        service.updatePending {
-            if span == .future {
-                $0.remove(CalendarSeriesRemoval(record.occurrence), after: CalendarPendingOverlay.writing)
-            } else {
-                $0.set(
-                    .init(original: record.occurrence, after: CalendarPendingOverlay.writing),
-                    for: record.occurrence.key)
-            }
-        }
+        hide(entry)
         let delay = environment.deleteDelay()
         let sleep = environment.sleep
         entry.timer = Task { [weak self] in
@@ -375,6 +388,17 @@ struct CalendarWriterEnvironment {
         waiting.remove(at: index)
         entry.timer?.cancel()
         restore(entry)
+    }
+
+    private func hide(_ entry: Waiting) {
+        service.updatePending {
+            if entry.span == .future {
+                $0.remove(CalendarSeriesRemoval(entry.hidden), after: CalendarPendingOverlay.writing)
+            } else {
+                $0.set(
+                    .init(original: entry.hidden, after: CalendarPendingOverlay.writing), for: entry.hidden.key)
+            }
+        }
     }
 
     private func restore(_ entry: Waiting) {
@@ -423,7 +447,7 @@ struct CalendarWriterEnvironment {
 
     /// The one Undo entry of a delete: before the write it only stops it; after, it makes the event again.
     private func registerDelete(_ entry: Waiting) -> UndoToken? {
-        registerUndo("Delete Event", of: entry.record, for: ObjectIdentifier(entry)) { [weak self] in
+        registerUndo("Delete Event", of: entry.record, for: ObjectIdentifier(entry)) { [weak self] _ in
             guard let self else { return }
             if !entry.written {
                 cancel(entry)
@@ -436,7 +460,7 @@ struct CalendarWriterEnvironment {
     }
 
     private func registerRedoDelete(_ record: Record, span: CalendarSpan) {
-        _ = registerUndo("Delete Event", of: record, for: ObjectIdentifier(record)) { [weak self] in
+        _ = registerUndo("Delete Event", of: record, for: ObjectIdentifier(record)) { [weak self] _ in
             guard let self else { return }
             _ = registerDelete(schedule(record, span: span))
         }
@@ -444,22 +468,36 @@ struct CalendarWriterEnvironment {
 
     // MARK: Undo
 
-    @discardableResult private func register(_ name: String, _ step: Step, _ record: Record) -> UndoToken? {
-        registerUndo(name, of: record) { [weak self] in
+    /// Arrow presses have their entry from the first one on, and until they are saved Undo only takes them back. `save`
+    /// goes on with the entry; presses that end without a change take it out with `removeUndo`.
+    func registerPresses(on occurrence: CalendarOccurrence, takeBack: @escaping () -> Void) -> UndoToken? {
+        // The toast on screen would undo the change before the presses.
+        if let toastToken { retireToast(of: toastToken) }
+        return registerUndo("Move Event", of: Record(occurrence)) { _ in takeBack() }
+    }
+
+    /// `entry`: the one the change already has, which keeps its place among the others.
+    @discardableResult private func register(
+        _ name: String, _ step: Step, _ record: Record, as entry: UndoToken? = nil
+    ) -> UndoToken? {
+        let token = entry ?? registerUndo(name, of: record) { _ in }
+        token?.record = record
+        token?.run = { [weak self] token in
             guard let self else { return }
             // Registered inside the handler, so NSUndoManager files it as Redo.
             let redo = register(name, step.inverse, record)
-            perform(step, record, redo: redo)
+            perform(step, record, redo: redo, undoing: token)
         }
+        return token
     }
 
     /// Each entry has its own target, so one can be removed alone.
     private func registerUndo(
         _ name: String, of record: Record, for owner: ObjectIdentifier? = nil,
-        _ handler: @escaping @MainActor () -> Void
+        _ run: @escaping (UndoToken) -> Void
     ) -> UndoToken? {
         guard let manager = environment.undoManager() else { return nil }
-        let token = UndoToken(record)
+        let token = UndoToken(record, run: run)
         let group = !manager.isUndoing && !manager.isRedoing
         // Grouping by event would open a second group around this one, which stays in the menu as a step that does
         // nothing when the entry is removed before the next event.
@@ -470,8 +508,9 @@ struct CalendarWriterEnvironment {
         }
         manager.registerUndo(withTarget: token) { [weak self, token] _ in
             MainActor.assumeIsolated {
+                token.isUsed = true
                 self?.retireToast(of: token)
-                handler()
+                token.run(token)
             }
         }
         manager.setActionName(name)
@@ -483,12 +522,19 @@ struct CalendarWriterEnvironment {
         return token
     }
 
-    private func removeUndo(_ token: UndoToken) {
+    func removeUndo(_ token: UndoToken?) {
+        guard let token else { return }
         for (owner, entry) in tokens where entry.token === token {
             entry.manager.removeAllActions(withTarget: token)
             tokens[owner] = nil
         }
         retireToast(of: token)
+    }
+
+    /// The change behind this entry was not written. An Undo or Redo of it that is already queued does nothing either.
+    private func refuse(_ token: UndoToken) {
+        token.isRefused = true
+        removeUndo(token)
     }
 
     private func removeUndo(of entry: Waiting) {
@@ -506,16 +552,22 @@ struct CalendarWriterEnvironment {
         }
     }
 
-    /// Runs one Undo or Redo step after every write before it. A refused step takes its Redo with it.
-    private func perform(_ step: Step, _ record: Record, redo: UndoToken? = nil) {
+    /// Runs one Undo or Redo step after every write before it. A refused step takes its Redo with it. `undoing`: the
+    /// entry that was used.
+    private func perform(_ step: Step, _ record: Record, redo: UndoToken? = nil, undoing entry: UndoToken? = nil) {
         enqueue(record) { [self] in
+            if entry?.isRefused == true {
+                // Why was already said.
+                if let redo { refuse(redo) }
+                return
+            }
             let started = ContinuousClock.now
             let occurrence = record.occurrence
             do throws(CalendarWriteError) {
                 switch step {
                 case .create where record.exists:
                     // The removal it undoes was refused, and that was already said.
-                    if let redo { removeUndo(redo) }
+                    if let redo { refuse(redo) }
                     return
                 case .create:
                     let result = try await service.store.create(record.draft)
@@ -531,24 +583,32 @@ struct CalendarWriterEnvironment {
                     }
                 case .apply(let change, let span):
                     let result = try await service.store.write(change, to: occurrence, span: span)
-                    if let now = result.occurrence {
-                        service.updatePending {
-                            $0.set(
-                                .init(original: occurrence, value: now, after: result.generation), for: occurrence.key)
-                        }
-                        adopt(now, record)
-                    }
+                    if let now = result.occurrence { draw(now, over: occurrence, record, after: result.generation) }
                 }
                 service.didWrite()
                 log(.undo, since: started)
             } catch {
-                if let redo { removeUndo(redo) }
+                if let redo { refuse(redo) }
                 _ = fail(error, action: .undo)
             }
         }
     }
 
     // MARK: Drawing
+
+    /// Draws the event as a write left it, unless a delete is waiting on it: that one hides it where it is now.
+    private func draw(_ now: CalendarOccurrence, over before: CalendarOccurrence, _ record: Record, after write: Int) {
+        adopt(now, record)
+        let deleting = waiting.first { $0.record === record }
+        if let deleting { restore(deleting) }
+        service.updatePending {
+            $0.set(.init(original: before, value: deleting == nil ? now : nil, after: write), for: before.key)
+        }
+        if let deleting {
+            deleting.hidden = now
+            hide(deleting)
+        }
+    }
 
     /// The editor's unsaved event as a block (D6).
     func draftBlock(_ draft: CalendarEventDraft) -> CalendarOccurrence {
@@ -582,12 +642,7 @@ struct CalendarWriterEnvironment {
         let occurrence = record.occurrence
         do throws(CalendarWriteError) {
             let result = try await service.store.write(change, to: occurrence, span: span)
-            if let now = result.occurrence {
-                service.updatePending {
-                    $0.set(.init(original: occurrence, value: now, after: result.generation), for: occurrence.key)
-                }
-                adopt(now, record)
-            }
+            if let now = result.occurrence { draw(now, over: occurrence, record, after: result.generation) }
             service.didWrite()
             log(action, since: started)
             return .saved
@@ -634,8 +689,10 @@ struct CalendarWriterEnvironment {
         return task
     }
 
-    /// `undo` runs once the matching menu entry is gone, so the two never both run.
+    /// `undo` runs once the matching menu entry is gone, so the two never both run. A change that Undo took back while
+    /// it was written says nothing.
     private func post(_ title: String, detail: String? = nil, token: UndoToken? = nil, undo: (() -> Void)? = nil) {
+        if token?.isUsed == true { return }
         toastToken = token
         var action: (() -> Void)?
         if let token, let undo {
