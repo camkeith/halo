@@ -232,8 +232,6 @@ struct CalendarSectionHeader: View {
             .background(CalendarAnchorView(anchor: hiddenAnchor))
             .help(label.map { "\($0). Choose which calendars show" } ?? "Choose which calendars show")
             .accessibilityLabel(label ?? "Nothing hidden")
-            // Before the spacer takes a share of the room.
-            .layoutPriority(1)
         case .timeZone:
             Menu(
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)
