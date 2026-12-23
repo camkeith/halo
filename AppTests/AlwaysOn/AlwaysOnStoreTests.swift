@@ -50,7 +50,7 @@ import Testing
                 defer { if state.failures > 0 { state.failures -= 1 } }
                 return (state.audio.removeValue(forKey: sessionID) ?? [], state.deaf, state.failures > 0)
             }
-            if fails { throw SpeechServiceError.engineFailed("lost") }
+            if fails { throw SpeechServiceError.engineFailed(description: "lost") }
             var segments: [LiveTranscriptSegment] = []
             var start: Int?
             // Tenths of a second, and one past the end to close the last stretch.
