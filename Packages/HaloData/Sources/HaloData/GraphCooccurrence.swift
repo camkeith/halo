@@ -1,8 +1,9 @@
 import Foundation
 import GRDB
 
-/// Who is named together in one note version or one meeting. A projection of the mentions beside it, written in their
-/// transaction and safe to rebuild. It ranks nothing and no state is read from it (add-knowledge-graph D1, O2).
+/// Who is named together in one note version or one meeting. A projection of the mentions beside it, written in the
+/// transaction of a note's mentions and after a meeting's last block, and safe to rebuild. It ranks nothing and no state
+/// is read from it (add-knowledge-graph D1, O2).
 enum GraphCooccurrence {
     /// At most 190 pairs for one episode. A reader can tell a cut episode from a whole one: it has more people and
     /// companies in `mention` than this.

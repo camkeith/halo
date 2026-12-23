@@ -122,13 +122,6 @@ extension LocalStore {
                                 hash: GraphMentionRoster.quoteHash(text))
                         }
                     }
-                    if !matches.isEmpty {
-                        try GraphCooccurrence.rebuild(
-                            db,
-                            source: .meeting(
-                                id: snapshot.meetingID, revision: snapshot.revision, block: snapshot.blockID,
-                                range: 0..<0), roster: snapshot.roster, answers: answers)
-                    }
                     try check()
                 }
             }

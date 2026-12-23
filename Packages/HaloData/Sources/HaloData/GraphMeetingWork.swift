@@ -66,7 +66,7 @@ extension LocalStore {
         }
     }
 
-    /// A block without names does not pair anyone, so a transcript that lost its last name is settled here.
+    /// Pairs the people of a meeting once, after its last block: each rebuild reads every mention of the meeting.
     private func settleGraphMeetingPairs(
         _ work: GraphMeetingWork, session: UUID, mayProceed: @escaping @Sendable () -> Bool
     ) async throws {
@@ -77,7 +77,7 @@ extension LocalStore {
                 guard mayProceed() else { throw CancellationError() }
                 guard
                     try Int.fetchOne(
-                        db, sql: "SELECT 1 FROM cooccur_event WHERE kind='meeting' AND episode=? LIMIT 1",
+                        db, sql: "SELECT 1 FROM graph_membership WHERE kind='meeting' AND source_id=? LIMIT 1",
                         arguments: [work.id]) != nil,
                     try Int.fetchOne(db, sql: "SELECT retrieval_revision FROM meeting WHERE id=?", arguments: [work.id])
                         == revision

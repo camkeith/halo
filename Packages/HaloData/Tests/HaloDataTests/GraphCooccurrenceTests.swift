@@ -168,6 +168,29 @@ import Testing
         #expect(try await s.c.sound())
     }
 
+    /// A long meeting is paired once, when its last block has been read, and not again for each block.
+    @Test func aMeetingIsPairedOnceAtItsEnd() async throws {
+        let s = try await Setup()
+        defer { s.c.f.files.remove() }
+        let meeting = try await startMeeting(s.store, at: s.c.f.start, title: "Planning")
+        try await s.store.setMeetingState(id: meeting, .processing)
+        try await s.store.replaceSegments(
+            meetingID: meeting, track: .others,
+            with: (0..<6).map {
+                .init(startMs: $0 * 1_000, endMs: $0 * 1_000 + 900, text: "Jon Reed asked Cameron Park.")
+            }, engine: "fixture", ms: 5)
+        try await s.store.markFinalDone(id: meeting)
+        func count(_ sql: String) async throws -> Int {
+            try await s.store.read { db in try Int.fetchOne(db, sql: sql) ?? -1 }
+        }
+        while try await count("SELECT count(*) FROM graph_work WHERE kind='meeting'") > 0 {
+            #expect(try await count("SELECT count(*) FROM cooccur_event") == 0)
+            _ = try await s.store.advanceGraphMeetingWork(indexer: GraphWordIndexer(), mayProceed: { true })
+        }
+        #expect(try await count("SELECT count(*) FROM mention") == 12)
+        #expect(try await s.pairs() == [.init(episode: "meeting:\(meeting)", names: ["Jon Reed", "Cameron Park"])])
+    }
+
     /// A name that stopped meaning someone pairs nobody, and a merge does not pair a person with themselves.
     @Test func pairsFollowTheOwnersNames() async throws {
         let s = try await Setup()
