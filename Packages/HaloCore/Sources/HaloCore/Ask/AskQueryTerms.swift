@@ -473,7 +473,8 @@ public enum AskQueryTerms {
         if let last = time.dates.last, last.reach == .onward, last.range.end > now {
             let (before, after) = (words[..<last.place.lowerBound], words[last.place.upperBound...])
             // Nothing was written after today. "What did Jon say after lunch today" is still today.
-            if !isSince(before), !holdsEvent(before: before, after: after) || !words.contains(where: pastWords.contains) {
+            if !isSince(before), !holdsEvent(before: before, after: after) || !words.contains(where: pastWords.contains)
+            {
                 return true
             }
         }

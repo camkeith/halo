@@ -358,7 +358,8 @@ import Testing
         "what did Jon say about the gutter after Friday",
         // A time after a day, a week or a month that is not over.
         "what is left to do on the gutter after this week", "what gutter work is planned after today",
-        "who does the gutter after today", "who does the gutter from today on", "who does the gutter starting this week",
+        "who does the gutter after today", "who does the gutter from today on",
+        "who does the gutter starting this week",
         "is Jon back for the gutter after this month", "what gutter work is there after today's call",
         "what did Jon promise about the gutter after today", "what did Jon say about the gutter after this week",
         // What is to come after a day that is over, or between two of them.
@@ -411,7 +412,8 @@ import Testing
     /// was said after an event of today. A lone day is read as it stands.
     @Test(
         arguments: [
-            ("the gutter since today", "2026-12-07", "2026-12-08"), ("the gutter since this week", "2026-12-06", "2026-12-08"),
+            ("the gutter since today", "2026-12-07", "2026-12-08"),
+            ("the gutter since this week", "2026-12-06", "2026-12-08"),
             ("is the gutter dry since Friday", "2026-12-04", "2026-12-08"),
             ("is the gutter dry since we met on Friday", "2026-12-04", "2026-12-08"),
             ("dictations about the gutter newer than Friday", "2026-12-04", "2026-12-08"),
