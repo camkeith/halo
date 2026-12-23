@@ -80,8 +80,7 @@ private enum RetrievalBackfillWork: Sendable {
         var eligibility: String {
             switch self {
             case .note: "trashed_at IS NULL AND is_template=0 AND current_version_id IS NOT NULL"
-            // A conversation stays out of search by meaning and Ask (add-always-on D8).
-            case .meeting: "trashed_at IS NULL AND state='done' AND origin='meeting'"
+            case .meeting: "trashed_at IS NULL AND state='done'"
             }
         }
 
@@ -97,11 +96,13 @@ private enum RetrievalBackfillWork: Sendable {
                 try db.execute(sql: "DELETE FROM retrieval_seed WHERE kind=?", arguments: [kind])
                 return .seeded(scanned: 0)
             }
+            // A conversation stays out of search by meaning and Ask (add-always-on D8).
+            let meetingsOnly = self == .meeting ? try LocalStore.meetingsOnly(db) : ""
             try db.execute(
                 sql: """
                     INSERT OR IGNORE INTO retrieval_projection(kind,source_id,revision)
                     SELECT ?,id,retrieval_revision FROM \(kind)
-                    WHERE id>? AND id<=? AND (\(eligibility))
+                    WHERE id>? AND id<=? AND (\(eligibility)) \(meetingsOnly)
                     """, arguments: [kind, after, last])
             try db.execute(
                 sql: "UPDATE retrieval_seed SET after_id=? WHERE kind=?", arguments: [last, kind])
