@@ -2210,6 +2210,9 @@ struct CalendarEventPopoverView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(label), \(text)")
+            // A new view per text: on macOS 27.0 the row kept its first accessibility text, "You accepted.", once the
+            // organizer's name had been read.
+            .id(text)
         }
     }
 
