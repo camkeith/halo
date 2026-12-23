@@ -117,6 +117,28 @@ import Testing
         #expect(view.string == "1. a\n2. b\n3. c")
     }
 
+    /// An imported list: a picture under an item, and the next number with no blank line after it.
+    @Test func numbersFollowPastAPicture() throws {
+        let picture = "1. Open Settings\n\n   ![[Photo.png]]\n"
+        let note = picture + "2. Click General\n3. Choose Halo\n4. Restart"
+        let harness = EditorHarness(text: note)
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        view.setSelectedRange(NSRange(location: NSMaxRange((note as NSString).range(of: "General")), length: 0))
+        for word in ["x", "y"] {
+            press(returnKey, in: view)
+            harness.endEvent()
+            type(word, into: view)
+            harness.endEvent()
+        }
+        #expect(view.string == picture + "2. Click General\n3. x\n4. y\n5. Choose Halo\n6. Restart")
+        for _ in 0..<4 { undo.undo() }
+        #expect(view.string == note)
+        view.setSelectedRange(NSRange(location: NSMaxRange((note as NSString).range(of: "General")), length: 0))
+        press(tab, in: view)
+        #expect(view.string == picture + "   1. Click General\n2. Choose Halo\n3. Restart")
+    }
+
     @Test func tabAndShiftTab() throws {
         let harness = EditorHarness(text: "- a\n- b")
         let view = harness.textView

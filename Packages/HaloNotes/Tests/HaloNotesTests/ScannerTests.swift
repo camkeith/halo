@@ -123,6 +123,34 @@ import Testing
         #expect(BlockScanner.tokens(of: blocks[2], in: string).map { string.substring(with: $0.range) } == ["==="])
     }
 
+    /// Words, raw HTML and other blocks nested in an item end at an item further out, whatever its number, and the list
+    /// goes on after them (CommonMark 5.2, 5.3).
+    @Test func blocksInAnItemEndAtTheNextItem() {
+        let ordered = BlockKind.listItem(ordered: true)
+        let bullet = BlockKind.listItem(ordered: false)
+        for (text, kinds) in [
+            ("1. a\n\n   words\n2. b", [ordered, .paragraph, ordered]),
+            ("1) a\n\n   words\n   more\n2) b", [ordered, .paragraph, ordered]),
+            ("- a\n  1. x\n\n     words\n  2. y", [bullet, ordered, .paragraph, ordered]),
+            ("1. a\n\n   <img src=\"a.png\">\n2. b", [ordered, .html, ordered]),
+            ("1. a\n\n   > q\n\n   words\n2. b", [ordered, .blockQuote, .paragraph, ordered]),
+            ("1. a\n\n   # H\n   words\n2. b", [ordered, .heading(level: 1), .paragraph, ordered]),
+            // An empty item, which is no underline there.
+            ("- a\n\n  words\n- ", [bullet, .paragraph, bullet]),
+            ("- a\n\n  words\n---\nb", [bullet, .paragraph, .thematicBreak, .paragraph]),
+            // Items further in than the words.
+            ("1. a\n\n   words\n    1. x\n    2. y", [ordered, .paragraph, ordered, ordered]),
+            // Beside the words a number other than 1 is more of them, and at the top level too.
+            ("1. a\n\n   words\n   2. b", [ordered, .paragraph]),
+            ("words\n2. b", [.paragraph]),
+            ("   words\n2. b", [.paragraph]),
+            ("- a\n\n  words\n  ---", [bullet, .heading(level: 2)]),
+            ("words\n    1. x", [.paragraph]),
+        ] {
+            #expect(BlockScanner.scanAll(text as NSString).map(\.kind) == kinds, "\(text.debugDescription)")
+        }
+    }
+
     /// Indented code ends at the first line indented less than four columns, as in CommonMark.
     @Test func indentedCodeEndsAtALineThatIsNot() {
         for (text, kinds) in [

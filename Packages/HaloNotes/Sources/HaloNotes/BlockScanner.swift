@@ -167,6 +167,9 @@ public enum BlockScanner {
         }
 
         let classified = classify(text, first, state: state, atDocumentStart: first.start == 0)
+        let indent = text.indentation(first.start, first.end).columns
+        // A block indented into an item leaves the list open. Fences do so at any indent.
+        let isNested = state.container == .list && indent >= 2
         switch classified {
         case .frontMatterOpen, .fenceOpen:
             if case .fenceOpen(let fence) = classified {
@@ -185,15 +188,15 @@ public enum BlockScanner {
             let (last, end) = insideRun(text, from: rest, state: state)
             return block(kind, through: last, end)
         case .heading(let level):
-            state.container = nil
+            if !isNested { state.container = nil }
             state.inTable = false
             return block(.heading(level: level), through: first, state)
         case .thematicBreak:
-            state.container = nil
+            if !isNested { state.container = nil }
             state.inTable = false
             return block(.thematicBreak, through: first, state)
         case .tableRow:
-            state.container = nil
+            if !isNested { state.container = nil }
             state.inTable = true
             return block(.tableRow, through: first, state)
         case .listItem(let ordered):
@@ -203,7 +206,7 @@ public enum BlockScanner {
             last = continueLazily(text, after: first, state: state, allowQuote: false)
             return block(kind, through: last, state)
         case .quote(let calloutType):
-            state.container = nil
+            if !isNested { state.container = nil }
             state.inTable = false
             kind = calloutType.map { .callout(type: $0) } ?? .blockQuote
             last = continueLazily(text, after: first, state: state, allowQuote: true)
@@ -214,9 +217,9 @@ public enum BlockScanner {
             last = continueLazily(text, after: first, state: state, allowQuote: false)
             return block(.footnoteDefinition, through: last, state)
         case .html:
-            state.container = nil
+            if !isNested { state.container = nil }
             state.inTable = false
-            last = continueUntilBlank(text, after: first)
+            last = continueUntilBlank(text, after: first, indent: indent, state: state)
             return block(.html, through: last, state)
         case .indented:
             state.inTable = false
@@ -232,17 +235,17 @@ public enum BlockScanner {
             return block(.codeBlock(fenced: false), through: last, state)
         case .text:
             state.inTable = false
-            let indent = text.indentation(first.start, first.end).columns
-            if !(state.container == .list && indent >= 2) { state.container = nil }
+            if !isNested { state.container = nil }
             var line = first
             while true {
                 let following = self.line(text, at: line.next)
                 if following.start >= text.count || text.isBlank(following.start, following.end) { break }
-                if let level = setextLevel(text, following) {
-                    state.container = nil
+                if startsOuterItem(text, following, indent: indent, state: state) { break }
+                let isInItem = !isNested || text.indentation(following.start, following.end).columns >= indent
+                if isInItem, let level = setextLevel(text, following) {
                     return block(.heading(level: level), through: following, state)
                 }
-                if interruptsParagraph(text, following, state: state) { break }
+                if interruptsParagraph(text, following, indent: indent, state: state) { break }
                 line = following
             }
             return block(.paragraph, through: line, state)
@@ -304,17 +307,30 @@ public enum BlockScanner {
         }
     }
 
-    static func continueUntilBlank<T: UTF16Text>(_ text: T, after first: Line) -> Line {
+    static func continueUntilBlank<T: UTF16Text>(_ text: T, after first: Line, indent: Int, state: State) -> Line {
         var last = first
         while true {
             let following = line(text, at: last.next)
             if following.start >= text.count || text.isBlank(following.start, following.end) { return last }
+            if startsOuterItem(text, following, indent: indent, state: state) { return last }
             last = following
         }
     }
 
-    static func interruptsParagraph<T: UTF16Text>(_ text: T, _ line: Line, state: State) -> Bool {
-        switch classify(text, line, state: State(), atDocumentStart: false) {
+    /// Whether `line`, right under a block `indent` columns deep in a list, is a list item further out: it ends the item
+    /// that holds the block, and so the block, whatever its number.
+    static func startsOuterItem<T: UTF16Text>(_ text: T, _ line: Line, indent: Int, state: State) -> Bool {
+        guard state.container == .list, text.indentation(line.start, line.end).columns < indent,
+            case .listItem = classify(text, line, state: state, atDocumentStart: false)
+        else { return false }
+        return true
+    }
+
+    /// Whether `line` ends the paragraph right above it, which sits `indent` columns deep.
+    static func interruptsParagraph<T: UTF16Text>(_ text: T, _ line: Line, indent: Int, state: State) -> Bool {
+        // Four columns past the paragraph nothing starts a block, in a list either.
+        let isDeep = text.indentation(line.start, line.end).columns >= indent + 4
+        switch classify(text, line, state: isDeep ? State() : state, atDocumentStart: false) {
         case .heading, .fenceOpen, .thematicBreak, .quote, .html:
             return true
         case .listItem(let ordered):
