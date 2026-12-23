@@ -206,6 +206,57 @@ import Testing
         #expect(items.map(\.depth) == [1, 2, 1, 2])
     }
 
+    /// A numbered outline typed with the keys: an item that comes back out of a deeper one, or that Tab puts beside it,
+    /// goes on from the item before it there, and so does Return.
+    @Test func numbersGoOnInATypedOutline() {
+        let harness = EditorHarness(text: "")
+        let view = harness.textView
+        type("1. Venue", into: view)
+        press(returnKey, in: view)
+        press(tab, in: view)
+        type("Dates", into: view)
+        press(returnKey, in: view)
+        press(tab, in: view)
+        type("Rooms", into: view)
+        press(returnKey, in: view)
+        press(shiftTab, in: view)
+        press(shiftTab, in: view)
+        type("Food", into: view)
+        #expect(view.string == "1. Venue\n   1. Dates\n      1. Rooms\n2. Food")
+        press(tab, in: view)
+        press(returnKey, in: view)
+        type("Music", into: view)
+        #expect(view.string == "1. Venue\n   1. Dates\n      1. Rooms\n   2. Food\n   3. Music")
+    }
+
+    /// An item nested with Tab in a list indented by four spaces or a tab, then its parent moved out: the parent's next
+    /// sibling comes to nest beside it, not in it. One Undo takes the move back.
+    @Test func shiftTabNestsTheNextItemsBesideItsOwn() throws {
+        for indent in ["    ", "\t"] {
+            let harness = EditorHarness(text: "- Trip\n\(indent)- Venue\n\(indent)- Food\n- Done")
+            let view = harness.textView
+            func end(of word: String) -> NSRange {
+                NSRange(location: NSMaxRange((view.string as NSString).range(of: word)), length: 0)
+            }
+            view.setSelectedRange(end(of: "Venue"))
+            press(returnKey, in: view)
+            type("Deposit", into: view)
+            press(tab, in: view)
+            harness.endEvent()
+            let before = view.string
+            view.setSelectedRange(end(of: "Venue"))
+            press(shiftTab, in: view)
+            harness.endEvent()
+            #expect(view.string == "- Trip\n- Venue\n  - Deposit\n  - Food\n- Done")
+            let items = HaloMarkdown.parse(view.string).blocks.filter {
+                if case .listItem = $0.kind { true } else { false }
+            }
+            #expect(items.map(\.depth) == [1, 1, 2, 2, 1])
+            try #require(view.undoManager).undo()
+            #expect(view.string == before)
+        }
+    }
+
     /// Return and Backspace on an empty item let the lines nested in it out one level, as one Undo.
     @Test func anEmptyItemLetsItsLinesOut() throws {
         for key in [returnKey, backspace] {
