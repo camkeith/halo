@@ -207,4 +207,4 @@ Useful alone: select text in Mail, say "make this friendlier", press Return.
 - [x] 3.9 Until then both are off (lead decision, design notes 126 and 127).
   - Verify: `CommandPromptTests` (`withoutDraftsAnEmptyNoteKeepsTheWriteRules`), `CommandRunnerTests` (`whileQuestionsAreOffNothingIsRouted`), `AppCommandTests` (`whileDraftsAreOffNothingSelectedSaysToSelect`, `whileQuestionsAreOffATypedCommandChangesTheSelection`), `DictationSettingsViewStateTests`, `ShortcutSheetTests`.
 - [x] 3.10 Audit 6 (9972f0c3a): a command of three lines with its result, or of two lines when stopped, sent the panel between two heights for ever and Halo stopped answering (design note 128).
-  - Verify: `CommandPanelSettleTests` (HaloUI), which failed before the fix; `AppCommandTests` (`wordsPastedOverAHeardCommandHaveNoMark`), which hung.
+  - Verify: `CommandPanelSettleTests` and `CommandPanelHeightTests` (HaloUI), which failed before the fix; `AppCommandTests` (`wordsPastedOverAHeardCommandHaveNoMark`), which hung.

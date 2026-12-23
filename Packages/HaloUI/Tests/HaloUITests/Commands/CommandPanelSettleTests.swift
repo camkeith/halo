@@ -26,8 +26,7 @@ import Testing
             let started = Date()
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 464, width: CommandPanelFrame.width, height: 136),
-                styleMask: [.borderless],
-                backing: .buffered, defer: false)
+                styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             var heights: [CGFloat] = [136]
             func view(_ content: CommandPanelState.Content) -> CommandPanelView {
@@ -43,10 +42,10 @@ import Testing
                             display: true)
                     }))
             }
-            let host = NSHostingView(rootView: view(.typing))
+            let host = NSHostingView(rootView: view(.working(.reading, .blocks([]))))
             host.sizingOptions = []
             window.contentView = host
-            for content in [.typing, .working(.reading, .blocks([])), last] as [CommandPanelState.Content] {
+            for content in [.working(.reading, .blocks([])), last] as [CommandPanelState.Content] {
                 host.rootView = view(content)
                 for _ in 0..<30 { try? await Task.sleep(for: .milliseconds(5)) }
             }

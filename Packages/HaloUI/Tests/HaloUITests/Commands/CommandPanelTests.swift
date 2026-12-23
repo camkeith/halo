@@ -377,3 +377,40 @@ import Testing
         #expect(!focused(.message(.unusable)))
     }
 }
+
+/// The panel's window takes the height its view reports, so a lower window must not lower it: not with the words, and not
+/// with the field that a typed or edited command has.
+@MainActor @Suite(.serialized) struct CommandPanelHeightTests {
+    @Test(arguments: [CommandPanelState.Content.typing, .result(.blocks([.text("Friday works.")]))])
+    func theHeightDoesNotDependOnTheWindow(content: CommandPanelState.Content) async {
+        let text = String(repeating: "make this a little friendlier for Jon and Cameron ", count: 4)
+        var reported: CGFloat = 0
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: CommandPanelFrame.width, height: 400), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: CommandPanelView(
+                state: CommandPanelState(instruction: text, kind: .change, content: content),
+                instruction: .constant(text), actions: .init(resize: { reported = $0 })))
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+        /// The height once it has not changed for 20 turns.
+        func settled() async -> CGFloat {
+            var last = reported
+            var turns = 0
+            for _ in 0..<400 where turns < 20 {
+                try? await Task.sleep(for: .milliseconds(5))
+                turns = reported == last && reported > 0 ? turns + 1 : 0
+                last = reported
+            }
+            return reported
+        }
+        let roomy = await settled()
+        window.setContentSize(NSSize(width: CommandPanelFrame.width, height: 100))
+        let low = await settled()
+        // Three lines or more: the panel of a one-line command is at most 126 points high.
+        #expect(roomy > 140 && low == roomy, "\(roomy) \(low)")
+    }
+}

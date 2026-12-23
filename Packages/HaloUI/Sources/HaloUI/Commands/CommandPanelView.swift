@@ -62,8 +62,8 @@ public struct CommandPanelView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Its own height at any window height. The window takes the height reported here, so words cut to fit a lower
-            // window would send it between two heights for ever.
+            // Its whole height, whatever the window has: the window follows this height, so a header cut to fit a lower
+            // window would make the two chase each other without end.
             header
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
