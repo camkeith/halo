@@ -31,7 +31,7 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 #### Scenario: Links recorded by an older version
 - **GIVEN** a note that Halo 0.0.2 indexed with some links at the wrong place, not saved since
 - **WHEN** the owner exports an Obsidian vault
-- **THEN** every link of that note stays as written, none opens another note than before, and the sentence after the export counts them
+- **THEN** every link of that note stays as written, none opens another note than before, and the sentence after the export counts those recorded for an exported note or attachment
 - **AND** a link to nothing, to a note in Trash or without a reviewed target does not keep the other links of a note from being rewritten
 
 #### Scenario: Apple Notes attachments and unsupported content

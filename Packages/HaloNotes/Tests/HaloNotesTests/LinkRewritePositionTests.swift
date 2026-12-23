@@ -194,6 +194,9 @@ import Testing
         #expect(file.text == lazy && file.linksLeft == 3)
         file = try render(lazy, [(17, 26, "A"), (26, 35, nil), (27, 32, "A")])
         #expect(file.text == lazy && file.linksLeft == 2)
+        // Text in code was recorded as a link before them, so every link has a range, and it is another's.
+        file = try render(lazy, [(8, 17, "A"), (17, 26, "A"), (26, 35, "B"), (27, 32, "A")])
+        #expect(file.text == lazy && file.linksLeft == 3)
         // Two targets at one place.
         file = try render(lazy, [(8, 17, "A"), (17, 26, "B"), (17, 26, "A"), (27, 32, "A")])
         #expect(file.text == lazy && file.linksLeft == 3)
