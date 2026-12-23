@@ -309,6 +309,14 @@ nonisolated struct CalendarSyncClock: Sendable {
         await store.occurrences(overlapping: interval)
     }
 
+    /// Reads the calendars when no fetch has brought them yet, so a new event always has them to choose from.
+    func loadCalendars() async {
+        guard calendars.isEmpty, access == .fullAccess else { return }
+        let epoch = eventDataEpoch
+        let read = await store.calendars()
+        if calendars.isEmpty, epoch == eventDataEpoch, access == .fullAccess { take(read) }
+    }
+
     func graphSourceAccess() async -> CalendarAccessState {
         _ = await checkAccess()
         return access
@@ -505,14 +513,7 @@ nonisolated struct CalendarSyncClock: Sendable {
                 cache.apply(result)
                 cache.retain(in: window)
             }
-            if result.calendars != calendars {
-                let previousHiddenIDs = hiddenCalendarIDs
-                calendars = result.calendars
-                let hiddenIDs = hiddenCalendarIDs
-                cache.removeOccurrences(inCalendars: hiddenIDs)
-                yearCache.removeOccurrences(inCalendars: hiddenIDs)
-                if hiddenIDs != previousHiddenIDs { onHiddenCalendarIDsChanged?() }
-            }
+            take(result.calendars)
             let loaded = period.scale == .year ? yearCache.loaded : cache.loaded
             updatePending { $0.settle(generation: result.generation, interval: result.interval, loaded: loaded) }
             fetchFailed = false
@@ -521,6 +522,16 @@ nonisolated struct CalendarSyncClock: Sendable {
             // An error may mean access was revoked (eventStoreNotAuthorized, D11).
             Task { await checkAccess() }
         }
+    }
+
+    private func take(_ read: [CalendarInfo]) {
+        guard read != calendars else { return }
+        let previousHiddenIDs = hiddenCalendarIDs
+        calendars = read
+        let hiddenIDs = hiddenCalendarIDs
+        cache.removeOccurrences(inCalendars: hiddenIDs)
+        yearCache.removeOccurrences(inCalendars: hiddenIDs)
+        if hiddenIDs != previousHiddenIDs { onHiddenCalendarIDsChanged?() }
     }
 
     private func scheduleLoadingSkeleton() {

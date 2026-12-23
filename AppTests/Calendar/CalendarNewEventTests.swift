@@ -87,6 +87,19 @@ import Testing
         #expect(harness.section.model.period.view == .day)
     }
 
+    /// New Event can come before the first read of the events, which also brings the calendars.
+    @Test func beforeTheEventsAreReadItStillFindsTheCalendars() async throws {
+        let harness = makeSection()
+        harness.model.backend.counters.withLock { $0.failFetches = true }
+        var toasts: [String] = []
+        harness.section.postCalendarToast = { toasts.append($0.title) }
+        try await ready(harness)
+        harness.section.newEvent()
+        #expect(try await opened(harness.section).calendarID == "work")
+        #expect(harness.section.editor?.calendars.map(\.id) == ["work"])
+        #expect(toasts.isEmpty)
+    }
+
     @Test func withNoCalendarToWriteToItSaysSoAndOpensNothing() async throws {
         let harness = makeSection()
         var toasts: [String] = []

@@ -474,6 +474,7 @@ import SwiftUI
     /// The Mac's default calendar when it can be written, else the first that can; says so when none can (D16).
     private func newEventCalendarID() async -> String? {
         let id = await model.service.store.defaultCalendarID()
+        await model.service.loadCalendars()
         guard let id, !writableCalendars.isEmpty else {
             postCalendarToast(CalendarToast(title: CalendarToastCopy.noneWritable))
             return nil
