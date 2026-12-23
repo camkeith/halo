@@ -134,6 +134,8 @@ import Testing
             try await waitUntil { field()?.stringValue == "" }
             for character in typed { sheet.sendEvent(Key.character(String(character)).event(in: sheet)) }
             try await waitUntil { field()?.stringValue == typed }
+            // Verify Key turns on a frame after the first character; nobody presses Return sooner.
+            try await Task.sleep(for: .milliseconds(300))
             pressReturn()
             // A wrong key empties the field and leaves the sheet open.
             if typed != key { try await waitUntil { field()?.stringValue == "" && window.attachedSheet === sheet } }
