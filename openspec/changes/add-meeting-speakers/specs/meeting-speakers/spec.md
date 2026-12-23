@@ -138,6 +138,22 @@ Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it i
 - **WHEN** Speaker 2 asks "Jon, could you draft the plan?" and Jon answers "When do you need it?" or "Cameron, could you?", or "Okay." and then "Sorry, I can't."
 - **THEN** the suggested task has no owner
 
+#### Scenario: The one who asks keeps other work
+- **WHEN** Cameron says "Can you call the florist?" or "Jon can call the florist", then "I'll take care of the cake", and Jon says "Sure"
+- **THEN** the florist is not Cameron's, and no sentence of the summary says that Cameron will call the florist; after "Jon, could you call the florist?" it is Jon's
+
+#### Scenario: The yes is to something newer
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?", goes on with "Or should Cameron do it?", "Is the venue booked?" or "Sorry, I mean Cameron", and Jon says "Yes"
+- **THEN** the suggested task has no owner
+
+#### Scenario: The person asked leaves it to somebody else or takes it back
+- **WHEN** Speaker 2 asks "Jon, could you draft the plan?" and Jon answers "Sure, Cameron can do it" or "I'll ask Cameron", or says "Okay" and soon after "Sorry, I can't", or Speaker 2 then says "Actually, never mind"
+- **THEN** the suggested task has no owner
+
+#### Scenario: Somebody passes the work on
+- **WHEN** Cameron says "I'll ask finance to draft the plan"
+- **THEN** the suggested task has no owner
+
 #### Scenario: A request without a name
 - **WHEN** Speaker 2 asks "Could you draft the plan?" and Cameron answers "Sure", "I'll draft it" or "I can send you the numbers"
 - **THEN** the suggested task has no owner; when the owner of the Mac is the one who answers "Sure", it is theirs
