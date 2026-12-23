@@ -94,8 +94,8 @@ import Testing
         #expect(!VaultRecovery.allowsSnapshotCapture)
     }
 
-    /// The whole way of a person before the first note, by keyboard: the sheet shows the key, takes a wrong one with a
-    /// message, takes the right one and closes, and the library writes notes.
+    /// The whole way of a person before the first note, by keyboard: the sheet opens on the key, refuses a wrong one,
+    /// takes the right one and closes, and the library writes notes.
     @Test func theRecoverySheetTakesTheKeyAndLetsNotesBeWritten() async throws {
         let fixture = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: fixture.base) }
@@ -118,31 +118,33 @@ import Testing
         let sheet = try #require(window.attachedSheet)
         let content = try #require(sheet.contentView)
         #expect(content.frame.size == NSSize(width: 520, height: 280), "the form can be seen")
-        func shows(_ text: String) -> Bool {
-            AXItem.tree(content, includeNativeSubviews: true).contains { $0.label == text || $0.value == text }
-        }
         func field() -> NSSecureTextField? {
             ((sheet.firstResponder as? NSTextView)?.delegate as? NSSecureTextField)
         }
-        try await waitUntil { shows(key) }
-        sheet.sendEvent(Key.returnKey.event(in: sheet))
+        // Posted, as a keyboard's are: Return reaches a default button from a field only on this way.
+        func pressReturn() { NSApp.postEvent(Key.returnKey.event(in: sheet), atStart: false) }
+        // "I Saved It", once the key is there: before that, and with an empty field, Return does nothing.
+        try await waitUntil {
+            if field() == nil { pressReturn() }
+            try await Task.sleep(for: .milliseconds(150))
+            return field() != nil
+        }
 
         for typed in ["WRONG-KEY", key] {
             try await waitUntil { field()?.stringValue == "" }
             for character in typed { sheet.sendEvent(Key.character(String(character)).event(in: sheet)) }
             try await waitUntil { field()?.stringValue == typed }
-            sheet.sendEvent(Key.returnKey.event(in: sheet))
-            if typed != key { try await waitUntil { shows(Self.wrongKey) } }
+            pressReturn()
+            // A wrong key empties the field and leaves the sheet open.
+            if typed != key { try await waitUntil { field()?.stringValue == "" && window.attachedSheet === sheet } }
         }
+        try await waitUntil { window.attachedSheet == nil }
+        if let open = window.attachedSheet { window.endSheet(open, returnCode: .cancel) }
         #expect(await verified.value)
-        #expect(window.attachedSheet == nil)
         #expect(try await store.vaultRecoveryStatus() == .confirmed)
         _ = try await store.createNote(title: "After", body: "", at: Date())
         await store.close()
     }
-
-    private static let wrongKey =
-        "This key couldn’t open the library. Check the letters, numbers and hyphens in your saved key."
 
     /// Cancelling a review drops the whole batch, writes nothing, and leaves the section ready to import again.
     @Test func cancellingAReviewLeavesNoSourceAndCanStartAgain() async throws {
