@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 /// The Dictations detail column (add-dictation-history D10). One AppKit `NSScrollView` fills the column and is its
-/// only scroll view; `ground` runs under the toolbar while `automaticallyAdjustsContentInsets` starts the content
-/// below it. Its flipped document stack holds a hosted SwiftUI header, the reading `NSTextView` on TextKit 2 (no
-/// scroll view of its own, so only the viewport is laid out, even for megabytes of text) and a hosted footer with the
-/// hallmark, fineness, controls, progress and notices. Everything is leading-aligned within the 680 pt measure.
+/// only scroll view, over the page's `ground`; it runs under the toolbar while `automaticallyAdjustsContentInsets`
+/// starts the content below it. Its flipped document stack holds a hosted SwiftUI header, the reading `NSTextView` on
+/// TextKit 2 (no scroll view of its own, so only the viewport is laid out, even for megabytes of text) and a hosted
+/// footer with the hallmark, fineness, controls, progress and notices. Everything is leading-aligned within the 680 pt
+/// measure.
 public struct DictationDetailView: NSViewRepresentable {
     private let state: DictationDetailState
     private let actions: DictationsActions
@@ -105,8 +106,9 @@ public final class DictationDetailScrollView: NSScrollView {
         hasVerticalScroller = true
         hasHorizontalScroller = false
         autohidesScrollers = true
-        drawsBackground = true
-        backgroundColor = HaloTokens.Color.ground.nsColor
+        // The page draws `ground` behind it: AppKit tints the toolbar region after a scroll view that draws its own
+        // background, which came out white on macOS 27.0.
+        drawsBackground = false
         automaticallyAdjustsContentInsets = true
         borderType = .noBorder
 

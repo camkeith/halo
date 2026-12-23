@@ -150,7 +150,9 @@ struct NoteItemView: View {
         let covered = host.diff != nil || host.asOf != nil
         return NoteEditorView(editor: host.editor)
             .safeAreaInset(edge: .top, spacing: 0) { header }
-            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            // The editor's scroll view starts below the title, and macOS 27.0 draws its own white band over a column
+            // with no scroll view under the toolbar.
+            .background { ColumnGround() }
             // The caption and history views cover the editor without changing the inspector split's sizing.
             .overlay(alignment: .bottom) { caption }
             .accessibilityHidden(covered)
