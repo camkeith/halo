@@ -34,7 +34,10 @@ struct CalendarEventEditorView: View {
                         .buttonStyle(HaloButtonStyle(.primary))
                 }
             } else {
-                ScrollView { rows }.frame(maxHeight: 460)
+                // Room for the focus ring, which the scroll view would clip.
+                ScrollView { rows.padding(HaloTokens.Spacing.xs) }
+                    .frame(maxHeight: 460)
+                    .padding(-HaloTokens.Spacing.xs)
                 footer
             }
         }
@@ -65,10 +68,10 @@ struct CalendarEventEditorView: View {
                     .buttonStyle(HaloButtonStyle(.plain, size: .small))
                     .accessibilityHint("Uses this time and takes it out of the title")
             }
-            row("All-day") {
+            row("") {
+                // Halo's checkbox always draws its label.
                 Toggle("All-day", isOn: Binding(get: { model.draft.isAllDay }, set: { model.setAllDay($0) }))
                     .toggleStyle(HaloCheckboxStyle())
-                    .labelsHidden()
             }
             row("Starts") {
                 date("Starts", Binding(get: { model.draft.start }, set: { model.setStart($0) }))
