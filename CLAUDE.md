@@ -62,7 +62,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Partly exists:** the release pipeline; the signed Distribution lane, the update feed and the storage move wait for the owner (`openspec/changes/add-release-pipeline`)
 - **Exists:** the notch membrane (`openspec/changes/add-notch-membrane`)
 - **Exists:** dictation field groups (`openspec/changes/group-dictations-by-field`)
-- **Exists:** the Notes Vault: Markdown import, plaintext export and optional Git history (`openspec/changes/add-notes-vault`)
+- **Exists:** the Notes Vault: Markdown import, plaintext export and optional Git history (`openspec/changes/add-notes-vault`); a link is rewritten only where its place is checked, and a note whose links 0.0.2 recorded at the wrong place exports as written until it is saved again
 - **Exists:** People, Companies, Graph and Inbox (`openspec/changes/add-knowledge-graph`, `openspec/changes/add-graph-view`)
 - **Partly exists:** the sandboxed store edition; the physical hotkey, the paste and the upload are not proven (`openspec/changes/add-macos-testflight`)
 - **Partly exists:** search by meaning; Corpus R, the G0 run, `search_memory` and images are open (`openspec/changes/add-context-retrieval`)
