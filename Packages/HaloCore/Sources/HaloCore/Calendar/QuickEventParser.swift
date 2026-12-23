@@ -52,10 +52,15 @@ public enum QuickEventParser {
             // A length only means something next to a time. "Lunch tomorrow for 30 min" names no time, so the
             // parser offers nothing rather than drop the words it cannot place.
             if minutes != nil && reading.isAllDay { return nil }
+            guard
+                let title = Self.title(
+                    of: text, before: range, isRange: reading.end != nil,
+                    reads: { parse($0, now: now, resolver: resolver) != nil })
+            else { return nil }
             let end = Self.end(of: reading, minutes: minutes, resolver: resolver)
             return QuickEvent(
-                title: Self.title(of: text, before: range), start: reading.start, end: end,
-                isAllDay: reading.isAllDay, phrases: [range] + (lengthPhrase.map { [$0] } ?? []))
+                title: title, start: reading.start, end: end, isAllDay: reading.isAllDay,
+                phrases: [range] + (lengthPhrase.map { [$0] } ?? []))
         }
         return nil
     }
@@ -66,6 +71,8 @@ public enum QuickEventParser {
         var start: Date
         var end: Date?
         var isAllDay: Bool
+
+        var length: TimeInterval { end?.timeIntervalSince(start) ?? 0 }
     }
 
     private static func end(of reading: Reading, minutes: Int?, resolver: DateResolver) -> Date {
@@ -90,25 +97,43 @@ public enum QuickEventParser {
     }
 
     /// "3 to 4:30", "6-7pm", "tomorrow 9am to 10am": the left side carries the day, the right side is a time on that
-    /// same day. An end at or before the start is read as the afternoon, then as the next day.
+    /// same day. An "am" or "pm" on the right alone counts for the start too, unless the other half of the day is
+    /// nearer to the end: "6-7am" starts at 6 AM and "11-1pm" at 11 AM.
     private static func range(_ phrase: String, now: Date, resolver: DateResolver) -> Reading? {
         for split in separatorRanges(in: phrase) {
             let left = String(phrase[phrase.startIndex..<split.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let right = String(phrase[split.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !left.isEmpty, !right.isEmpty,
-                let start = resolver.resolve(left, now: now, preference: .upcoming), start.hasTime
-            else { continue }
-            let day = resolver.calendar.startOfDay(for: start.date)
-            guard let time = resolver.resolveTime(right), var end = resolver.calendar.date(time, on: day) else {
-                continue
+            guard !left.isEmpty, let time = resolver.resolveTime(right) else { continue }
+            func reading(_ start: String) -> Reading? {
+                guard let start = resolver.resolve(start, now: now, preference: .upcoming), start.hasTime,
+                    let end = Self.end(
+                        at: time, isExact: namesHalfOfDay(right), after: start.date, calendar: resolver.calendar)
+                else { return nil }
+                return Reading(start: start.date, end: end, isAllDay: false)
             }
-            if end <= start.date { end = end.addingTimeInterval(12 * 3600) }
-            if end <= start.date { end = end.addingTimeInterval(12 * 3600) }
-            guard end > start.date else { continue }
-            return Reading(start: start.date, end: end, isAllDay: false)
+            let halves = namesHalfOfDay(right) ? ["am", "pm"].compactMap { reading(left + $0) } : []
+            let nearest = halves.min { $0.length < $1.length }
+            if let reading = nearest ?? reading(left) { return reading }
         }
         return nil
+    }
+
+    /// The first `time` after `start`. One that names no half of the day may be 12 hours later.
+    private static func end(at time: TimeOfDay, isExact: Bool, after start: Date, calendar: Calendar) -> Date? {
+        let day = calendar.startOfDay(for: start)
+        guard let end = calendar.date(time, on: day) else { return nil }
+        if end > start { return end }
+        if !isExact {
+            let later = end.addingTimeInterval(12 * 3600)
+            if later > start { return later }
+        }
+        return CalendarTimeRules.addingDays(1, to: day, in: calendar).flatMap { calendar.date(time, on: $0) }
+    }
+
+    /// Whether a time ends in "am" or "pm", in any of `DateResolver`'s spellings.
+    private static func namesHalfOfDay(_ time: String) -> Bool {
+        ["a", "am", "p", "pm"].contains(time.lowercased().filter(\.isLetter))
     }
 
     private static let separatorWords: Set<String> = ["to", "until", "till", "through", "thru"]
@@ -161,14 +186,32 @@ public enum QuickEventParser {
         return ranges
     }
 
-    /// The title is everything before the phrase, without the punctuation that joined them.
-    private static func title(of text: String, before range: Range<String.Index>) -> String {
+    /// Words that need the date after them, so taking it away would change what the title says.
+    private static let openWords: Set<String> = separatorWords.union([
+        "for", "by", "before", "after", "since", "from", "between", "and", "or", "of", "every", "each",
+    ])
+
+    /// The title is everything before the phrase, without what joined them. Nil when it still needs the phrase, as in
+    /// "Prep for Monday" or "Trip Dec 20 to Dec 24": then the parser offers nothing. `reads`: whether a shorter title
+    /// ends in a date of its own, which makes the dash after it a range and not a joiner.
+    private static func title(
+        of text: String, before range: Range<String.Index>, isRange: Bool, reads: (String) -> Bool
+    ) -> String? {
         var title = String(text[text.startIndex..<range.lowerBound])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = title.last, last == "," || last == "@" || last == ";" {
-            title.removeLast()
-            title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        func removeEnd(_ count: Int) {
+            title = String(title.dropLast(count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return title
+        while let last = title.last, last == "," || last == "@" || last == ";" { removeEnd(1) }
+        if let last = title.last, separatorCharacters.contains(last) {
+            removeEnd(1)
+            if reads(title) { return nil }
+        }
+        let last = title.split(whereSeparator: \.isWhitespace).last?.lowercased() ?? ""
+        if isRange, last == "from" {
+            removeEnd(last.count)
+            return title
+        }
+        return openWords.contains(last) ? nil : title
     }
 }

@@ -113,6 +113,47 @@ import Testing
         #expect(read.minutes == minutes, "\(text)")
     }
 
+    /// "6-7am" names one half of the day for both ends. The other half is meant only when it makes the range shorter.
+    @Test(arguments: [
+        ("Gym 6-7am", "Gym", 1, 6, 0, 60),
+        ("Gym 6 to 7 am", "Gym", 1, 6, 0, 60),
+        ("Gym tomorrow 6:15-7am", "Gym", 1, 6, 15, 45),
+        ("Lunch 11-1pm", "Lunch", 0, 11, 0, 120),
+        ("Shift 9-5pm", "Shift", 1, 9, 0, 480),
+        ("Rounds 10-12pm", "Rounds", 1, 10, 0, 120),
+        ("Party 11-12am", "Party", 0, 23, 0, 60),
+        ("Party 9pm to 2am", "Party", 0, 21, 0, 300),
+        ("Drive 3pm to 10am", "Drive", 0, 15, 0, 1140),
+        ("Lunch noon to 1pm", "Lunch", 0, 12, 0, 60),
+    ])
+    func aRangeWithOneHalfOfTheDay(text: String, title: String, day: Int, hour: Int, minute: Int, minutes: Int) throws {
+        let read = try #require(Self.read(text), "\(text)")
+        #expect(read.title == title, "\(text)")
+        #expect(read.day == day, "\(text)")
+        #expect(read.hour == hour, "\(text)")
+        #expect(read.minute == minute, "\(text)")
+        #expect(read.minutes == minutes, "\(text)")
+    }
+
+    /// A date the title still needs is part of the title: Tab would otherwise make "Prep for", all day Monday.
+    @Test(arguments: [
+        "Trip Dec 20 to Dec 24", "Offsite Monday to Wednesday", "Prep for Monday", "Prep for next Monday",
+        "Offsite Monday and Tuesday", "Finish the report by tomorrow", "Finish the report before 5pm",
+        "Drinks after 6pm", "Closed until Monday", "Trip Dec 20 - Dec 24", "Trip Dec 20-Dec 24",
+        "Between Monday and Friday", "Leave from Monday",
+    ])
+    func aDateTheTitleNeedsStaysInIt(text: String) {
+        #expect(Self.parse(text) == nil, "\(text)")
+    }
+
+    @Test(arguments: ["Meeting from 3 to 4", "Meeting from 3pm to 4pm", "Meeting - 3 to 4"])
+    func theWordThatJoinsARangeGoes(text: String) throws {
+        let read = try #require(Self.read(text), "\(text)")
+        #expect(read.title == "Meeting", "\(text)")
+        #expect(read.hour == 15, "\(text)")
+        #expect(read.minutes == 60, "\(text)")
+    }
+
     // MARK: Lengths
 
     @Test(arguments: [
