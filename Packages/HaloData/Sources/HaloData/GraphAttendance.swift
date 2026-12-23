@@ -198,6 +198,17 @@ enum GraphAttendance {
                     """), arguments: [generation]) == 1
     }
 
+    /// Whether anything projected from an earlier refresh still stands beside the active one.
+    static func holdsReplacedRefresh(_ db: Database) throws -> Bool {
+        guard try db.tableExists("graph_event_series") else { return false }
+        return try Int.fetchOne(
+            db,
+            sql: """
+                SELECT 1 FROM graph_source_generation g JOIN graph_membership m ON m.kind='calendar' AND m.revision<>g.id
+                WHERE g.source='calendar' AND g.state='active' LIMIT 1
+                """) != nil
+    }
+
     /// Two recordings of one occurrence leave it open which one is the recording, so neither is linked.
     static let onlyRecording = """
         1=(SELECT count(*) FROM meeting_calendar_proof same JOIN meeting m ON m.id=same.meeting_id
@@ -323,6 +334,14 @@ enum GraphAttendance {
         let member: String = row["id"]
         let moved = row["observed_at"] as String != stamp
         if moved || row["revision"] as String != generation {
+            let proofs = try moved ? String.fetchAll(
+                db,
+                sql: """
+                    SELECT g.evidence_id FROM graph_edge_lineage g JOIN graph_lineage l ON l.id=g.lineage_id
+                    WHERE l.primary_member=?
+                    """, arguments: [member]) : []
+            // The day it leaves is counted again with it. The day it moves to can wait for the background pass.
+            let left = try GraphActivity.buckets(db, evidence: GraphLifecycle.json(proofs))
             try db.execute(
                 sql: "UPDATE graph_membership SET revision=?,observed_at=? WHERE id=?",
                 arguments: [generation, stamp, member])
@@ -332,17 +351,8 @@ enum GraphAttendance {
                       SELECT g.evidence_id FROM graph_edge_lineage g JOIN graph_lineage l ON l.id=g.lineage_id
                       WHERE l.primary_member=?2)
                     """, arguments: [stamp, member])
-        }
-        if moved {
-            let nodes = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT e.src_key,e.dst_key FROM edge e JOIN edge_evidence ev ON ev.edge_id=e.id
-                    JOIN graph_edge_lineage g ON g.evidence_id=ev.id JOIN graph_lineage l ON l.id=g.lineage_id
-                    WHERE l.primary_member=?
-                    """, arguments: [member]
-            ).flatMap { [$0["src_key"] as String, $0["dst_key"] as String] }
-            try GraphActivity.mark(db, Set(nodes))
+            try GraphActivity.settle(db, left)
+            try GraphActivity.mark(db, Set(left.map(\.node)))
         }
         return member
     }

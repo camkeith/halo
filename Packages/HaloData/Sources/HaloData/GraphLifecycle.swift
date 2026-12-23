@@ -345,7 +345,7 @@ enum GraphLifecycle {
         try Int.fetchOne(db, sql: "SELECT 1 FROM \(table) LIMIT 1") != nil
     }
 
-    private static func json(_ ids: [String]) throws -> String {
+    static func json(_ ids: [String]) throws -> String {
         String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
     }
 }

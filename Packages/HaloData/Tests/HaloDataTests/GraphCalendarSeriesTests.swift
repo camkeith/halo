@@ -140,8 +140,84 @@ import Testing
         #expect(try await c.written().isEmpty)
     }
 
-    /// No screen draws an invitation, so losing the last one moves nobody the owner pinned, whichever way it goes, and
-    /// the pin keeps its Undo. A pin on the event itself goes with the event.
+    /// What is stored from the calendar, days included, and how many occurrences and refreshes are.
+    private func stored(_ c: GraphCalendarFixture) async throws -> [String] {
+        try await c.store.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT 'event '||display_name FROM entity WHERE kind='event'
+                    UNION ALL SELECT 'invited '||substr(observed_at,1,10) FROM edge_evidence WHERE episode_kind='calendar'
+                    UNION ALL SELECT DISTINCT 'day '||day FROM activity_day WHERE source_kind='calendar'
+                    UNION ALL SELECT 'read '||title FROM calendar_graph_occurrence
+                    UNION ALL SELECT 'refreshes '||count(DISTINCT revision) FROM graph_membership WHERE kind='calendar'
+                    ORDER BY 1
+                    """)
+        }
+    }
+
+    /// What the App does after Refresh. The background pass, which waits for power and an idle Mac, never runs here.
+    @Test(arguments: ["gone", "renamed", "uninvited", "moved"])
+    func aRefreshErasesWhatItReplacedWithoutTheBackgroundPass(_ way: String) async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        let kept = c.event("kept", at: 10, "Jon Reed")
+        try await c.refresh([kept, c.event("once", at: 60, title: "Quillfeather", "Jon Reed")])
+        while try await c.store.advanceGraphActivityWork(mayProceed: { true }) != .idle {}
+        let event = try #require(try await c.rows(jon.id).first { $0.target.title == "Quillfeather" }).target.id
+        for node in [jon.id, event] { try await c.pin(node) }
+        func day(_ hour: Double) -> String { String(StoreTime.string(from: c.hour(hour)).prefix(10)) }
+        let first = ["event Planning", "invited \(day(10))", "day \(day(10))", "read Planning", "refreshes 1"]
+        #expect(
+            try await stored(c)
+                == (first + ["event Quillfeather", "invited \(day(60))", "day \(day(60))", "read Quillfeather"]).sorted())
+
+        let left: [String]
+        switch way {
+        case "gone":
+            try await c.publish([kept])
+            left = []
+        case "renamed":
+            try await c.publish([kept, c.event("once", at: 60, title: "Offsite", "Jon Reed")])
+            left = ["event Offsite", "invited \(day(60))", "day \(day(60))", "read Offsite"]
+        case "uninvited":
+            try await c.publish([kept, c.event("once", at: 60, title: "Quillfeather", "Somebody Else")])
+            left = ["event Quillfeather", "read Quillfeather"]
+        default:
+            // The new day is counted by the background pass. The old one is gone.
+            try await c.publish([kept, c.event("once", at: 160, title: "Quillfeather", "Jon Reed")])
+            left = ["event Quillfeather", "invited \(day(160))", "read Quillfeather"]
+        }
+        try await c.clean()
+        #expect(try await stored(c) == (first + left).sorted())
+        #expect(try await c.pinned(jon.id))
+        #expect(try await c.pinned(event) == (way != "gone"))
+        #expect(try await c.sound())
+    }
+
+    /// The library closes before the replaced refresh is gone. The next open finishes it, however far it came.
+    @Test(arguments: [0, 1, 3, 5]) func aReplacedRefreshIsErasedAfterReopening(steps: Int) async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        _ = try await c.person("Jon Reed")
+        try await c.refresh([c.event("once", at: 60, title: "Quillfeather", "Jon Reed")])
+        try await c.publish([])
+        for _ in 0..<steps { #expect(try await c.store.advanceGraphSourceCleanup(mayProceed: { true })) }
+        await c.store.close()
+        let again = c.f.files.store()
+        try await again.open()
+        while try await again.advanceGraphSourceCleanup(mayProceed: { true }) {}
+        #expect(try await textHit(again, token: "Quillfeather") == nil)
+        let rows = try await again.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM graph_membership WHERE kind='calendar'")
+        }
+        #expect(rows == 0)
+        await again.close()
+    }
+
+    /// No screen draws a stored invitation (the Graph draws them from the refresh itself), so losing the last one moves
+    /// nobody the owner pinned, whichever way it goes, and the pin keeps its Undo. A pin on the event goes with the event.
     @Test(arguments: ["refresh", "uninvited", "quarantine", "forget"])
     func losingTheLastInvitationKeepsThePin(_ way: String) async throws {
         let c = try await GraphCalendarFixture()

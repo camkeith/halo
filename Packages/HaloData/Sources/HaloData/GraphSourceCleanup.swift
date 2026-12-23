@@ -46,17 +46,21 @@ extension LocalStore {
         return removed
     }
 
-    /// Call after publication or quarantine, and on reopen to resume an interrupted purge.
+    /// Call after publication or quarantine, and on reopen to resume an interrupted purge. What was projected from a
+    /// replaced calendar refresh goes here too: the background pass waits for power and an idle Mac.
     /// The final call retries the WAL checkpoint even if the last row was removed before a crash.
-    public func advanceGraphSourceCleanup(mayProceed: @Sendable () -> Bool) async throws -> Bool {
-        let more = try await cleanGraphSourceBatch(source: nil, revision: nil, mayProceed: mayProceed)
-        if !more {
-            try await exclusive {
-                try checkGraphWork(mayProceed)
-                try await self.requireFullTruncate()
-            }
+    public func advanceGraphSourceCleanup(mayProceed: @escaping @Sendable () -> Bool) async throws -> Bool {
+        if try await cleanGraphSourceBatch(source: nil, revision: nil, mayProceed: mayProceed) { return true }
+        if try await read({ db in try GraphAttendance.holdsReplacedRefresh(db) }),
+            try await advanceGraphCalendarWork(mayProceed: mayProceed) != .idle
+        {
+            return true
         }
-        return more
+        try await exclusive {
+            try checkGraphWork(mayProceed)
+            try await self.requireFullTruncate()
+        }
+        return false
     }
 
     private func cleanGraphSourceBatch(
@@ -90,8 +94,8 @@ extension LocalStore {
                         db, sql: "SELECT id FROM graph_source_generation WHERE state='retired' LIMIT 1")
                 }
                 guard let generation else { return false }
-                // With no refresh left, everything derived from the calendar goes first. Under a new one the background
-                // pass keeps what the calendar still lists, and with it the owner's pins.
+                // With no refresh left, everything derived from the calendar goes first. Under a new one the calendar
+                // pass keeps what the calendar still lists, and with it the owner's pins, and takes the rest.
                 if source != .contacts, try db.tableExists("graph_event_series"),
                     try Int.fetchOne(
                         db, sql: "SELECT 1 FROM graph_source_generation WHERE source='calendar' AND state='active'")

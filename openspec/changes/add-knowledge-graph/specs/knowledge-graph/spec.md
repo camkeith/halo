@@ -63,6 +63,7 @@ Build your brain SHALL offer skippable, independent Calendar history and Contact
 - **WHEN** the owner refreshes a calendar in which an occurrence moved and another is gone
 - **THEN** the moved occurrence keeps its identity and evidence row with its new time, only the missing occurrence's evidence is removed, and the positions the owner pinned for people and meetings stay
 - **AND** they stay with their Undo when the last invitation goes, whether by a refresh, a changed guest list, a withdrawn calendar or Forget
+- **AND** the titles, guests and days that the refresh replaced are erased with the replaced refresh itself, without waiting for power or an idle Mac, and after a restart if the library closed first
 
 #### Scenario: Partial access and Forget
 - **WHEN** Contacts yields a limited grant or permission is lost mid-backfill, and the owner Forgets the source
