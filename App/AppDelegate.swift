@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandLiveLink?
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
+    /// The permission guide a command's "Open Settings" shows, held while it is on screen.
+    private var commandGuide: SettingsGuidePanel?
     private lazy var notificationToasts = AppNotificationToasts {
         guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow as? ToastContentWindow,
             window.isVisible, !window.isMiniaturized, window.attachedSheet == nil, window.sheetParent == nil,
@@ -157,6 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
     private var teachHalo: TeachHaloWiring?
+    /// The learned habits of writing style (add-writing-styles-and-languages D8), once notices exist.
+    private var styleNotice: StyleNotice?
     private var teachHaloService: TeachHaloService?
     #if DEBUG
         private var graphRendererSpikeWindow: NSWindow?
@@ -337,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
                 quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
                 speechPin: { [settings = wiring.settings] in settings.speechPin },
-                language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
+                language: { [settings = wiring.settings] in settings.mainLanguage }, cleanupGate: cleanupGate)
             selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
             self.selfTests = selfTests
             // A pass over a stored dictation takes the engine dictation would use for its language (D9).
@@ -349,7 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.retry = retry
             makeDictations(wiring: wiring, history: history, retry: retry, player: player)
             attachDictation(wiring)
-            installCommands(on: wiring.controller, service: llmClient, languageModels: llm)
+            installCommands(on: wiring, service: llmClient, languageModels: llm)
             observeLibraryInputs()
             observeSpeechStatus()
             // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
@@ -492,7 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
             memory: settings.memory,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
-            replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
+            replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) },
+            agent: makeAgent(changes: settings.changes))
         askRunner = runner
         let liveWebConfiguration = AskLiveWebConfiguration(
             runner: runner, egress: policy, openSettings: { [weak self] in self?.showSettings(tab: "Ask") },
@@ -521,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askSession?.notices = notices
         if let askSession {
             connectMemory(askSession, store: store)
+            connectChanges(askSession) { [weak self] in self?.mainWindowController?.window }
             if let memories { askSession.remember = { memories.remember($0) } }
         }
         VoiceInventory.shared.prepare()
@@ -674,13 +680,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showAppleNotesHelp() {
         guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Bring in Apple Notes"
-        alert.informativeText = """
-            For one note, open it in Apple Notes and choose File › Export as Markdown. Save the note and any adjacent attachment folder together. Import their parent folder in Halo.
-
-            For a bulk conversion, install the Importer plugin in Obsidian and choose Apple Notes in the plugin. After conversion, choose the resulting Obsidian vault in Halo.
-            """
-        alert.addButton(withTitle: "Done")
+        alert.messageText = VaultAppleNotesHelp.title
+        alert.informativeText = VaultAppleNotesHelp.body
+        alert.addButton(withTitle: VaultAppleNotesHelp.doneButton)
         alert.beginSheetModal(for: window)
     }
 
@@ -1009,6 +1011,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
+    /// Ask's tools (add-agent-tools D5, D17): reads always, writes through the notes coordinator while Let Ask change
+    /// your library is on. `AgentOffer` decides whether a model gets any of them.
+    private func makeAgent(changes: ChangesSwitch) -> AskRunner.Agent {
+        // The switch is read again at each write (`AgentWriterTests.changesTurnedOffBetweenTwoWritesRefuseTheSecond`).
+        .app(changes: changes, notes: { [weak self] in self?.notesCoordinator })
+    }
+
+    /// Change cards (add-agent-tools D14): Open shows the note in the main window, Undo goes through the notes so an
+    /// open editor saves first, and Retry asks first on `window`.
+    private func connectChanges(_ session: AskSession, window: @escaping @MainActor () -> NSWindow?) {
+        session.openNote = { [weak self] id in
+            self?.libraryModel.showNote(id)
+            self?.showMainWindow()
+        }
+        session.undoStep = { [weak self] id, notes in
+            guard let coordinator = self?.notesCoordinator else { throw StoreError.invalidJournal }
+            return try await coordinator.undoStep(id, notes: notes)
+        }
+        session.confirmRetry = { count in await AskRetryQuestion.ask(changes: count, in: window()) }
+    }
+
     /// Delete on something that Ask refused to remember drops the app's copies too (D4).
     private func connectMemory(_ session: AskSession, store: LocalStore) {
         if memories != nil {
@@ -1059,6 +1082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.notices = askSession?.notices
         connectMemory(session, store: store)
         let settings = askSettings
+        connectChanges(session) { [weak self] in self?.quickAsk?.panel }
         quickAsk = QuickAskController(
             session: session,
             display: {
@@ -1099,8 +1123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Voice commands in notes, over the dictation controller and the main model (add-voice-commands D1, D4).
     private func installCommands(
-        on dictation: DictationController, service: LLMServiceClient, languageModels: LanguageModelCoordinator
+        on wiring: DictationWiring, service: LLMServiceClient, languageModels: LanguageModelCoordinator
     ) {
+        let dictation = wiring.controller
         let runner = CommandRunner(
             .init(
                 service: service, model: { languageModels.commandModel },
@@ -1119,9 +1144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NoteCommandTarget.capture(NSApp.keyWindow?.firstResponder, coordinator: self?.notesCoordinator)
                 },
                 postNotice: { [weak self] title, detail in
-                    self?.notices?.postToast(.init(key: "commands.notice", title: title, detail: detail))
+                    self?.notices?.postToast(.init(key: CommandController.noticeKey, title: title, detail: detail))
                 },
-                openModels: { [weak self] in self?.showSettings(tab: "Models") }))
+                openModels: { [weak self] in self?.showSettings(tab: "Models") },
+                apps: Self.commandApps(wiring),
+                postToast: { [weak self] in self?.notices?.postToast($0) },
+                retireToast: { [weak self] in self?.notices?.retireToast(key: $0) },
+                openTypingGuide: { [weak self] in self?.openTypingGuide() },
+                openClipboardSettings: { SystemSettingsPane.openPasteFromOtherApps() }))
         #if HALO_APP_STORE
             commands.observe(workspace: NSWorkspace.shared.notificationCenter, distributed: nil)
         #else
@@ -1132,6 +1162,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.onCommand = { [weak commands] in commands?.heard($0) }
         dictation.onCommandEnded = { [weak commands] id, _ in commands?.ended(id) }
         self.commands = commands
+    }
+
+    /// Commands on text selected in other apps (add-voice-commands slice 2) go through dictation's AX client and
+    /// inserter. The store edition has no Accessibility API, so its commands stay in notes.
+    private static func commandApps(_ wiring: DictationWiring) -> AppCommandTarget.Access {
+        #if HALO_APP_STORE
+            return AppCommandTarget.Access()
+        #else
+            let inserter = wiring.inserter
+            return .live(
+                accessibility: wiring.accessibility,
+                insert: { text, target, borrow, proceed in
+                    // Its own task: retiring the command stops the write through `proceed` until the chord, and no
+                    // cancel reaches the waits after it (round 2).
+                    let result = await Task { @MainActor in
+                        await inserter.insert(text, into: target, proceed: proceed, returnsClipboard: borrow)
+                    }.value
+                    return .init(
+                        outcome: result.outcome, restore: result.restore,
+                        clipboardNotRestored: result.clipboardNotRestored)
+                },
+                typingAllowed: { DictationWiring.typingAllowed($0) },
+                // Replace, Undo, dictation and Paste Last are jobs on the inserter's one queue (round 2).
+                queue: inserter.queue)
+        #endif
+    }
+
+    /// The guide to the typing permission over System Settings, as Diagnostics opens it (lead decision 1).
+    private func openTypingGuide() {
+        let guide = commandGuide ?? SettingsGuidePanel(anchorWindow: nil)
+        commandGuide = guide
+        guide.show(pane: .typing, regime: healthMonitor?.report.regime ?? .current)
+        SystemSettingsPane.typing.open()
     }
 
     /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
@@ -1153,7 +1216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MeetingCoordinator.Dependencies(
                 store: store, speech: speechClient, makeMic: { hub.client(role: .standard) },
                 makeSystemAudio: { SystemAudioTap() }, probe: SystemAudioTap.Probe(), calendar: calendar,
-                settings: meetingSettings, language: { dictationSettings.language }, power: SystemPowerAssertion(),
+                settings: meetingSettings, language: { dictationSettings.mainLanguage }, power: SystemPowerAssertion(),
                 sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
                 hideState: { controller.hideState }, presentingChord: { nil },
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
@@ -1199,10 +1262,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyLibraryInputs()
         coordinator.activate()
         floatingBar?.attach(meetings: coordinator)
-        libraryModel.host.recordMeeting = { [weak coordinator] in
-            guard let coordinator else { return }
-            Task { await coordinator.toggle() }
-        }
+        // The notch draws the meeting when it is Halo's surface (add-notch-meetings D4, D6).
+        island?.attach(meetings: coordinator)
+        libraryModel.host.recordMeeting = { [weak self] stop in self?.recordOrStopMeeting(stop: stop) }
         libraryModel.meetingPages = MeetingPageContext(
             store: store, coordinator: coordinator,
             languageSupport: { [weak self] language in
@@ -1297,20 +1359,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Meeting commands (add-meeting-capture D18)
 
-    /// Option-Cmd-R, Record Meeting or Stop Recording Meeting in the status menu, and the island dial.
-    private func toggleMeeting() {
+    /// Option-Cmd-R: Stop while a meeting shows as open when the key is pressed, otherwise Record. Decided at the
+    /// press, so a meeting that stops on its own a moment later is not followed by a new one (add-notch-meetings D8).
+    private func recordMeetingShortcut() {
         guard let meetings else { return }
-        Task { await meetings.toggle() }
+        recordOrStopMeeting(stop: meetings.activity.isOpen)
     }
 
-    private func toggleMeetingPause() {
-        guard let meetings else { return }
-        Task {
-            if case .paused = meetings.activity {
-                await meetings.resume()
-            } else {
-                await meetings.pause()
-            }
+    /// Record Meeting or Stop Recording Meeting as the surface showed it: Stop never starts a meeting and Record never
+    /// stops one, so a press from a stale surface does nothing (add-notch-meetings D8).
+    private func recordOrStopMeeting(stop: Bool) {
+        if stop {
+            meetingCommand { await $0.stop(reason: .owner) }
+        } else {
+            meetingCommand { await $0.start(source: .manual) }
         }
     }
 
@@ -1348,10 +1410,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openMeeting(id)
     }
 
-    /// "Record Zoom call": Record on the offer, as the bar's Record does.
-    private func recordOfferedCall() {
+    /// The one-way meeting commands of the dial, the status menu and the shortcut (add-notch-meetings D8, D9).
+    private func meetingCommand(_ command: @escaping @MainActor @Sendable (MeetingCoordinator) async -> Void) {
         guard let meetings else { return }
-        Task { await meetings.perform(.record) }
+        Task { await command(meetings) }
     }
 
     /// The library lists follow a meeting's start, stop and final pass (D16).
@@ -1370,6 +1432,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // A paste still inside its restore window: AppKit has already asked for Halo's promised text during the quit, so
+        // put the earlier clipboard back over it, or clear borrowed text, while the clipboard still holds Halo's write
+        // (add-voice-commands rounds 3 and 4).
+        dictation?.inserter.settlePendingRestore()
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
         libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
@@ -1448,8 +1514,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hooks: PersonalizationStore.Hooks(
                 publish: { vocabulary.publish($0) },
                 prepareBoosting: { await speechClient.prepareBoosting(enabled: $0) },
-                learned: { [weak self] term, alias, id in self?.showLearned(term: term, alias: alias, changeSetID: id) }
-            ))
+                learned: { [weak self] term, alias, id in
+                    self?.showLearned(term: term, alias: alias, changeSetID: id)
+                },
+                habits: { [weak self] habits, announces in
+                    if let notice = self?.styleNotice {
+                        notice.publish(habits, announces: announces)
+                    } else {
+                        dictation.cleanupSettings.habits = habits
+                    }
+                }))
         personalizationStore = personal
         vocabulary.store = personal
         teachHalo?.store = personal
@@ -1458,6 +1532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryModel.state.offersWordCalibration = !libraryDefaults.bool(forKey: Self.calibrationOfferDone)
         Task {
             await personal.rebuild()
+            await personal.refreshHabits(announces: false)
             observeBoostingModel()
         }
         if let history { Task { await personal.follow(history.changes()) } }
@@ -1508,7 +1583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state),
                         meeting: self?.meetingIsRecording ?? false)
                 },
-                language: { settings.language },
+                language: { settings.mainLanguage },
                 preferredEngine: { [weak self] in
                     self?.selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
                 },
@@ -1529,7 +1604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
                 boostingMissing: { [weak self] in
-                    guard settings.language == .en else { return false }
+                    guard settings.mainLanguage == .en else { return false }
                     if case .ready = self?.resourceCoordinator?.readiness[boosting] { return false }
                     return true
                 },
@@ -1882,16 +1957,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Waits for Ask's replies (add-ask D57), then for note writes (add-notes-editor D7), before Halo quits. Ask goes
     /// first, so it still sees the quit's Apple event and never stalls a logout on its alert.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let notes = noteTermination
-        if let askQuit {
-            let reply = askQuit.request { quit in
-                guard quit, let notes else { return sender.reply(toApplicationShouldTerminate: quit) }
-                _ = notes.request { sender.reply(toApplicationShouldTerminate: $0) }
-            }
-            if reply != .terminateNow { return reply }
-        }
-        guard let notes else { return .terminateNow }
-        return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+        // An insertion's clipboard restore runs before the quit questions (add-voice-commands round 3).
+        QuitAfterInsertions.reply(
+            queue: dictation?.inserter.queue,
+            next: { [weak self] answer in
+                QuitAfterInsertions.questions(ask: self?.askQuit, notes: self?.noteTermination, answer: answer)
+            },
+            reply: { sender.reply(toApplicationShouldTerminate: $0) })
     }
 
     #if DEBUG && HALO_APP_STORE
@@ -2173,7 +2245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
                         }
                     }),
-                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
+                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") },
+                styleNotice: { [weak self] in self?.styleNotice }))
     }
 
     /// Reset Settings for Ask: the Quick Ask timeout, Keep chats, the model and web search. Chats stay.
@@ -2386,10 +2459,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDictation: { controller.cancelFromMenu() },
             teachHalo: { Self.teach(teach, unless: controller) },
             canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) },
-            recordMeeting: { [weak self] in self?.toggleMeeting() },
-            toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
             openMeeting: { [weak self] in self?.openCurrentMeeting() },
-            recordOffer: { [weak self] in self?.recordOfferedCall() })
+            startMeeting: { [weak self] in self?.meetingCommand { await $0.start(source: .manual) } },
+            stopMeeting: { [weak self] in
+                // Just after a sleep stop the dial can still show Stop with no live meeting: nothing to stop.
+                guard let self, let meetings, meetings.currentMeetingID != nil else { return false }
+                meetingCommand { await $0.stop(reason: .owner) }
+                return true
+            },
+            pauseMeeting: { [weak self] in self?.meetingCommand { await $0.pause() } },
+            resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
+            recordOfferedCall: { [weak self] pid, appName in
+                self?.meetingCommand { await $0.recordOffer(pid: pid, appName: appName) }
+            })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)
@@ -2406,6 +2488,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices.bar = bar
         notices.toast = notificationToasts
         notices.status = statusItemController
+        // The Language menus, once a choice can say what it changed (add-writing-styles-and-languages D7).
+        let languages = LanguageSwitch(
+            LanguageSwitch.Dependencies(
+                settings: settings, front: { [weak wiring] in wiring?.dictationApp },
+                ownBundleID: Bundle.main.bundleIdentifier, dictating: { Self.isDictating(controller.state) },
+                post: { [weak notices] toast in _ = notices?.postToast(toast) },
+                openLanguages: { [weak self] in
+                    self?.settingsController()?.showDictation(section: DictationSettingsViewState.languageSectionID)
+                }))
+        tools.languageSwitch = languages
+        wiring.switchLanguage = { languages.next() }
+        styleNotice = StyleNotice(
+            StyleNotice.Dependencies(
+                cleanup: wiring.cleanupSettings, store: { [weak self] in self?.personalizationStore },
+                post: { [weak notices] toast in _ = notices?.postToast(toast) },
+                retire: { [weak notices] in notices?.retireToast(key: $0) },
+                show: { [weak self] kind in
+                    self?.settingsController()?.showDictation(section: WritingStyleRowsState.sectionID, style: kind)
+                }))
         // Writing says why after a macOS update while the usual engine recompiles (add-model-self-test D16).
         let gettingReady: @MainActor () -> Bool = { [weak self] in
             self?.selfTests?.gettingReadyAfterUpdate(pin: settings.speechPin) ?? false
@@ -2438,7 +2539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 gettingReady: gettingReady,
                 savesToToday: { today.destinations().contains(.today) }
             ))
-        controller.onRecordMeeting = { [weak self] in self?.toggleMeeting() }
+        controller.onRecordMeeting = { [weak self] in self?.recordMeetingShortcut() }
         self.island = island
         today.destinationsChanged = { [weak island] in island?.noFieldDestinationsChanged() }
         tools.host = island.host
@@ -2661,7 +2762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = wiring.settings
         let teach = TeachHaloWiring(
             environment: TeachHaloWiring.live(
-                accessibility: wiring.accessibility, spelling: wiring.commonWords, language: { settings.language },
+                accessibility: wiring.accessibility, spelling: wiring.commonWords, language: { settings.mainLanguage },
                 lastText: { controller.lastTranscript?.text }),
             show: { [weak self] in self?.showPersonal($0) })
         teachHalo = teach
@@ -2702,7 +2803,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil),
             meeting: meetings.map {
                 StatusItemController.Meeting(
-                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name)
+                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name,
+                    offerPID: $0.offer?.pid)
             })
     }
 
@@ -3005,10 +3107,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.presentTemplates(.manage)
     }
 
-    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
+    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18), as its title showed it.
     @objc func toggleMeetingRecording(_ sender: Any?) {
-        toggleMeeting()
+        guard let item = sender as? NSMenuItem else { return recordMeetingShortcut() }
+        recordOrStopMeeting(stop: item.title == Self.stopRecordingMeetingTitle)
     }
+
+    private static let stopRecordingMeetingTitle = "Stop Recording Meeting"
 
     @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
 
@@ -3024,7 +3129,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleMeetingRecording(_:)) {
-            menuItem.title = meetings?.currentMeetingID == nil ? "Record Meeting" : "Stop Recording Meeting"
+            menuItem.title = meetings?.activity.isOpen == true ? Self.stopRecordingMeetingTitle : "Record Meeting"
             return meetings != nil
         }
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }

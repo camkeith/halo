@@ -148,9 +148,7 @@ extension MeetingReplayReaderTests {
         let row = MeetingRow(
             id: "a", speaker: .me, time: "0:01", speakerName: "Me", showsSpeaker: true, text: text,
             textToken: HaloTokens.Color.ink, speakerHint: nil)
-        let before = try image(
-            Text(text).haloTextStyle(HaloTokens.Typography.readingHuman).foregroundStyle(HaloTokens.Color.ink.color)
-                .fixedSize(horizontal: false, vertical: true))
+        let before = try image(MeetingRowPlainText(row: row, cited: false))
         let after = try image(
             MeetingRowText(row: row, cited: false, reader: MeetingReplayReader(), menuItems: { [] })
                 .fixedSize(horizontal: false, vertical: true))

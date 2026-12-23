@@ -4,8 +4,8 @@ import HaloPlatform
 import HaloUI
 
 /// The dial's controls and menus (improve-notch-island D12, D13, D21). Each control runs the status item's own
-/// action (`StatusItemController.Actions`), so none activates Halo; only Open Dictations, Open Halo and Settings…
-/// bring Halo forward. More and Microphone pop up from the panel under their slot, and Undo AI Edit goes through
+/// action (`StatusItemController.Actions`), so none activates Halo; only Open Dictations, Open Meeting, Open Halo and
+/// Settings… bring Halo forward. More and Microphone pop up from the panel under their slot, and Undo AI Edit goes through
 /// `DictationsModel`, then the dial's meta row confirms what Paste and Copy now use.
 @MainActor final class NotchTools: NSObject {
     struct Dependencies {
@@ -38,6 +38,8 @@ import HaloUI
         var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
     }
 
+    /// Languages per app (add-writing-styles-and-languages D7), set by the App once its toasts exist.
+    var languageSwitch: LanguageSwitch?
     /// Shows Quick Ask; set by the App while Ask is available (add-ask).
     var openQuickAsk: (() -> Void)?
     weak var host: IslandHost?
@@ -74,6 +76,14 @@ import HaloUI
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: undoAIEditFromShortcut()
+        // The meeting's controls each do one thing (add-notch-meetings D8, D9): Stop never starts a meeting, Pause
+        // never resumes, and Record Zoom call records only that call. Only Open Meeting brings Halo forward.
+        case .startMeeting: actions.startMeeting()
+        case .stopMeeting: return actions.stopMeeting()
+        case .recordOffer(let pid, let appName): actions.recordOfferedCall(pid, appName)
+        case .pauseMeeting: actions.pauseMeeting()
+        case .resumeMeeting: actions.resumeMeeting()
+        case .openMeeting: actions.openMeeting()
         case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: return false
         }
         return true
@@ -229,15 +239,30 @@ import HaloUI
         return menu
     }
 
-    /// Language ▸, shared with the status menu (D21).
+    /// Language ▸, shared with the status menu (D21). With more than one language it lists the owner's own for the app
+    /// in front, which is read once here: the menu names the app its choice is for.
     func languageMenu() -> NSMenu {
         let menu = NSMenu(title: DictationSettingsViewState.languageTitle)
         menu.autoenablesItems = false
-        let current = deps.settings.language.rawValue
+        if let languageSwitch, deps.settings.usesSeveralLanguages {
+            let app = languageSwitch.front()
+            let current = deps.settings.language(for: app?.bundleID)
+            menu.addItem(.sectionHeader(title: languageSwitch.header(for: app)))
+            for language in deps.settings.languages {
+                menu.addItem(
+                    item(language.displayName(), on: language == current) {
+                        languageSwitch.choose(language, for: app)
+                    })
+            }
+            menu.addItem(.separator())
+            menu.addItem(item(LanguageSwitch.editLanguagesTitle) { languageSwitch.openLanguages() })
+            return menu
+        }
+        let current = deps.settings.mainLanguage.rawValue
         let add: (DictationSettingsViewState.Language) -> Void = { [deps] language in
             menu.addItem(
                 self.item(language.name, on: language.id == current) {
-                    if let chosen = DictationLanguage(rawValue: language.id) { deps.settings.language = chosen }
+                    if let chosen = DictationLanguage(rawValue: language.id) { deps.settings.setMainLanguage(chosen) }
                 })
         }
         deps.languages.filter { !$0.beta }.forEach(add)

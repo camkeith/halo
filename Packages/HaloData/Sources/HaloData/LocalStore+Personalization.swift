@@ -242,7 +242,7 @@ extension LocalStore {
     /// Runs one learning write, or returns nil without it when the origin's dictation was deleted or is in Trash. The
     /// dictation's finished journal is published first, under the same gate, so what the write sees is what a later
     /// delete will find.
-    private func learning<T: Sendable>(
+    func learning<T: Sendable>(
         from origin: LearnedOrigin, _ body: @Sendable (Database, LearnedSources.Source) throws -> T?
     ) async throws -> T? {
         try await exclusive {

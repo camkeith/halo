@@ -141,6 +141,12 @@ public struct AskReplyInput {
     public var canCancelWait: Bool
     public var ordinal: Int
     public var count: Int
+    /// What this answer changed in the library, oldest first (add-agent-tools D14).
+    public var changes: [AskChangeCard] = []
+    /// A line beside Undo All, such as "Undid 3 of 4".
+    public var changesNote: String?
+    /// Cards that open with their Changes shown, by id; the snapshot fixtures use it.
+    public var changesShown: Set<String> = []
 
     public init(
         versionID: String, completed: [AskBlockInput], open: AskBlockInput?, sources: [AskSourceInput],
@@ -193,12 +199,13 @@ public struct AskReplyView: View {
         presentMenu: ((NSMenu, NSView) -> Void)? = nil,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
-        openWebCitation: @escaping (Int) -> Void = { _ in }
+        openWebCitation: @escaping (Int) -> Void = { _ in },
+        change: @escaping (AskChangeAction) -> Void = { _ in }
     ) {
         version = VersionReplyView(
             reply: reply, appearance: appearance, recover: recover, copy: copy, perform: perform,
             selectVersion: selectVersion, citation: citation, openWebCitation: openWebCitation,
-            presentMenu: presentMenu)
+            presentMenu: presentMenu, change: change)
     }
 
     public var body: some View { version.id(version.reply.versionID) }
@@ -214,6 +221,7 @@ private struct VersionReplyView: View {
     let citation: (Int, NSView) -> Void
     let openWebCitation: (Int) -> Void
     let presentMenu: ((NSMenu, NSView) -> Void)?
+    let change: (AskChangeAction) -> Void
     @State private var hover = false
     @State private var expanded = false
     @State private var copyFeedback = AskCopyFeedback()
@@ -227,8 +235,10 @@ private struct VersionReplyView: View {
         copy: @escaping () -> Bool,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
-        openWebCitation: @escaping (Int) -> Void, presentMenu: ((NSMenu, NSView) -> Void)?
+        openWebCitation: @escaping (Int) -> Void, presentMenu: ((NSMenu, NSView) -> Void)?,
+        change: @escaping (AskChangeAction) -> Void
     ) {
+        self.change = change
         self.reply = reply
         self.appearance = appearance
         self.recover = recover
@@ -275,31 +285,16 @@ private struct VersionReplyView: View {
                         .askRowFocus()
                 }
             }
+            if !reply.changes.isEmpty {
+                AskChangeList(
+                    cards: reply.changes, note: reply.changesNote, shown: reply.changesShown, appearance: appearance,
+                    perform: change)
+            }
             if !reply.sources.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {
                     ForEach(reply.sources, id: \.sourceID) { source in
-                        HStack(spacing: 8) {
-                            Image(systemName: source.symbol).frame(width: 48, height: 48)
-                                .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: 8))
-                            VStack(alignment: .leading) {
-                                HStack {
-                                    Text("\(source.id)").foregroundStyle(HaloTokens.Color.goldInk.color)
-                                    Text(source.title).font(.system(size: 13))
-                                }
-                                Text(source.time).haloTextStyle(HaloTokens.Typography.monoMeta)
-                                    .foregroundStyle(HaloTokens.Color.ink3.color)
-                            }
-                            Spacer(minLength: 0)
-                        }.padding(8).frame(maxWidth: 216).frame(height: 64)
-                            .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityHidden(true)
-                            .overlay {
-                                AskSourceControl(
-                                    versionID: reply.versionID, source: source, radius: HaloTokens.Radius.xl,
-                                    activate: citation
-                                )
-                                .askRowFocus()
-                            }
+                        AskCiteCard(
+                            versionID: reply.versionID, source: source, appearance: appearance, activate: citation)
                     }
                 }
                 if reply.result == .searchOnly {
@@ -365,33 +360,8 @@ private struct VersionReplyView: View {
         .askCopyFeedback($copyFeedback)
     }
 
-    @ViewBuilder private func webSource(_ source: AskWebSourceInput, at index: Int) -> some View {
-        let label = HStack(spacing: 8) {
-            Text("Web \(index + 1)").foregroundStyle(HaloTokens.Color.goldInk.color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: source.title)
-                Text(verbatim: [source.provider, source.host].compactMap { $0 }.joined(separator: " · "))
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .foregroundStyle(HaloTokens.Color.ink3.color)
-            }
-            Spacer(minLength: 0)
-            if source.host != nil { Image(systemName: "arrow.up.right") }
-        }
-        .padding(8)
-        .frame(minHeight: 40)
-        .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: 8))
-        if source.host == nil {
-            label.accessibilityElement(children: .combine)
-        } else {
-            label.accessibilityHidden(true)
-                .overlay {
-                    AskPressControl(
-                        label: "Open \(source.title) in Browser", value: source.host ?? "",
-                        activate: { openWebCitation(index) }, washesHover: true
-                    )
-                    .askRowFocus()
-                }
-        }
+    private func webSource(_ source: AskWebSourceInput, at index: Int) -> some View {
+        AskWebSourceCard(source: source, index: index, appearance: appearance, open: { openWebCitation(index) })
     }
 
     private var actionItems: [AskRowActionStrip.Item] {
@@ -546,13 +516,16 @@ private struct AskSourceControl: View {
     let source: AskSourceInput
     var previewsOnHover = false
     var radius = HaloTokens.Radius.sm
+    /// Set when the control covers a source card (see `AskPressControl.cardStep` and `cardFocus`).
+    var cardStep: ((Double) -> Void)? = nil
+    var cardFocus: ((Bool) -> Void)? = nil
     let activate: (Int, NSView) -> Void
     @State private var focused = false
 
     var body: some View {
         NativeSourceControl(
             versionID: versionID, source: source, previewsOnHover: previewsOnHover, radius: radius,
-            focusChanged: { focused = $0 }, activate: activate
+            cardStep: cardStep, cardFocus: cardFocus, focusChanged: { focused = $0 }, activate: activate
         )
         .preference(key: AskRowFocusKey.self, value: focused)
     }
@@ -563,6 +536,8 @@ private struct NativeSourceControl: NSViewRepresentable {
     let source: AskSourceInput
     let previewsOnHover: Bool
     let radius: CGFloat
+    let cardStep: ((Double) -> Void)?
+    let cardFocus: ((Bool) -> Void)?
     let focusChanged: (Bool) -> Void
     let activate: (Int, NSView) -> Void
 
@@ -583,6 +558,9 @@ private struct NativeSourceControl: NSViewRepresentable {
         control.updateIdentity(version: versionID, source: source)
         control.previewsOnHover = previewsOnHover
         control.washRadius = radius
+        control.cardStepChanged = cardStep
+        control.cardFocusChanged = cardFocus
+        control.washesTowardPanel = cardStep != nil && context.environment.askCardOnPanel
         control.focusChanged = focusChanged
         control.toolTip = source.excerpt.isEmpty ? source.label : "\(source.label)\n\(source.excerpt)"
         control.setAccessibilityLabel(source.label)
@@ -683,5 +661,81 @@ private struct NativeSourceControl: NSViewRepresentable {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         hoverTask?.cancel()
+    }
+}
+
+/// A cited item after a reply (`cite-card`): an `ask-card` with the source's symbol in a well, its number in gold-ink,
+/// title and time. On a panel its control draws no wash and steps the card's fill instead (`AskWash.cardStep`).
+struct AskCiteCard: View {
+    let versionID: String
+    let source: AskSourceInput
+    let appearance: AskAppearance
+    let activate: (Int, NSView) -> Void
+    @Environment(\.askCardOnPanel) private var onPanel
+    @State private var step = 0.0
+    @State private var focused = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: source.symbol).frame(width: 48, height: 48)
+                .background(AskCardBackground.well(onPanel: onPanel).color, in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading) {
+                HStack {
+                    Text("\(source.id)").foregroundStyle(HaloTokens.Color.goldInk.color)
+                    Text(source.title).font(.system(size: 13))
+                }
+                Text(source.time).haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            }
+            Spacer(minLength: 0)
+        }.padding(8).frame(maxWidth: 216).frame(height: 64)
+            .askCardBackground(appearance, step: step, focused: focused)
+            .accessibilityHidden(true)
+            .overlay {
+                AskSourceControl(
+                    versionID: versionID, source: source, radius: HaloTokens.Radius.xl,
+                    cardStep: { step = $0 }, cardFocus: { focused = $0 }, activate: activate
+                )
+                .askRowFocus()
+            }
+    }
+}
+
+/// A web result after a reply: the same card at radius 8, opening in the browser when it has a host.
+struct AskWebSourceCard: View {
+    let source: AskWebSourceInput
+    let index: Int
+    let appearance: AskAppearance
+    let open: () -> Void
+    @State private var step = 0.0
+    @State private var focused = false
+
+    var body: some View {
+        let label = HStack(spacing: 8) {
+            Text("Web \(index + 1)").foregroundStyle(HaloTokens.Color.goldInk.color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: source.title)
+                Text(verbatim: [source.provider, source.host].compactMap { $0 }.joined(separator: " · "))
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            }
+            Spacer(minLength: 0)
+            if source.host != nil { Image(systemName: "arrow.up.right") }
+        }
+        .padding(8)
+        .frame(minHeight: 40)
+        .askCardBackground(appearance, radius: 8, step: step, focused: focused)
+        if source.host == nil {
+            label.accessibilityElement(children: .combine)
+        } else {
+            label.accessibilityHidden(true)
+                .overlay {
+                    AskPressControl(
+                        label: "Open \(source.title) in Browser", value: source.host ?? "",
+                        activate: open, washesHover: true, cardStep: { step = $0 }, cardFocus: { focused = $0 }
+                    )
+                    .askRowFocus()
+                }
+        }
     }
 }

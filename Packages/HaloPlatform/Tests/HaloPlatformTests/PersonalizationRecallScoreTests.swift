@@ -4,11 +4,12 @@ import Testing
 
 @testable import HaloPlatform
 
-/// Stage 2 of the term-recall harness (add-personalization D20). Opt-in only: `HALO_MODEL_TESTS=1 swift test
-/// --package-path Packages/HaloPlatform --filter PersonalizationRecallScoreTests`, after stage 1
-/// (`PersonalizationRecallTests`) wrote the hypotheses. Scores six rows with the live spell checker as the common-word
-/// source, times snap and the lookups, writes `build/eval/personalization-report.json`, then asserts the gates.
-/// Reads prepared local files only.
+/// Stage 2 of the term-recall harness (add-personalization D20, add-dictionary-recall-bench D3). Opt-in only:
+/// `HALO_MODEL_TESTS=1 swift test --package-path Packages/HaloPlatform --filter PersonalizationRecallScoreTests`,
+/// after stage 1 (`PersonalizationRecallTests`) wrote the hypotheses. Scores six rows with the live spell checker as
+/// the common-word source, times snap and the lookups, adds the cold and warm 1,000-term rows with their hard-term
+/// recall, easy-term retention and distractor false alarms when stage 1 ran with the dictionary, writes
+/// `build/eval/personalization-report.json`, then asserts the gates. Reads prepared local files only.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_MODEL_TESTS"] == "1"))
 struct PersonalizationRecallScoreTests {
     /// The working directory is not always the repository, so the root comes from this file.
@@ -18,6 +19,8 @@ struct PersonalizationRecallScoreTests {
     static let casesURL = root.appending(path: "build/eval/earnings22-\(split)/cases.json")
     static let hypothesesURL = root.appending(path: "build/eval/personalization-hypotheses.json")
     static let reportURL = root.appending(path: "build/eval/personalization-report.json")
+    static let runURL = root.appending(path: "build/eval/personalization-run.json")
+    static let dictionaryURL = root.appending(path: "build/eval/earnings22-\(split)/dictionary.json")
     static let paddedSize = 1_000
 
     struct Case: Decodable {
@@ -32,6 +35,10 @@ struct PersonalizationRecallScoreTests {
         let ultra: String
         let ctcCbw1: String
         let ctcCbw0: String
+        let ctcCold: String?
+        let ctcWarm: String?
+        let coldTerms: Int?
+        let warmTerms: Int?
     }
 
     struct Row: Encodable {
@@ -85,6 +92,8 @@ struct PersonalizationRecallScoreTests {
         let commonWordsPerClipMaxMilliseconds: Double
         let memoryBytes: UInt64
         let macOS: String
+        /// The 1,000-term dictionary rows (add-dictionary-recall-bench D3); nil when stage 1 built no dictionary.
+        let terms: TermsReport?
     }
 
     static var inputsPresent: Bool {
@@ -135,6 +144,7 @@ struct PersonalizationRecallScoreTests {
 
         let thousand = Self.thousandTerms(cases, hypotheses, speller)
         let everyday = cases.flatMap { Self.words($0.text) }.filter(Self.isEveryday)
+        let terms = Self.termsReport(cases, hypotheses, speller)
         let report = Report(
             split: Self.split, clips: cases.count, ultra: rows[0], ultraSnap: rows[1], ctcCbw1: rows[2],
             ctcCbw1Snap: rows[3], ctcCbw0: rows[4], ctcCbw0Snap: rows[5],
@@ -147,10 +157,22 @@ struct PersonalizationRecallScoreTests {
             commonWordsPerClipP50Milliseconds: Self.median(lookupTimes),
             commonWordsPerClipMaxMilliseconds: lookupTimes.max() ?? 0,
             memoryBytes: ProcessInfo.processInfo.physicalMemory,
-            macOS: ProcessInfo.processInfo.operatingSystemVersionString)
+            macOS: ProcessInfo.processInfo.operatingSystemVersionString,
+            terms: terms)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(report).write(to: Self.reportURL, options: .atomic)
+
+        if let terms {
+            print(
+                "PersonalizationRecallScoreTests: \(terms.hardTerms) hard and \(terms.easyTerms) easy terms, "
+                    + terms.rows.map { "\($0.row) \($0.hardRecall)% hard" }.joined(separator: ", "))
+            #expect(terms.rows.count == 2)
+            #expect(terms.rows.allSatisfy { $0.boostedTerms <= BoostVocabulary.maximumTerms })
+            #expect(terms.hardTerms + terms.easyTerms == terms.spokenNames)
+        } else {
+            print("PersonalizationRecallScoreTests: no 1,000-term dictionary rows in this run")
+        }
 
         // The gates (D20), asserted only here, after the report is written.
         #expect(report.ultraSnap.recall >= 0.64)
@@ -180,7 +202,7 @@ struct PersonalizationRecallScoreTests {
 
     /// The text's words: runs of letters and digits, so punctuation, apostrophes and hyphens are boundaries.
     static func words(_ text: String) -> [String] {
-        text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        TermRecall.words(text)
     }
 
     /// Whether the name's words appear as consecutive words of the output: compared by match fold, or exactly as
@@ -272,5 +294,183 @@ struct PersonalizationRecallScoreTests {
         let sorted = values.sorted()
         let middle = sorted.count / 2
         return sorted.count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+    }
+
+    // MARK: The 1,000-term dictionary (add-dictionary-recall-bench D1 to D3)
+
+    /// What stage 1 recorded about its Mac, power, loads, model pins and dictionary
+    /// (`build/eval/personalization-run.json`), copied into the report so `bench.py publish --terms` can say where a
+    /// published figure comes from.
+    struct Run: Codable {
+        struct Mac: Codable {
+            let chip: String
+            let model: String
+            let memoryBytes: Int
+            let macOS: String
+            let macOSBuild: String
+        }
+
+        struct Pin: Codable {
+            let repo: String
+            let revision: String
+        }
+
+        struct Models: Codable {
+            let speech: Pin
+            let boost: Pin
+        }
+
+        struct Drawing: Codable {
+            let size: Int
+            let names: Int
+            let drawn: Int
+            let digest: String
+            let seed: Int
+            let dataset: String
+            let revision: String
+        }
+
+        let split: String
+        let clips: Int
+        let measured: String
+        let mac: Mac
+        let power: String
+        let loadStart: [Double]
+        let loadEnd: [Double]
+        let models: Models
+        let dictionary: Drawing?
+    }
+
+    /// The built 1,000-term dictionary (`dictionary.py build`): its terms in stored order and one character per term,
+    /// `n` for a name of the split's keyword lists and `d` for a drawn distractor.
+    struct Dictionary1000: Decodable {
+        let size: Int
+        let names: Int
+        let drawn: Int
+        let digest: String
+        let kinds: String
+        let terms: [String]
+    }
+
+    /// One use history scored with the whole 1,000-term dictionary.
+    struct TermsRow: Encodable {
+        let row: String
+        let boostedTerms: Int
+        let hardFound: Int
+        let hardRecall: Double
+        let easyKept: Int
+        let easyRetention: Double
+        let falseAlarms: Int
+        let falseAlarmsPerThousandWords: Double
+        let drawnFalseAlarms: Int
+        let everydayOverwritten: Int
+        let replacements: Int
+        let snapP50Milliseconds: Double
+    }
+
+    struct TermsReport: Encodable {
+        let name = "dictionary-recall-1000"
+        let run: Run
+        let spokenNames: Int
+        let hardTerms: Int
+        let easyTerms: Int
+        let distractorNames: Int
+        let drawnTerms: Int
+        let referenceWords: Int
+        let rows: [TermsRow]
+
+        enum CodingKeys: String, CodingKey {
+            case name = "protocol"
+            case run, spokenNames, hardTerms, easyTerms, distractorNames, drawnTerms, referenceWords, rows
+        }
+    }
+
+    /// Hard-term recall, easy-term retention and distractor false alarms for the cold and the warm use history, each
+    /// boosted with the at most 50 terms stage 1 sent and then snapped with the whole 1,000-term dictionary. Nil when
+    /// stage 1 ran without the dictionary, when the run file is missing, or when the prepared clips no longer rebuild
+    /// the drawn dictionary (the digest).
+    @MainActor static func termsReport(
+        _ cases: [Case], _ hypotheses: [Int: Hypothesis], _ speller: SpellCheckerCommonWords
+    ) -> TermsReport? {
+        guard let runData = try? Data(contentsOf: runURL),
+            let run = try? JSONDecoder().decode(Run.self, from: runData),
+            let drawing = run.dictionary,
+            let builtData = try? Data(contentsOf: dictionaryURL),
+            let built = try? JSONDecoder().decode(Dictionary1000.self, from: builtData),
+            built.digest == drawing.digest, built.terms.count == built.size, built.kinds.count == built.size,
+            cases.allSatisfy({ hypotheses[$0.id]?.ctcCold != nil && hypotheses[$0.id]?.ctcWarm != nil })
+        else { return nil }
+
+        let glossary = Glossary(entries: built.terms.map { GlossaryEntry(canonical: $0) })
+        let folds = built.terms.map(TermRecall.term)
+        let isName = Array(built.kinds).map { $0 == "n" }
+        let savedWords = answers(speller, for: built.terms.flatMap(SnapPass.lookupWords))
+
+        var spokenNames = 0
+        var hardTerms = 0
+        var easyTerms = 0
+        var distractorNames = 0
+        var drawnTerms = 0
+        var referenceWords = 0
+        var counts = [Tally(row: "cold"), Tally(row: "warm")]
+        for item in cases {
+            let hypothesis = hypotheses[item.id]!
+            let (hard, easy) = TermRecall.split(spoken: item.dictionary, plain: hypothesis.ultra)
+            spokenNames += item.dictionary.count
+            hardTerms += hard.count
+            easyTerms += easy.count
+            referenceWords += words(item.text).count
+            let spoken = Set(item.dictionary.map(TermFold.match))
+            let reference = TermRecall.Output(item.text)
+            for (offset, text) in [hypothesis.ctcCold!, hypothesis.ctcWarm!].enumerated() {
+                let commonWords = savedWords.merging(speller.answers(for: SnapPass.lookupWords(text), language: .en))
+                let start = ContinuousClock.now
+                let snapped = SnapPass.apply(text, glossary: glossary, commonWords: commonWords)
+                counts[offset].times.append(milliseconds(since: start))
+                let output = TermRecall.Output(snapped.text)
+                counts[offset].hardFound += hard.count { TermRecall.contains(output, TermRecall.term($0)) }
+                counts[offset].easyKept += easy.count { TermRecall.contains(output, TermRecall.term($0)) }
+                for (index, term) in folds.enumerated() where !term.isEmpty {
+                    if isName[index] {
+                        guard !spoken.contains(term.joined()), !TermRecall.contains(reference, term) else { continue }
+                        if offset == 0 { distractorNames += 1 }
+                        if TermRecall.contains(output, term) { counts[offset].falseAlarms += 1 }
+                    } else {
+                        if offset == 0 { drawnTerms += 1 }
+                        if TermRecall.contains(output, term) { counts[offset].drawnFalseAlarms += 1 }
+                    }
+                }
+                counts[offset].replacements += snapped.replacements.count
+                counts[offset].everydayOverwritten += everydayOverwritten(snapped.replacements, in: item.text)
+                counts[offset].boostedTerms = max(
+                    counts[offset].boostedTerms, offset == 0 ? hypothesis.coldTerms! : hypothesis.warmTerms!)
+            }
+        }
+        let rows = counts.map { tally in
+            TermsRow(
+                row: tally.row, boostedTerms: tally.boostedTerms, hardFound: tally.hardFound,
+                hardRecall: TermRecall.percent(tally.hardFound, of: hardTerms), easyKept: tally.easyKept,
+                easyRetention: TermRecall.percent(tally.easyKept, of: easyTerms), falseAlarms: tally.falseAlarms,
+                falseAlarmsPerThousandWords: TermRecall.perThousand(
+                    tally.falseAlarms, referenceWords: referenceWords),
+                drawnFalseAlarms: tally.drawnFalseAlarms, everydayOverwritten: tally.everydayOverwritten,
+                replacements: tally.replacements, snapP50Milliseconds: median(tally.times))
+        }
+        return TermsReport(
+            run: run, spokenNames: spokenNames, hardTerms: hardTerms, easyTerms: easyTerms,
+            distractorNames: distractorNames, drawnTerms: drawnTerms, referenceWords: referenceWords, rows: rows)
+    }
+
+    /// One row's running counts while the clips are scored.
+    struct Tally {
+        let row: String
+        var boostedTerms = 0
+        var hardFound = 0
+        var easyKept = 0
+        var falseAlarms = 0
+        var drawnFalseAlarms = 0
+        var everydayOverwritten = 0
+        var replacements = 0
+        var times: [Double] = []
     }
 }

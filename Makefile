@@ -9,6 +9,12 @@ SCHEME ?= Halo
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+# SwiftPM defines no NDEBUG for C targets, so without this the app that ships runs MLX's debug checks, one over every
+# pointer of a command buffer at each operation (speed-up-answers D9). Debug keeps them, unless NDEBUG=1 asks for a build
+# to measure.
+NDEBUG ?=
+NDEBUG_SETTING = 'GCC_PREPROCESSOR_DEFINITIONS=$$(inherited) NDEBUG=1'
+NDEBUG_FLAG = $(if $(filter-out Debug,$(CONFIG))$(NDEBUG),$(NDEBUG_SETTING))
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
@@ -27,7 +33,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog llm-latency site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check agent-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
@@ -68,7 +74,7 @@ clean:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py clean "$(CONFIG)" "$(DERIVED)"
 
 build test test-tsan:
-	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) $(NDEBUG_FLAG)
 
 # macOS 26 tests what Xcode 27 builds (xcode-27-canary.yml): no Xcode that compiles the pinned MLX packages is on
 # GitHub's macOS 26 image. The first target builds every test of the Halo scheme; the second runs them, building
@@ -202,7 +208,8 @@ release-lane-archive:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-archive Distribution "$(LANE_DERIVED)" -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(LANE_DERIVED)" \
 		-archivePath "$(LANE_ARCHIVE)" -packageAuthorizationProvider netrc \
-		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' $(NDEBUG_SETTING) \
+		ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
 # Fresh unsigned layout product for the current clean commit, with no launch or promotion.
 release-lane-evidence:
@@ -210,7 +217,8 @@ release-lane-evidence:
 
 # Unlike build, this never invokes the development signing identity lookup.
 release-lane-build:
-	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) $(NDEBUG_FLAG) \
+		-packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every registry language model installed in Halo's store, or under
@@ -222,10 +230,10 @@ CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
 		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
-		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
+		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug NDEBUG=1 $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 
 # Maintainers only, never in CI: the same optimized Debug build, then the service's latency bench on one installed
@@ -235,7 +243,7 @@ MODEL ?= mlx-community/Qwen3.5-4B-MLX-4bit
 REPEATS ?= 5
 llm-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the latency bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	@mkdir -p build/llm-latency
 	$(PYTHON) -I Evals/llm-gate/latency.py run $(LLM_SERVICE) --model $(MODEL) --repeats $(REPEATS) \
 		--lock $(LOCK) --out build/llm-latency/$(notdir $(MODEL)).jsonl
@@ -287,6 +295,11 @@ g0-check:
 design-contrast-check:
 	$(PYTHON) -I Scripts/design-contrast/test_check.py
 
+# The agent eval files: counts, unique ids, and every named item, folder and heading; no model (add-agent-tools 1.23).
+agent-check:
+	$(PYTHON) -I Evals/agent/check.py selftest
+	$(PYTHON) -I Evals/agent/check.py
+
 # Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
 # build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
 bench-data:
@@ -320,9 +333,13 @@ bench:
 		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloSpeechEngineTests/AsrBenchTests
 
 # The scorer's offline selftest: normalizer and aligner parity, scoring, comparison and publish refusals on committed
-# fixtures; standard library only, no network, models or datasets (D13). CI runs it.
+# fixtures, then the dictionary-recall drawing's own checks (add-dictionary-recall-bench D1); standard library only,
+# no network, models or datasets (D13). CI runs it.
 bench-check:
-	$(PYTHON) -I Evals/asr-bench/bench.py selftest
+	@status=0; \
+	$(PYTHON) -I Evals/asr-bench/bench.py selftest || status=1; \
+	$(PYTHON) -I Evals/personalization/dictionary.py selftest || status=1; \
+	exit $$status
 
 # Offline retrieval evaluator and deterministic synthetic corpus checks.
 brain-check:
@@ -333,11 +350,12 @@ memory-check:
 	$(PYTHON) -I -B -m unittest discover -s Evals/memory
 
 # Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
-# [WER_ONLY=1] (D8).
+# [TERMS=<file>] [WER_ONLY=1] (D8; TERMS is the dictionary-recall report, add-dictionary-recall-bench D5).
 bench-publish:
-	@if [ -z "$(RUN)" ]; then echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [WER_ONLY=1]" >&2; exit 1; fi
+	@if [ -z "$(RUN)" ]; then \
+		echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [TERMS=<file>] [WER_ONLY=1]" >&2; exit 1; fi
 	$(PYTHON) -I Evals/asr-bench/bench.py publish build/bench/runs/$(RUN) $(if $(LATENCY),--latency $(LATENCY)) \
-		$(if $(WER_ONLY),--wer-only)
+		$(if $(TERMS),--terms $(TERMS)) $(if $(WER_ONLY),--wer-only)
 
 # End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
 # fixture one LaunchServices instance of this build with the add-dictation file harness inserting into TextEdit.
@@ -484,6 +502,7 @@ personalization-eval-data:
 	@command -v uv >/dev/null || { echo "error: uv not found; install it with brew install uv" >&2; exit 1; }
 	uv run --isolated --no-project --python 3.12 --with pyarrow==26.0.1 --with huggingface_hub==2.5.0 \
 		python -I Evals/personalization/prep.py
+	$(PYTHON) -I Evals/personalization/dictionary.py build
 
 # A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
 dev-signing:
@@ -528,7 +547,7 @@ store-check:
 
 store-archive:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-archive AppStore "$(DERIVED)" $(STORE_FLAGS) \
-		-configuration AppStore -archivePath "$(STORE_ARCHIVE)"
+		$(NDEBUG_SETTING) -configuration AppStore -archivePath "$(STORE_ARCHIVE)"
 	Scripts/store-check.sh "$(STORE_ARCHIVE)/Products/Applications/Halo.app"
 
 # Lead only: a Release build, its smoke checks (ad hoc, before signing), then Developer ID signing, notarization and

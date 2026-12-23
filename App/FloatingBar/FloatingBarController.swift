@@ -75,14 +75,14 @@ enum FloatingBarStateMap {
 
     static func input(
         _ state: DictationState, presentation: Presentation, notice: HaloNotice? = nil,
-        levelDBFS: Double, reduceMotion: Bool, at: Date
+        levelDBFS: Double, reduceMotion: Bool, at: Date, language: ShownLanguage? = nil
     ) -> FloatingBarInput {
         if let notice, presentation.allowsNotice(notice) {
             return FloatingBarInput(kind: .notice(notice), levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at)
         }
         return FloatingBarInput(
             kind: inputKind(state, presentation: presentation), levelDBFS: levelDBFS,
-            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator)
+            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator, language: language)
     }
 }
 
@@ -96,6 +96,12 @@ enum FloatingBarStateMap {
     private let pointer: () -> CGPoint
     /// The recorded pause chord ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
     private let pauseShortcut: @MainActor () -> String?
+    /// Seconds on a monotonic clock, for the hold after Pause and Resume swap.
+    private let now: @MainActor () -> TimeInterval
+    /// Whether the meeting the bar last drew was paused, and when that last changed: a click in the 300 ms after
+    /// Pause turned into Resume (or back) was aimed at the old button (add-notch-meetings D8).
+    private var drawnMeetingPaused: Bool?
+    private var meetingPauseSwappedAt: TimeInterval?
     /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
     private let notices: NoticeCenter
     /// The presentation `NoticeCenter` shows on the bar, nil when none.
@@ -125,8 +131,10 @@ enum FloatingBarStateMap {
         dictation: DictationController, notices: NoticeCenter,
         displays: @escaping () -> [FloatingBarPanel.Display] = { FloatingBarPanel.Display.live() },
         pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation },
-        pauseShortcut: @escaping @MainActor () -> String? = { nil }
+        pauseShortcut: @escaping @MainActor () -> String? = { nil },
+        now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.now = now
         self.dictation = dictation
         self.notices = notices
         self.displays = displays
@@ -155,6 +163,8 @@ enum FloatingBarStateMap {
     }
 
     private(set) var presentation = FloatingBarStateMap.Presentation.shows
+    /// The notch draws an open meeting, so the bar leaves meeting mode out (add-notch-meetings D6).
+    private(set) var meetingOnNotch = false
 
     func start() { observe() }
 
@@ -168,9 +178,10 @@ enum FloatingBarStateMap {
     /// Whether the island, not the bar, shows dictation now.
     var showsOnIsland: Bool { presentation == .yieldsToIsland }
 
-    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
-        guard self.presentation != presentation else { return }
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool) {
+        guard self.presentation != presentation || self.meetingOnNotch != meetingOnNotch else { return }
         self.presentation = presentation
+        self.meetingOnNotch = meetingOnNotch
         if presentation.showsCaptureIndicator {
             // Retire the previous frame before installing the mark-only view.
             panel?.orderOutImmediately()
@@ -206,17 +217,22 @@ enum FloatingBarStateMap {
         meetings.setNoticeVisible(
             state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
         if presentation != .screenUnavailable {
-            // Meetings keep the bar even when the island shows dictation, and a user hide does not hide a live
-            // meeting (DESIGN.md Hidden); presenting hides both (the choice reads the hide state).
-            switch meetings.choice(dictationIdle: state == .idle, hideState: dictation.hideState) {
+            // A meeting shows on the bar only when the notch does not draw it (add-notch-meetings D6); a user hide does
+            // not hide a live meeting (DESIGN.md Hidden), and presenting hides both (the choice reads the hide state).
+            // The call offer shows here on either surface.
+            switch meetings.choice(
+                dictationIdle: state == .idle, hideState: dictation.hideState, onNotch: meetingOnNotch)
+            {
             case .meeting(let meeting):
                 cancelWritingChecks()
                 hourTask?.cancel()
                 hourTask = nil
                 model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
+                noteMeetingPauseSwap()
                 present(model)
                 return
             case .notice(let notice):
+                drawnMeetingPaused = nil
                 cancelWritingChecks()
                 model = FloatingBarReducer.step(
                     model,
@@ -226,12 +242,14 @@ enum FloatingBarStateMap {
                 present(model)
                 return
             case .hidden:
+                drawnMeetingPaused = nil
                 hideImmediately()
                 return
             case .dictation:
                 break
             }
         }
+        drawnMeetingPaused = nil
         if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
             hideImmediately()
             return
@@ -240,7 +258,8 @@ enum FloatingBarStateMap {
             state, presentation: presentation, notice: notice?.notice,
             levelDBFS: dictation.level,
             reduceMotion: reduceMotion,
-            at: Date())
+            at: Date(),
+            language: dictation.announcer.language.map { ShownLanguage($0) })
         input.command = dictation.isCommand
         if case .finalizing = input.kind { input.gettingReady = gettingReady() }
         if input.markOnly, input.kind == .idle {
@@ -390,7 +409,7 @@ enum FloatingBarStateMap {
         guard input.levelDBFS.isFinite, input.levelDBFS > FloatingBarMotion.stoppedLevelDBFS else { return nil }
         return FloatingBarInput(
             kind: .listening(labeled: labeled), levelDBFS: input.levelDBFS, reduceMotion: input.reduceMotion,
-            at: input.at)
+            at: input.at, language: input.language)
     }
 
     private func hideCurrent() {
@@ -415,8 +434,39 @@ enum FloatingBarStateMap {
     /// The level, Pause and the body follow a meeting or a dictation, whichever the bar shows.
     private var level: Double { showsMeeting ? meetings.level : dictation.level }
 
-    private func pauseTapped() {
-        if showsMeeting { meetings.togglePause() } else { dictation.togglePause() }
+    /// Records when the meeting's Pause turned into Resume, or back, on the bar.
+    private func noteMeetingPauseSwap() {
+        guard case .meeting(let state) = model.kind else { return }
+        let paused = if case .paused = state { true } else { false }
+        if let drawn = drawnMeetingPaused, drawn != paused { meetingPauseSwappedAt = now() }
+        drawnMeetingPaused = paused
+    }
+
+    /// The bar's Pause button. For a meeting it is one-way and holds a stale click, as the notch dial does
+    /// (add-notch-meetings D8): the second click of a double-click, and any click in the 300 ms after the button
+    /// changed between Pause and Resume, do nothing, so a double-click on Pause never resumes.
+    func pauseTapped() {
+        guard case .meeting(let state) = model.kind else { return dictation.togglePause() }
+        if RepeatClick.isRepeat(NSApp.currentEvent, in: panel) { return }
+        if let swappedAt = meetingPauseSwappedAt, now() < swappedAt + BodyClickGate.swapDelay { return }
+        if case .paused = state { meetings.resume() } else { meetings.pause() }
+    }
+}
+
+/// The second (or later) click of a multi-click on a meeting control: the bar's Pause and the library's Record and Stop
+/// hold it (add-notch-meetings D8). `NSApp.currentEvent` stays the last event Halo handled, so only a mouse event from
+/// the last 100 ms counts, and only one in `window` when the caller names it: a VoiceOver press, which has no event of
+/// its own, is never mistaken for the tail of an earlier double-click.
+enum RepeatClick {
+    static let freshness: TimeInterval = 0.1
+
+    static func isRepeat(
+        _ event: NSEvent?, in window: NSWindow? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard let event, event.type == .leftMouseUp || event.type == .leftMouseDown else { return false }
+        guard now - event.timestamp < freshness else { return false }
+        if let window, let eventWindow = event.window, eventWindow !== window { return false }
+        return event.clickCount > 1
     }
 }
 

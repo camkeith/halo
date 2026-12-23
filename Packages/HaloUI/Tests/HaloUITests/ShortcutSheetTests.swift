@@ -1,3 +1,4 @@
+import HaloCore
 import Testing
 
 @testable import HaloUI
@@ -71,6 +72,10 @@ import Testing
         #expect(labels(command(.rightCommand)) == [["right command", "control"]])
         #expect(labels(command(.controlOption)) == [["control", "option", "command"]])
         #expect(command(.fn)?.label == "Give a command")
+        #expect(
+            command(.fn)?.condition
+                == (HaloEdition.isAppStore
+                    ? "While you hold, in a note" : "While you hold, in a note or on selected text"))
         #expect(command(.controlOption, reserved: true) == nil && command(.fn, commands: false) == nil)
     }
 

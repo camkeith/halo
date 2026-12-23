@@ -52,6 +52,42 @@ import Testing
         #expect(state.captionSlot == nil)
     }
 
+    /// D1: beside a mark the dot sits outside it, 10 pt from the ribbon, inside the 72 pt wing; alone it is centred
+    /// in the settled 24 pt wing. Shape coordinates, x from the axis, y down from the top.
+    @Test func theMeetingDotSitsOutsideTheMarkOrCentredInTheSettledWing() throws {
+        let half = metrics.n / 2
+        let model = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 0, level: -24), reduceMotion: false)
+        var full = NotchContentState(metrics: metrics, shape: .meeting, leading: .live(model))
+        #expect(full.meetingDotFrame == nil)
+        full.meetingDot = .recording
+        let beside = try #require(full.meetingDotFrame)
+        #expect(beside.size == CGSize(width: 8, height: 8))
+        // The ribbon's outer edge is 6 + 18 pt from the housing; the dot's inner edge 10 pt further out.
+        #expect(abs(beside.maxX - -(half + 34)) < 0.001)
+        #expect(abs(beside.midY - metrics.h / 2) < 0.001)
+        let wing = NotchLayout.target(.meeting, metrics: metrics)
+        #expect(-beside.minX < wing.w, "inside the full wing")
+
+        var capture = full
+        capture.shape = .meetingCapture(hovered: false)
+        #expect(capture.meetingDotFrame == beside)
+
+        var settled = NotchContentState(metrics: metrics, shape: .meetingSettled)
+        settled.meetingDot = .recording
+        let alone = try #require(settled.meetingDotFrame)
+        #expect(alone.size == CGSize(width: 8, height: 8))
+        #expect(abs(alone.midX - -(half + 12.5)) < 0.001)
+        let badge = NotchLayout.target(.meetingSettled, metrics: metrics)
+        #expect(-alone.minX < badge.w && alone.maxX < -half, "inside the settled wing, outside the housing")
+
+        settled.meetingDot = .paused
+        let pause = try #require(settled.meetingDotFrame)
+        #expect(pause.size == CGSize(width: 10, height: 10))
+        #expect(abs(pause.midX - alone.midX) < 0.001)
+        full.meetingDot = .paused
+        #expect(full.meetingDotFrame == beside, "paused beside the mark is the ink-3 dot, the same frame")
+    }
+
     @Test func noticeKeepsItsActionAndCloseInSlotsSevenAndEight() {
         let state = NotchContentState(
             metrics: metrics, shape: .notice(width: 320), body: .notice(NoticeCatalog.d5(app: "Figma")))

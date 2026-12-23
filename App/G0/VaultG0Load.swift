@@ -379,15 +379,12 @@
                 })
         }
 
+        /// The shipping wait, so the measured AC and idle admission is the one the export panel uses. The
+        /// benchmark runs no meeting.
         private func waitForHistory() async throws {
-            while true {
-                try await gate.waitForVaultWork()
-                if VaultExchange.historyPowerAndIdleReady() {
-                    VaultWorkTrace.count(.acIdleChecks)
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(500))
-            }
+            let gate = self.gate
+            try await VaultExchange.waitForHistoryReady(
+                waitForWork: { try await gate.waitForVaultWork() }, meetingIsRecording: { false })
         }
 
         private func nextDestination() throws -> URL {

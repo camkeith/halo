@@ -70,7 +70,7 @@ The service SHALL load weights with Halo's own loader: create the model from `co
 
 #### Scenario: Key-down during a load
 - **WHEN** the dictation guard becomes held while a load is reading weights
-- **THEN** each loader thread completes at most its current 32 MiB chunk and then waits until the guard is released
+- **THEN** each loader thread completes at most its current 32 MiB chunk, or the one use of a tensor it had started, and then waits until the guard is released
 
 ### Requirement: Zero-copy weight buffers
 The loader SHALL wrap each page-multiple tensor buffer without a copy. A tensor whose length Metal does not accept without a copy SHALL be copied at most once, on the loader thread.
