@@ -629,6 +629,15 @@ When a list key adds, removes, indents or outdents an item of a numbered list th
 ### Requirement: Items join the list that is there
 Where the item above already holds nested items, Tab SHALL put the item at the end of their list, at its column. A numbered item that joins a list by Tab, Shift-Tab or Numbered List SHALL go on from the item before it there, whatever lines that item holds, and a list that repeats one number SHALL go on repeating it.
 
+#### Scenario: Tab into a list whose last item has nested items
+- **WHEN** the caret is in "d" of `1. a`, `   1. b`, `      1. c`, `2. d` and the owner presses Tab, then Return
+- **THEN** "d" reads `   2. d` and the new item reads `   3. `
+
+#### Scenario: Tab twice in a list indented with tabs
+- **WHEN** the caret is in "c" of `- a`, a tab and `- b`, `- c` and the owner presses Tab twice
+- **THEN** the first Tab puts "c" beside "b" and the second nests it in "b"
+
+### Requirement: Two numbered lists that become one
 Where Tab, Shift-Tab, Return, Backspace or Numbered List leaves two numbered lists with the same delimiter as one, the second SHALL go on from the first if it counted up by one or repeated one number.
 
 #### Scenario: Shift-Tab above another numbered list
@@ -639,16 +648,19 @@ Where Tab, Shift-Tab, Return, Backspace or Numbered List leaves two numbered lis
 - **WHEN** the owner chooses Numbered List on "c", then "b", then "a" of `- a`, `- b`, `- c`
 - **THEN** the text reads `1. a`, `2. b`, `3. c`
 
-#### Scenario: Tab into a list whose last item has nested items
-- **WHEN** the caret is in "d" of `1. a`, `   1. b`, `      1. c`, `2. d` and the owner presses Tab, then Return
-- **THEN** "d" reads `   2. d` and the new item reads `   3. `
+### Requirement: Paragraphs and raw HTML beside a moved item
+A paragraph of the parent that follows an item moved out by Shift-Tab SHALL nest in that item. Where Tab or Shift-Tab puts an item right under raw HTML of the same item, the edit SHALL add a blank line between them, so the item stays one.
 
-#### Scenario: Tab twice in a list indented with tabs
-- **WHEN** the caret is in "c" of `- a`, a tab and `- b`, `- c` and the owner presses Tab twice
-- **THEN** the first Tab puts "c" beside "b" and the second nests it in "b"
+#### Scenario: Shift-Tab above a paragraph of the parent
+- **WHEN** the caret is in "May" of `1. Venue`, `   1. May`, a blank line, `    Words`, `2. Food` and the owner presses Shift-Tab
+- **THEN** the text reads `1. Venue`, `2. May`, a blank line, `    Words`, `3. Food`, and "Words" is a paragraph of "May"
+
+#### Scenario: Tab under an HTML picture
+- **WHEN** the caret is in "b" of `1. a`, a blank line, `   <img src="a.png">`, `2. b` and the owner presses Tab
+- **THEN** a blank line follows the picture and "b" reads `   1. b`, an item nested in "a"
 
 ### Requirement: Numbers under a moved item
-The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it, beside those items and not inside the last of them. An item whose number grows a digit SHALL keep its nested lines. A paragraph of the parent that follows the moved item SHALL nest in it too. Where Tab or Shift-Tab puts an item right under raw HTML of the same item, the edit SHALL add a blank line between them, so the item stays one.
+The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it, beside those items and not inside the last of them. An item whose number grows a digit SHALL keep its nested lines.
 
 #### Scenario: Shift-Tab on a middle nested item
 - **WHEN** the caret is in "c" of `1. a`, `   1. b`, `   2. c`, `   3. d` and the owner presses Shift-Tab
