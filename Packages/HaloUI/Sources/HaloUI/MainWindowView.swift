@@ -222,7 +222,7 @@ public struct MainWindowView: View {
                 .padding(.top, HaloTokens.Layout.paletteTopInset)
                 .padding(.horizontal, HaloTokens.Layout.contentInset)
             }
-            .id(mode)
+            .id(state.overlayOpenings)
             // In: a 2 pt rise and a fade over `quick`; out: a fade. Reduce Motion: a 120 ms fade both ways (D10).
             .transition(
                 reduceMotion

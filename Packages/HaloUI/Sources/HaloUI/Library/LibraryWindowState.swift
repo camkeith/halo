@@ -384,7 +384,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Incremented to ask the toolbar search field for focus (Command-Shift-F, K9).
     public var focusSearchRequest: Int
     /// The open palette or switcher.
-    public var overlay: CommandOverlayState.Mode?
+    public var overlay: CommandOverlayState.Mode? {
+        didSet { if overlay != nil, overlay != oldValue { overlayOpenings += 1 } }
+    }
+    /// Every opening is a view of its own. While the last one still faded out, SwiftUI brought that one back: with its
+    /// old text, and without the keyboard, which a view asks for once.
+    public private(set) var overlayOpenings = 0
     public var footer: LibraryFooter
     /// The key available for instruction, if VoiceOver does not reserve the configured chord.
     public var dictationKeyName: String?
