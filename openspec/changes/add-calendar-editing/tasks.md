@@ -73,7 +73,7 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - Save is disabled while the end is before the start, with the line "The event ends before it starts."
   - Field style follows the composer rule: no outlines, soft rounded hover fill, the graphite focus ring only for keyboard focus.
 
-  State: built as a sheet (design L7) with `CalendarEventEditorModel`; `CalendarEventEditorTests` covers the model. The row order and the key handling have no test.
+  State: built as a sheet (design L7) with `CalendarEventEditorModel`; `CalendarEventEditorTests` covers the model. Return, Command-Return and Escape are tested; the row order has no test.
 
   Verify: `CalendarEventEditorTests`: row order, Ends follows Starts, the label for iCloud, Google and local accounts, the disabled Save, Return saves and Escape cancels, an invalid URL keeps the text and shows "That link doesn't look right."
 - [ ] 1.11 Open it through `CalendarPopoverController`: add `showEditor(beside:model:)` next to the event popover, with the outside click and keyboard rules from D5 and the nested date popover rule (add-date-picker D6). `CalendarSection.editor` owns the model; `dismissGridPopovers()` hides the popover and keeps it. Draw the draft block with the key from D6 through `pending`. Verify: `CalendarEditorPopoverTests`: an outside click with no changes closes, with changes does not, Tab moves through the text fields, covering the window and uncovering it brings the editor back with its text, a sheet that is cancelled brings it back, leaving Calendar and returning brings it back, closing the window ends it, Escape in the date popover closes only that, the draft block appears and disappears with the editor, focus returns to the grid.
@@ -82,9 +82,9 @@ Useful alone: a person can put an event in their calendar from Halo, and remove 
   - the Event menu's first item and the Command-K palette command `.calendarNewEvent` (`CommandOverlay.swift`, only in Calendar);
   - double-click on an empty hour (`CalendarEmptySlotTarget.SlotView`), on a day header or the all-day strip (all-day event) and on a Month day; Return on the slot cursor; New Event in the empty-grid context menu (`CalendarEventActions.GridCommand.newEvent`).
 
-  State: built except the Command-K row (design L8) and the Month day, day header and all-day strip double-clicks (L9).
+  State: built, with the Command-K row (design L8) and the Month day, day header and all-day strip double-clicks (L9); `CalendarNewEventTests` covers them.
 
-  State: built as a sheet (design L7), with the draft block; `CalendarSectionEditingTests` covers open, save and cancel.
+  State of 1.11: built as a sheet (design L7), with the draft block; `CalendarSectionEditingTests` covers open, save and cancel.
 
   With no place given: the slot cursor, else the next half hour when today is on screen, else 9:00 on the first day on screen. In Year, go to Day on today first. Verify: `CalendarNewEventTests` covers each way in and each default; `CalendarPointerTests` still passes for a single click.
 - [ ] 1.13 Delete: the Delete key in `DayStripScrollView` and Month with an event selected, the Event menu, the block's context menu, a Delete button in the event popover and the Day ledger, and an accessibility action. Add `CalendarAction.deleteEvent(OccurrenceKey)` and `Command.deleteEvent`; the router shows it only for events that can be changed (D11). Verify: `CalendarRouterTests` and `CalendarEventMenuTests`: shown for an own event, absent for a subscribed calendar, birthday, holiday, invitation, dictation and meeting.

@@ -267,9 +267,10 @@ start together keep one order while something does. Both are read in every build
 **L14. All-day events ignore minutes.** Control-Option-Up and Down do nothing on one: 15 minutes would store it on two
 days.
 
-**L15. The probe also runs Halo's own path.** Answer (h) creates five kinds of event as the editor does, changes each
+**L15. The probe also runs the backend's own create and change.** It does not go through `CalendarStore`, so finding an
+event again after a move, removing it and making it again are not checked by it. Answer (h) creates five kinds of event as the editor does, changes each
 one and undoes it, and names the fields that read back differently. "none" everywhere means the compare before Undo
-works. Any other answer names a field for which Undo would say "changed in another app", and that has to be fixed
+works for those five, which have one alert each. Any other answer names a field for which Undo would say "changed in another app", and that has to be fixed
 before `CalendarEditing.isAvailable` is true.
 
 **L16. Slices 2 to 5 are partly here.** Editing an event (slice 2) is part of the first slice by the lead's decision.

@@ -137,4 +137,4 @@ Halo SHALL NOT store event details it writes in its library, and SHALL NOT put t
 
 #### Scenario: Failed save
 - **WHEN** an account refuses an event
-- **THEN** the log holds an action, a code and a duration only
+- **THEN** the log holds an action and a reason code only
