@@ -60,6 +60,12 @@ import Testing
                 "applyAskRetention", "applyDictationRetention", "applyMeetingRetention", "runRetention", "expireChats",
                 "setFindsGraphNames", "useSemanticSpace", "setPropertyType",
             ], .exception(.retentionAndSettings))
+        // Which servers Halo talks to and what each tool may do: a model that could change this could let itself out.
+        add(
+            [
+                "addMCPServer", "removeMCPServer", "chooseMCPTool", "chooseAllMCPTools", "resetMCPToolChoices",
+                "updateMCPTools",
+            ], .exception(.retentionAndSettings))
         add(
             [
                 "beginVaultImport", "finishVaultImport", "importSnippets", "importWords", "prepareVaultDictationExport",
