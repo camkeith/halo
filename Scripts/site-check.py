@@ -79,7 +79,10 @@ TF_LOGGING = re.compile(
 )
 
 KB = 1024
-BUDGET_MARKUP = 200 * KB  # HTML, CSS and SVG per page
+BUDGET_MARKUP = 200 * KB  # HTML, CSS and SVG on the features page
+# Every other page. The Privacy Policy sets it: at 0.1.0 it describes meetings at the notch, voice commands, writing
+# styles, short titles and marked moments, and none of that text may be cut for size (add-website D36).
+BUDGET_MARKUP_OTHER = 208 * KB
 BUDGET_FONTS = 200 * KB
 BUDGET_NON_JS = 450 * KB  # everything but JavaScript on the features page
 BUDGET_NON_JS_OTHER = 300 * KB  # privacy, terms and 404
@@ -922,8 +925,9 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
     scripts = script_closure(script_roots)
     inline_js = [code for kind, code, _ in p.inline if kind == "script"]
     js = sum(gz(s.read_bytes()) for s in scripts) + sum(gz(c.encode("utf-8")) for c in set(inline_js))
-    if markup > BUDGET_MARKUP:
-        fail(path, 1, f"HTML, CSS and SVG {markup:,} bytes over the {BUDGET_MARKUP:,} byte budget")
+    markup_budget = BUDGET_MARKUP if is_index else BUDGET_MARKUP_OTHER
+    if markup > markup_budget:
+        fail(path, 1, f"HTML, CSS and SVG {markup:,} bytes over the {markup_budget:,} byte budget")
     if fonts > BUDGET_FONTS:
         fail(path, 1, f"fonts {fonts:,} bytes over the {BUDGET_FONTS:,} byte budget")
     non_js_budget = BUDGET_NON_JS if is_index else BUDGET_NON_JS_OTHER

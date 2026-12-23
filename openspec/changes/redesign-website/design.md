@@ -160,7 +160,8 @@ Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contai
 | Meeting summaries, decisions, suggested action items and export of one meeting | |
 | Telling the speakers of a call apart, with names you type (since 0.1.0) | |
 | Changing text by voice in a note or another app, a style for each kind of writing, a language for each app, and a meeting at the notch (since 0.1.0) | |
-| Chapters in a meeting (since 0.1.0; the page does not mention them yet) | |
+| Marking a moment in a meeting (since 0.1.0) | |
+| Chapters in a meeting, the live captions card and, off until turned on, short titles for dictations (since 0.1.0; the page does not mention them yet) | |
 
 The second column carries one label, "Coming next", where it is shown. `next` in `site.ts` has one switch per feature and `Soon.astro` draws the label, so shipping one is a one-word change that `site-check` enforces. "Who said it" lost its label with 0.1.0: Halo numbers the voices and you type the names, so the text says that.
 
