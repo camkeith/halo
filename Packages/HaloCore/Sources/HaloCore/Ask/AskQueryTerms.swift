@@ -115,7 +115,9 @@ public enum AskQueryTerms {
                 || snapshot == nil && (!time.dates.isEmpty || namesUnreadTime(time.words)))
         if phrases.isEmpty, snapshot == nil, asksOnlyForATime(time, now: now, calendar: calendar) {
             words = []
-            range = saysMore(time) || asksAhead(time) ? nil : wholeTime(time.dates, now: now, calendar: calendar)
+            range =
+                saysMore(time) || asksAhead(time, now: now)
+                ? nil : wholeTime(time.dates, now: now, calendar: calendar)
             everyDate = range == nil
             // Nothing to search for and no time to read: the newest of everything.
             if everyDate { range = DateInterval(start: beginning, end: tomorrow(now: now, calendar: calendar)) }
@@ -318,6 +320,8 @@ public enum AskQueryTerms {
     private static let planWords: Set<String> = ["plan", "planned", "planning", "plans", "due"]
     private static let comingWords: Set<String> = ["must", "shall", "should", "will"]
     private static let pastWords: Set<String> = ["did", "was", "were", "had", "said", "since"]
+    /// First in a question they ask about now or later: "is Jon free on Friday".
+    private static let presentWords: Set<String> = ["am", "are", "can", "do", "does", "is"]
     private static let ownerWords: Set<String> = ["i", "im", "ive", "my", "our", "we", "weve"]
     private static let newsWords: Set<String> = [
         "happened", "happening", "highlights", "new", "overview", "update", "updates",
@@ -405,36 +409,101 @@ public enum AskQueryTerms {
         ).split(separator: " ").map(String.init)
     }
 
-    /// Whether the time beside a topic may be, or end at, a day still to come. A weekday, and a date without its year, is
-    /// read as the latest one, but what is due by Friday, or meant for it, was noted before that Friday.
+    /// Whether the time beside a topic may hold a day still to come, wherever that day stands in it. A weekday, and a
+    /// date without its year, is read as the latest one, but what is due by Friday, meant for it or true from it on may
+    /// have been noted before that Friday, or since.
     private static func isUncertain(_ time: Time, now: Date, calendar: Calendar) -> Bool {
         let (words, dates) = (time.words, time.dates)
         guard let first = dates.first, let last = dates.last else { return false }
-        if asksAhead(time)
+        if asksAhead(time, now: now)
             || dates.contains(where: { $0.isBare && ["for", "due"].contains(words[..<$0.place.lowerBound].last) })
         {
             return true
         }
-        guard [.through, .before].contains(last.reach) || first.reach == .start,
-            // Nothing is older than a day still to come.
-            words[..<last.place.lowerBound].suffix(2) != ["older", "than"]
-        else { return false }
-        switch last.name {
-        case .weekday: return true
-        case .withoutYear:
-            // The last one or the next one, whichever is nearer.
-            guard let next = calendar.date(byAdding: .year, value: 1, to: last.range.start) else { return true }
-            return next.timeIntervalSince(now) < now.timeIntervalSince(last.range.start)
-        case .withYear, .other: return false
+        func mayBeTheNext(_ date: FoundDate) -> Bool {
+            switch date.name {
+            case .weekday: return true
+            case .withoutYear:
+                // The last one or the next one, whichever is nearer.
+                guard let next = calendar.date(byAdding: .year, value: 1, to: date.range.start) else { return true }
+                return next.timeIntervalSince(now) < now.timeIntervalSince(date.range.start)
+            case .withYear, .other: return false
+            }
         }
+        let isPast = words.contains(where: pastWords.contains)
+        let before = words[..<last.place.lowerBound]
+        // "This week" and "this month" are not over. "Today" ends now.
+        func isUnfinished(_ date: FoundDate) -> Bool {
+            words[date.place].first == "this" && ["week", "month"].contains(words[date.place].last)
+        }
+        if dates.count == 1, last.reach == .itself {
+            // A lone day is read as it stands, unless the question asks for what is ahead: "is Jon free on Friday",
+            // "is it done by the call on Friday", "what is due this week".
+            return isUnfinished(last) && asksForWhatIsToCome(words)
+                || last.name == .weekday && !isPast && before.last != "from"
+                    && (asksInThePresent(words) || before.contains("by"))
+        }
+        // Nothing has happened since a day still to come, or is older or newer than it.
+        if last.reach == .onward && isSince(before)
+            || before.last == "than" && ["older", "newer", "recent"].contains(before.dropLast().last)
+        {
+            return false
+        }
+        if asksForWhatIsToCome(words) { return true }
+        if dates.count > 1 {
+            // "Friday or today": each of them can be the day. A span runs from one to the other.
+            let isPair = first.reach == .itself && last.reach == .itself
+            if isPair && mayBeTheNext(first)
+                // "From December 5, 2026 to December 12, 2026".
+                || dates.contains(where: { $0.range.end > tomorrow(now: now, calendar: calendar) })
+                // "From Friday until the end of this week". "What did we say last week and this week" is there already.
+                || last.reach != .before && (isPair ? dates : [last]).contains(where: isUnfinished)
+                    && (!isPast || mayBeTheNext(first))
+            {
+                return true
+            }
+        }
+        return mayBeTheNext(last)
     }
 
-    /// Whether the question asks for what is still to do or to come, at a date that may be the next one of its name.
-    private static func asksAhead(_ time: Time) -> Bool {
+    /// Whether the question asks for what is still to do or to come, at a date that may be the next one of its name, or
+    /// for what follows a time that is not over.
+    private static func asksAhead(_ time: Time, now: Date) -> Bool {
         let words = time.words
-        return time.dates.contains(where: \.isBare) && !words.contains(where: pastWords.contains)
+        if let last = time.dates.last, last.reach == .onward, last.range.end > now {
+            let (before, after) = (words[..<last.place.lowerBound], words[last.place.upperBound...])
+            // Nothing was written after today. "What did Jon say after lunch today" is still today.
+            if !isSince(before), !holdsEvent(before: before, after: after) || !words.contains(where: pastWords.contains) {
+                return true
+            }
+        }
+        return time.dates.contains(where: \.isBare) && asksForWhatIsToCome(words)
+    }
+
+    private static func asksForWhatIsToCome(_ words: [String]) -> Bool {
+        !words.contains(where: pastWords.contains)
             && (looksAhead(words) || words.contains(where: comingWords.contains)
                 || zip(words, words.dropFirst()).contains { $0 == "left" && $1 == "to" })
+    }
+
+    /// "Does Jon come on Friday", "when is the call on Friday". "Can you" and "do you" ask Halo.
+    private static func asksInThePresent(_ words: [String]) -> Bool {
+        let verb = words.first == "when" ? words.dropFirst() : words[...]
+        return verb.first.map(presentWords.contains) ?? false && verb.dropFirst().first != "you"
+    }
+
+    /// Whether "since" opens the time before a date: "since Monday", "since we met on Monday".
+    private static func isSince(_ before: ArraySlice<String>) -> Bool {
+        before.last { boundWords.contains($0) || $0 == "from" } == "since"
+    }
+
+    /// Whether an event, or a part of the day, stands beside the date that opens a time: "after lunch today", "after
+    /// today's call".
+    private static func holdsEvent(before: ArraySlice<String>, after: ArraySlice<String>) -> Bool {
+        let bound = before.lastIndex(where: boundWords.contains) ?? before.endIndex
+        let next = after.first ?? ""
+        return !before[bound...].allSatisfy(leadWords.contains)
+            || !(next.isEmpty || next == "on" || closingWords.contains(next) || onwardWords.contains(next))
     }
 
     /// What is still ahead may have been written on any day: "the plan for today", "what do I have to finish".
@@ -563,7 +632,7 @@ public enum AskQueryTerms {
         let looksAhead = looksAhead(words)
         guard dates.isEmpty else {
             let end = wholeTime(dates, now: now, calendar: calendar)?.end ?? .distantFuture
-            return !(looksAhead && end > now) && !asksAhead(time)
+            return !(looksAhead && end > now) && !asksAhead(time, now: now)
                 && !dates.contains { $0.name != .other && words[..<$0.place.lowerBound].last == "for" }
         }
         if words.contains("lately") || words.contains("recently") || hasPair(["these"], "days") { return true }
@@ -597,7 +666,8 @@ public enum AskQueryTerms {
         switch lead.last {
         case "since", "after": return .onward
         case "from" where comparison == "starting": return .onward
-        case "before": return upToIt
+        // "Since before last week" runs on to now, from a day that it does not name.
+        case "before": return comparison == "since" ? .unclear : upToIt
         case "between": return .start
         case "not", "except": return .unclear
         case "to":
@@ -611,10 +681,13 @@ public enum AskQueryTerms {
         }
         guard following == .itself else { return following }
         let own = before.suffix(from: before.lastIndex(where: isDate).map { $0 + 1 } ?? before.startIndex)
-        switch own.last(where: boundWords.contains) {
-        case nil: return .itself
+        guard let bound = own.lastIndex(where: boundWords.contains) else { return .itself }
         // An event stands between the word and the day.
+        switch own[bound] {
+        case "before" where own[..<bound].last == "since": return .unclear
         case "before", "until", "till": return .through
+        // "Since Jon is away on Friday" is a reason.
+        case "since" where own[bound...].contains(where: presentWords.union(comingWords).contains): return .unclear
         default: return .onward
         }
     }
@@ -723,9 +796,11 @@ public enum AskQueryTerms {
         "the", "beginning", "start", "middle", "end", "of", "early", "late", "on", "in", "during",
     ]
     private static let wayWords: Set<String> = ["all", "the", "way", "right"]
-    /// Words that may follow a date and say nothing about its day: "before yesterday about the roof".
+    /// Words that may follow a date and say nothing about its day: "before yesterday about the roof". "When" is not one:
+    /// "before yesterday when we met" ends inside the day.
     private static let closingWords: Set<String> = [
-        "about", "and", "but", "by", "did", "for", "from", "or", "regarding", "to", "what", "with",
+        "about", "and", "but", "by", "did", "for", "from", "how", "or", "regarding", "to", "what", "where", "which",
+        "who", "why", "with",
     ]
 
     /// Whether a date between these words is one end of a longer time. "From" a date with no end is still that date.
@@ -788,8 +863,8 @@ public enum AskQueryTerms {
             with: "", options: [.regularExpression, .caseInsensitive])
     }
 
-    /// A time of day beside a date is not searched for: Halo reads the whole day. "Before Monday evening" would lose
-    /// Monday that way, so it stays.
+    /// A time of day beside a date is not searched for: Halo reads the whole day. "Before Monday evening" and "before
+    /// late yesterday" would lose the day that way, so there it stays.
     private static func dropTimesOfDay(_ text: inout String, months: [String: Int]) {
         let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         let part = "(?:\(timesOfDay.sorted().joined(separator: "|")))"
@@ -804,7 +879,7 @@ public enum AskQueryTerms {
                 #"(?<!before |prior to |than )\b(?:(?:at|around|in the) \#(part) (?:on )?|(?:the )?(?:early |late )?\#(part) (?:of|on) )(?=\#(date))"#,
                 ""
             ),
-            (#"\b(?:early|late) (?=(?:on )?(?:last|this|\#(date)))"#, ""),
+            (#"(?<!before |prior to |than )\b(?:early|late) (?=(?:on )?(?:last|this|\#(date)))"#, ""),
         ] {
             text = text.replacingOccurrences(
                 of: pattern, with: with, options: [.regularExpression, .caseInsensitive])

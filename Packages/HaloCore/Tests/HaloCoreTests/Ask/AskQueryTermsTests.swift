@@ -306,7 +306,12 @@ import Testing
             // Right at the date, the day itself is out.
             ("before yesterday", "2026-12-06"), ("before the beginning of last month", "2026-11-01"),
             ("before the start of last week", "2026-11-29"), ("right before yesterday", "2026-12-06"),
-            ("before yesterday and why", "2026-12-06"),
+            ("before yesterday and why", "2026-12-06"), ("before yesterday, who heard it", "2026-12-06"),
+            ("before yesterday, where was it", "2026-12-06"), ("before yesterday, how was it", "2026-12-06"),
+            ("before yesterday, which one was it", "2026-12-06"),
+            // "Late" ends inside the day or the week, and "when" may name an event of it.
+            ("before late yesterday", "2026-12-07"), ("before early last week", "2026-12-06"),
+            ("prior to late last month", "2026-12-01"), ("before yesterday when we met", "2026-12-07"),
         ] as [(String, String)])
     func anEventBesideTheDayKeepsTheDay(time: String, beforeDay: String) {
         let query = parse("what did Jon say about the gutter \(time)")
@@ -338,6 +343,44 @@ import Testing
         "what will Jon do about the gutter on Friday", "what gutter work is left to do on Monday",
         "what did Jon promise about the gutter for Friday", "what did Jon say about the gutter work due on Friday",
         "was the gutter work due Friday finished",
+        // Two days joined to one time, whichever of them may be ahead.
+        "did we say Thursday or Friday for the gutter", "is Jon free for the gutter Thursday or Friday",
+        "can Jon fix the gutter on Thursday or Friday", "is Jon free for the gutter Friday or today",
+        "is the gutter appointment on December 9 or December 10",
+        "is Jon free for the gutter on December 9 and December 10",
+        "is the gutter appointment on December 10 or December 5",
+        "is the gutter appointment on December 5, 2026 or December 10, 2026",
+        "is the gutter appointment on December 10, 2026 or December 5, 2026",
+        // A time that starts at the day.
+        "who does the gutter from Friday on", "who does the gutter starting Friday", "who does the gutter after Friday",
+        "is the gutter shop closed from Friday onwards", "is the gutter shop closed Friday or later",
+        "is the gutter shop closed after the holiday on Friday", "who does the gutter after December 10",
+        "what did Jon say about the gutter after Friday",
+        // A time after a day, a week or a month that is not over.
+        "what is left to do on the gutter after this week", "what gutter work is planned after today",
+        "who does the gutter after today", "who does the gutter from today on", "who does the gutter starting this week",
+        "is Jon back for the gutter after this month", "what gutter work is there after today's call",
+        "what did Jon promise about the gutter after today", "what did Jon say about the gutter after this week",
+        // What is to come after a day that is over, or between two of them.
+        "what gutter work is planned after December 1, 2026", "which gutter invoices are due after December 1, 2026",
+        "who will do the gutter after December 1, 2026", "what should Jon do about the gutter after last week",
+        "what is left to do on the gutter after yesterday",
+        "what gutter work is due between December 1, 2026 and December 5, 2026",
+        // A span whose end is not over.
+        "who does the gutter from Friday until the end of this week",
+        "what did Jon say about the gutter from Friday to the end of this week",
+        "what did Jon say about the gutter between Friday and the end of this week",
+        "what gutter work is there from yesterday until the end of this week",
+        "is Jon free for the gutter today or this week",
+        "who does the gutter from December 1, 2026 to December 20, 2026",
+        "who does the gutter after December 1, 2026 and before December 20, 2026",
+        // It runs on to now without saying from when, and "since" can also give a reason.
+        "has the gutter leaked since before last week", "has the gutter leaked since before lunch yesterday",
+        "since Jon is away Friday who does the gutter", "since Jon is away after Friday who does the gutter",
+        // One day, in a question about what is ahead.
+        "does Jon come for the gutter on Friday", "when does Jon come for the gutter on Friday",
+        "is the gutter done by the meeting on Friday", "what gutter work is needed by the meeting on Friday",
+        "what gutter work is due this week", "what should Jon do about the gutter this month",
         // "1:1" looks like more of the date, as in "Monday 12/7".
         "what did Jon say about the gutter before yesterday's 1:1 with Cameron",
     ])
@@ -364,6 +407,37 @@ import Testing
         #expect(query.terms.map(\.text) == topic, "\(question)")
     }
 
+    /// What is certainly past stays a range beside the shapes above: "since" and "newer than", an end today, and what
+    /// was said after an event of today. A lone day is read as it stands.
+    @Test(
+        arguments: [
+            ("the gutter since today", "2026-12-07", "2026-12-08"), ("the gutter since this week", "2026-12-06", "2026-12-08"),
+            ("is the gutter dry since Friday", "2026-12-04", "2026-12-08"),
+            ("is the gutter dry since we met on Friday", "2026-12-04", "2026-12-08"),
+            ("dictations about the gutter newer than Friday", "2026-12-04", "2026-12-08"),
+            ("dictations about the gutter more recent than Friday", "2026-12-04", "2026-12-08"),
+            ("what did Jon say about the gutter after today's call", "2026-12-07", "2026-12-08"),
+            ("what did Jon say about the gutter after lunch today", "2026-12-07", "2026-12-08"),
+            ("the gutter from Friday until today", "2026-12-04", "2026-12-08"),
+            ("the gutter between Friday and now", "2026-12-04", "2026-12-08"),
+            ("the gutter yesterday or today", "2026-12-06", "2026-12-08"),
+            ("what did Jon say about the gutter last week and this week", "2026-11-29", "2026-12-08"),
+            ("what did Jon say about the gutter from last week until this week", "2026-11-29", "2026-12-08"),
+            ("the gutter after December 1, 2026", "2026-12-01", "2026-12-08"),
+            ("the gutter after yesterday", "2026-12-06", "2026-12-08"),
+            ("is there a note about the gutter from Friday", "2026-12-04", "2026-12-05"),
+            ("can you show what was written about the gutter on Friday", "2026-12-04", "2026-12-05"),
+            ("what did Jon say about the gutter by the door on Friday", "2026-12-04", "2026-12-05"),
+            ("what did Jon say we should do about the gutter this week", "2026-12-06", "2026-12-08"),
+            ("is the gutter dry this week", "2026-12-06", "2026-12-08"),
+            ("what gutter work is due today", "2026-12-07", "2026-12-08"),
+        ] as [(String, String, String)])
+    func aTimeBesideWhatIsAheadKeepsItsDays(question: String, afterDay: String, beforeDay: String) {
+        let query = parse(question)
+        #expect(query.afterDay == afterDay && query.beforeDay == beforeDay, "\(question)")
+        #expect(!query.searchesEveryDate && query.terms.contains { $0.text == "gutter" }, "\(question)")
+    }
+
     /// The same end in a question with nothing else to search for: what is still to do is not in the weeks before.
     @Test func whatIsLeftToDoByAWeekdayIsNotReadBeforeIt() {
         for question in [
@@ -381,6 +455,13 @@ import Testing
             let query = parse(question)
             #expect(query.dateOnly && query.searchesEveryDate && query.beforeDay == "2026-12-08", "\(question)")
         }
+        // The same after a day or a week that is not over. What was done after an event of today is there already.
+        for question in ["what should I do after today", "what do we do after this week"] {
+            let query = parse(question)
+            #expect(query.dateOnly && query.searchesEveryDate && query.beforeDay == "2026-12-08", "\(question)")
+        }
+        #expect(parse("what is left to do after this week").searchesEveryDate)
+        #expect(parse("what did I do after work today").afterDay == "2026-12-07")
         #expect(parse("what is the plan for Friday").searchesEveryDate)
         #expect(parse("what did Jon say about the plan on Friday").afterDay == "2026-12-04")
         #expect(parse("who left the gutter open on Friday").afterDay == "2026-12-04")

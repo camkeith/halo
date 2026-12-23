@@ -464,6 +464,40 @@ import Testing
         }
     }
 
+    /// A day still to come is not read as the last one of its name, wherever it stands in the time. Each older match lies
+    /// in the days that such a reading searches, so it would be shown in place of the answer. Now is Monday, December 7.
+    @Test(arguments: [false, true]) func aDayStillToComeIsNotReadAsTheLastOne(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let lastYear = try #require(calendar.date(byAdding: .year, value: -1, to: try at(12, 9)))
+        let (old, answer) = ("The gutter leaks again.", "Jon does the gutter on Friday, December 11, at nine.")
+        let concepts = ConceptEmbedder(concepts: [["gutter"]])
+        for (question, oldDay, day) in [
+            ("did we say Thursday or Friday for the gutter", try at(12, 3), try at(12, 7)),
+            ("is the gutter appointment on December 9 or December 10", lastYear, try at(12, 7)),
+            ("who does the gutter from Friday on", try at(12, 6), try at(12, 2)),
+            ("who does the gutter from Friday until the end of this week", try at(12, 6), try at(12, 2)),
+            ("what is left to do on the gutter after this week", try at(12, 6), try at(12, 2)),
+            ("what gutter work is planned after December 1, 2026", try at(12, 6), try at(11, 30)),
+            ("has the gutter leaked since before last week", try at(11, 2), try at(12, 7)),
+            ("does Jon come for the gutter on Friday", try at(12, 4), try at(12, 7)),
+            ("what gutter work is due this week", try at(12, 6), try at(12, 2)),
+        ] as [(String, Date, Date)] {
+            let ids = [
+                try await fixture.store.insertDictation(
+                    rawText: old, cleanedText: nil, bundleID: nil, createdAt: oldDay),
+                try await fixture.store.insertDictation(
+                    rawText: answer, cleanedText: nil, bundleID: nil, createdAt: day),
+            ]
+            if byMeaning { try await concepts.index(fixture.store) }
+            let result = try await AskRetriever(store: fixture.store, embedder: byMeaning ? concepts : nil).retrieve(
+                question, scope: dictations, now: try at(12, 7), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == [old, answer], "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
+            for id in ids { try await fixture.store.deleteDictation(id: id) }
+        }
+    }
+
     /// Halo cannot tell a wrong date from a right one. When the asked days hold the word, the answer comes from them and
     /// the line names them, so the owner sees where Halo looked. Another day's words never pass for theirs.
     @Test(arguments: [false, true]) func aWrongDateThatHoldsTheWordStaysOnThatDate(byMeaning: Bool) async throws {
