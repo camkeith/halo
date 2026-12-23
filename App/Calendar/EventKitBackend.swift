@@ -334,20 +334,37 @@ extension EventKitBackend: CalendarWriteBackend {
 }
 
 #if DEBUG
-    /// The check of EventKit itself (add-calendar-editing 1.1). It runs only when exactly one writable calendar is
-    /// named "Halo Sync Test", writes only there, removes what it made and reports codes, counts and booleans.
+    /// The check of EventKit itself (add-calendar-editing 1.1): what the raw calls do. `CalendarWriteProbe` runs it and
+    /// then Halo's own writes. Both write only to the one writable calendar named "Halo Sync Test".
     extension EventKitBackend {
         static let probeCalendarTitle = "Halo Sync Test"
 
-        func writeProbe(now: Date = Date()) -> [String: String] {
-            let matches = store.calendars(for: .event).filter {
+        /// The throwaway calendars. The probe runs only when there is exactly one.
+        func probeCalendarIDs() -> [String] {
+            store.calendars(for: .event).filter {
                 $0.title == Self.probeCalendarTitle && $0.allowsContentModifications
+            }.map(\.calendarIdentifier)
+        }
+
+        /// Removes every event the probe made from tomorrow on, also after an error, and returns how many are left.
+        func removeProbeEvents(from calendarID: String, now: Date = Date()) -> Int {
+            guard let calendar = store.calendar(withIdentifier: calendarID) else { return 0 }
+            func left() -> [EKEvent] {
+                let predicate = store.predicateForEvents(
+                    withStart: now, end: now.addingTimeInterval(120 * 86_400), calendars: [calendar])
+                return store.events(matching: predicate).filter {
+                    $0.title?.hasPrefix(CalendarWriteProbe.title) == true
+                }
             }
-            guard matches.count == 1, let target = matches.first else {
-                return ["refused": "writableCalendarsNamedHaloSyncTest=\(matches.count)"]
+            for event in left() where event.refresh() {
+                try? store.remove(event, span: .futureEvents, commit: true)
             }
+            return left().count
+        }
+
+        func writeProbe(in calendarID: String, now: Date = Date()) -> [String: String] {
+            guard let target = store.calendar(withIdentifier: calendarID) else { return ["error": "calendarGone"] }
             var report: [String: String] = [:]
-            var made: [EKEvent] = []
             let calendar = Calendar.current
             let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
             func day(_ offset: Int, hour: Int = 0) -> Date {
@@ -357,7 +374,7 @@ extension EventKitBackend: CalendarWriteBackend {
             func make(_ start: Date, _ end: Date, allDay: Bool = false, daily: Int? = nil) throws -> EKEvent {
                 let event = EKEvent(eventStore: store)
                 event.calendar = target
-                event.title = "Halo probe"
+                event.title = CalendarWriteProbe.title
                 event.isAllDay = allDay
                 event.startDate = start
                 event.endDate = end
@@ -367,7 +384,6 @@ extension EventKitBackend: CalendarWriteBackend {
                             recurrenceWith: .daily, interval: 1, end: EKRecurrenceEnd(occurrenceCount: daily)))
                 }
                 try store.save(event, span: .thisEvent, commit: true)
-                made.append(event)
                 return event
             }
             /// The occurrences of one series, oldest first.
@@ -422,7 +438,6 @@ extension EventKitBackend: CalendarWriteBackend {
                         let fourth = events[3]
                         fourth.location = "Halo probe split"
                         try store.save(fourth, span: .futureEvents, commit: true)
-                        made.append(fourth)
                         report["c.splitKeepsItemID"] = "\(fourth.calendarItemIdentifier == seriesID)"
                         report["c.splitKeepsExternalID"] = "\(fourth.calendarItemExternalIdentifier == externalID)"
                     }
@@ -432,72 +447,7 @@ extension EventKitBackend: CalendarWriteBackend {
             } catch {
                 report["error"] = "\((error as NSError).code)"
             }
-            // (h) Halo's own create, change and Undo. A field EventKit reads back differently from what was saved
-            // would make the compare before Undo refuse with "changed in another app" (D7).
-            for (name, draft) in probeDrafts(calendarID: target.calendarIdentifier, day: day) {
-                do {
-                    let record = try create(draft)
-                    if let event = (record as? EventKitRecord)?.event { made.append(event) }
-                    let saved = readBack(record)
-                    report["h.\(name).readsBackDifferently"] = Self.differing(draft, saved)
-                    var moved = saved
-                    moved.title = "Halo probe changed"
-                    moved.start = calendar.date(byAdding: .day, value: 1, to: saved.start) ?? saved.start
-                    moved.end = calendar.date(byAdding: .day, value: 1, to: saved.end) ?? saved.end
-                    let change = CalendarEventChange(from: saved, to: moved)
-                    let span: CalendarSpan = draft.recurrence == nil ? .this : .future
-                    try apply(change, to: record, span: span)
-                    report["h.\(name).changeReadsBackDifferently"] = Self.differing(moved, readBack(record))
-                    try apply(change.inverse, to: record, span: span)
-                    report["h.\(name).undoLeavesDifferent"] = Self.differing(saved, readBack(record))
-                } catch {
-                    report["h.\(name).error"] = error.reason.rawValue
-                }
-            }
-            var removeFailures = 0
-            for event in made.reversed() where event.refresh() {
-                do {
-                    try store.remove(event, span: .futureEvents, commit: true)
-                } catch {
-                    removeFailures += 1
-                }
-            }
-            report["cleanup.removeFailures"] = "\(removeFailures)"
             return report
-        }
-
-        /// One draft of each kind the editor makes, with dates as they are stored.
-        private func probeDrafts(calendarID: String, day: (Int, Int) -> Date) -> [(String, CalendarEventDraft)] {
-            func draft(_ start: Date, _ end: Date, allDay: Bool = false, zone: TimeZone? = nil) -> CalendarEventDraft {
-                CalendarEventDraft(
-                    title: "Halo probe", calendarID: calendarID, start: start, end: end, isAllDay: allDay,
-                    timeZone: zone, location: "Halo probe", url: URL(string: "https://example.com/halo"),
-                    notes: "Halo probe", alerts: [.relative(allDay ? -54_000 : -900)])
-            }
-            var weekly = draft(day(48, 9), day(48, 10), zone: .current)
-            weekly.recurrence = CalendarRepeatChoice.weekly.recurrence(end: .afterCount(3))
-            return [
-                ("timed", draft(day(40, 9), day(40, 10), zone: .current)),
-                ("floating", draft(day(41, 9), day(41, 10))),
-                ("allDay", draft(day(42, 0), day(43, 0), allDay: true)),
-                ("twoDays", draft(day(44, 0), day(46, 0), allDay: true)),
-                ("weekly", weekly),
-            ]
-        }
-
-        private func readBack(_ record: any CalendarEventRecord) -> CalendarEventDraft {
-            _ = record.refresh()
-            let now = CalendarEventMapper.occurrence(
-                record.fields, calendar: nil, participants: nil, notes: nil, fetchZone: .current)
-            let detail = CalendarEventMapper.detail(
-                key: now.key, participants: nil, notes: record.notes(), alarms: record.alarms())
-            return CalendarEventDraft(occurrence: now, detail: detail)
-        }
-
-        /// Field names only, never a value.
-        private static func differing(_ from: CalendarEventDraft, _ to: CalendarEventDraft) -> String {
-            let fields = CalendarEventChange(from: from, to: to).changedFields.map(\.rawValue).sorted()
-            return fields.isEmpty ? "none" : fields.joined(separator: ",")
         }
     }
 #endif
