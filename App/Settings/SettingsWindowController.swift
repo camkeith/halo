@@ -89,6 +89,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        /// The language models someone added, and the sheet that adds one (add-model-browser D7); nil in a test host.
+        var addedModels: AddedModels? = nil
+        var addModel: AddModelSession? = nil
         /// The index for search by meaning (add-context-retrieval D8).
         var semanticLibrary: SemanticLibrary? = nil
         var onboardingInstalls: OnboardingInstalls? = nil
@@ -925,11 +928,19 @@ private struct ModelsHost: View {
                 return input
             },
             languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
-            selectedLanguageModel: live.selectedLanguageModel
+            selectedLanguageModel: live.selectedLanguageModel,
+            addedModels: sources.addedModels.flatMap { added in
+                sources.addModel.map {
+                    AddedModelsPane.live(added, $0, offline: sources.network?.isOffline ?? false)
+                }
+            }
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
-        .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+        .onDisappear {
+            sources.languageModels?.setModelsPaneVisible(false)
+            sources.addModel?.close()
+        }
         .task {
             while !Task.isCancelled {
                 await sources.semanticLibrary?.refresh()
@@ -1134,6 +1145,7 @@ struct PrivacyHost: View {
                     let coordinator = sources.coordinator
                     let installs = sources.onboardingInstalls
                     let llm = sources.languageModels
+                    let added = sources.addedModels
                     let languageSpecs = llm?.specs ?? []
                     for spec in languageSpecs { llm?.removing(spec.id) }
                     Task {
@@ -1141,6 +1153,7 @@ struct PrivacyHost: View {
                         await SettingsWindowController.removeModels(
                             ModelRegistry.all.map(\.id), using: installs, coordinator: coordinator)
                         for spec in languageSpecs { await coordinator?.remove(spec.id) }
+                        await added?.removeAll()
                     }
                 },
                 resetSettings: { sources.resetSettings() },
@@ -1234,9 +1247,9 @@ struct AboutHost: View {
     var body: some View {
         AboutSettingsView(
             state: AboutPaneBuilder.current(
-                languageModels: sources.languageModels.map { llm in
+                languageModels: (sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
-                } ?? []),
+                } ?? []) + (sources.addedModels?.installedSpecs ?? [])),
             actions: actions, acknowledgementsRequest: live?.acknowledgementsRequest ?? 0)
     }
 

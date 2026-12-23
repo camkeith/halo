@@ -125,4 +125,4 @@ Build HaloML only through Xcode: `make build` (then `make smoke` on that product
 ## Planned
 
 - (planned) Warm-child Core ML compile and cache watching (add-speech-service design.md open question 3).
-- (planned) Tool calls in the contract (with their consumers); owner-added models and stages A to D for them (`add-model-browser`); constrained decoding (`upgrade-toolchain-xcode-27`).
+- (planned) Tool calls in the contract (with their consumers); a request that carries an added model, the quick check without tools and the check that ends when a model can never fit (`add-model-browser` tasks 1.6, 1.9, 1.11, 1.12); constrained decoding (`upgrade-toolchain-xcode-27`).

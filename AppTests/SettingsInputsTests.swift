@@ -94,6 +94,10 @@ import Testing
         #expect(s1.detail.hasPrefix("Apache-2.0 with an additional naming term. S1-mini by Superwhisper"))
         #expect(
             AboutPaneBuilder.creditDetail(license: "MIT", attribution: "Model by someone.") == "MIT. Model by someone.")
+        // An added model's attribution names only its publisher, whose name may hold a license's letters.
+        let published = "Published by mit-han-lab on Hugging Face."
+        #expect(AboutPaneBuilder.creditDetail(license: "mit", attribution: published) == "mit. \(published)")
+        #expect(AboutPaneBuilder.creditDetail(license: "", attribution: published) == published)
     }
 
     // MARK: Status copy

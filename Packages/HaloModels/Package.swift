@@ -27,6 +27,7 @@ let package = Package(
                 "HaloCore",
                 .product(name: "HuggingFace", package: "swift-huggingface"),
             ],
+            exclude: ["Fixtures"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]

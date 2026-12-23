@@ -1,0 +1,64 @@
+{
+  "id": "mlx-community/Qwen3-4B-4bit",
+  "private": false,
+  "gated": false,
+  "sha": "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25",
+  "cardData": {
+    "license": "apache-2.0",
+    "license_link": "https://huggingface.co/Qwen/Qwen3-4B/blob/main/LICENSE"
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "size": 1570
+    },
+    {
+      "rfilename": "README.md",
+      "size": 857
+    },
+    {
+      "rfilename": "added_tokens.json",
+      "size": 707
+    },
+    {
+      "rfilename": "config.json",
+      "size": 937
+    },
+    {
+      "rfilename": "merges.txt",
+      "size": 1671853
+    },
+    {
+      "rfilename": "model.safetensors",
+      "size": 2263022529,
+      "lfs": {
+        "sha256": "e240c0bdc0ebb0681bf0da0f98d9719fd6ebe269a3633f81542c13e81345651d",
+        "size": 2263022529
+      }
+    },
+    {
+      "rfilename": "model.safetensors.index.json",
+      "size": 63924
+    },
+    {
+      "rfilename": "special_tokens_map.json",
+      "size": 613
+    },
+    {
+      "rfilename": "tokenizer.json",
+      "size": 11422654,
+      "lfs": {
+        "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "size": 11422654
+      }
+    },
+    {
+      "rfilename": "tokenizer_config.json",
+      "size": 9706
+    },
+    {
+      "rfilename": "vocab.json",
+      "size": 2776833
+    }
+  ]
+}
