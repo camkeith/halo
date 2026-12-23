@@ -64,7 +64,7 @@ const WRITE = 600; // ms the streak runs
 const DIAL = [
   ['mic', 'Start dictation', 'Fn'],
   ['insert', 'Paste into Mail', '⌃⌘V Option: as spoken'],
-  ['copy', 'Copy last dictation', '⌃⌘C'],
+  ['copy', 'Copy last dictation', '⌃⌘C Option: as spoken'],
   ['record', 'Record meeting', '⌥⌘R'],
   ['stack', 'recent', ''],
   ['level', 'Microphone: MacBook Pro Microphone', ''],
