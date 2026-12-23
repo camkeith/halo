@@ -100,6 +100,98 @@ import Testing
         #expect(!state.renameEnabled)
     }
 
+    // MARK: Marks (add-notch-meetings D14)
+
+    private func shape(_ state: MeetingViewState) -> [String] {
+        state.items.map { item in
+            switch item {
+            case .row(let row): row.id
+            case .gap(let gap): gap.text
+            case .mark(let mark): mark.text
+            }
+        }
+    }
+
+    /// `m1` 2 to 6 s, `o1` 8 to 12 s, `o2` 12 to 20 s, with one mark at `milliseconds`.
+    private func marked(_ milliseconds: Int..., gaps: [MeetingGapInput] = []) -> MeetingViewState {
+        func line(_ id: String, _ speaker: MeetingSpeaker, _ start: Int, _ end: Int) -> MeetingSegmentInput {
+            MeetingSegmentInput(
+                id: id, speaker: speaker, startMilliseconds: start, endMilliseconds: end, text: id, isFinal: true)
+        }
+        return .make(
+            input(
+                segments: [
+                    line("m1", .me, 2_000, 6_000), line("o1", .others, 8_000, 12_000),
+                    line("o2", .others, 12_000, 20_000),
+                ], gaps: gaps
+            ) { input in
+                input.marks = milliseconds.map { MeetingMarkInput(id: "mark-\($0)", milliseconds: $0) }
+            })
+    }
+
+    /// A mark stands before the words being said at the press: inside a segment before that segment, between two
+    /// before the next, before the first at the top, and after the last at the end.
+    @Test func aMarkStandsBeforeTheWordsBeingSaidThen() {
+        #expect(shape(marked(3_000)) == ["Marked 0:03", "m1", "o1", "o2"])
+        #expect(shape(marked(0)) == ["Marked 0:00", "m1", "o1", "o2"])
+        #expect(shape(marked(7_000)) == ["m1", "Marked 0:07", "o1", "o2"])
+        // The end of a segment is not in it.
+        #expect(shape(marked(12_000)) == ["m1", "o1", "Marked 0:12", "o2"])
+        #expect(shape(marked(11_999)) == ["m1", "Marked 0:11", "o1", "o2"])
+        #expect(shape(marked(20_000)) == ["m1", "o1", "o2", "Marked 0:20"])
+        #expect(shape(marked(3_723_000)).last == "Marked 1:02:03")
+        // Several keep their order wherever they fall, whatever order they were read in.
+        #expect(
+            shape(marked(30_000, 9_000, 5_000, 8_000))
+                == ["Marked 0:05", "m1", "Marked 0:08", "Marked 0:09", "o1", "o2", "Marked 0:30"])
+        #expect(Set(marked(9_000, 8_000).items.map(\.id)).count == 5)
+    }
+
+    /// A mark ends a turn, as a gap does, so the row after it names its speaker.
+    @Test func theRowAfterAMarkNamesItsSpeaker() {
+        #expect(rows(marked()).map(\.showsSpeaker) == [true, true, false])
+        #expect(rows(marked(13_000)).map(\.showsSpeaker) == [true, true, true])
+    }
+
+    @Test func aMarkKeepsItsPlaceAmongGaps() {
+        let gap = MeetingGapInput(speaker: nil, startMilliseconds: 6_500, endMilliseconds: 7_800, reason: .paused)
+        #expect(shape(marked(6_200, gaps: [gap])) == ["m1", "Marked 0:06", "Paused", "o1", "o2"])
+        #expect(shape(marked(7_900, gaps: [gap])) == ["m1", "Paused", "Marked 0:07", "o1", "o2"])
+    }
+
+    /// While the meeting records, the words being said are not there yet, so the mark is last and the next line lands
+    /// after it. The final transcript cuts the words anew and the mark is before the same words.
+    @Test func aMarkStaysPutWhenTheFinalTranscriptReplacesTheLiveOne() {
+        var segments = [segment("live1", .others, 2, "We decided", final: false)]
+        func state(_ phase: MeetingPhase) -> MeetingViewState {
+            .make(
+                input(phase: phase, segments: segments) {
+                    $0.marks = [MeetingMarkInput(id: "k", milliseconds: 5_000)]
+                })
+        }
+        #expect(shape(state(.recording)) == ["live1", "Marked 0:05"])
+        segments.append(segment("live2", .others, 4, "to ship on Friday", final: false))
+        #expect(shape(state(.recording)) == ["live1", "Marked 0:05", "live2"])
+        segments += [
+            MeetingSegmentInput(
+                id: "final1", speaker: .others, startMilliseconds: 2_000, endMilliseconds: 4_100, text: "We decided",
+                isFinal: true),
+            MeetingSegmentInput(
+                id: "final2", speaker: .others, startMilliseconds: 4_100, endMilliseconds: 6_000,
+                text: "to ship on Friday", isFinal: true),
+        ]
+        #expect(shape(state(.done)) == ["final1", "Marked 0:05", "final2"])
+    }
+
+    /// Marks are not words: with nothing said the page still says so, and VoiceOver's latest caption is a line.
+    @Test func aMarkIsNoCaption() {
+        let empty = MeetingViewState.make(
+            input(phase: .recording) { $0.marks = [MeetingMarkInput(id: "k", milliseconds: 1_000)] })
+        #expect(empty.emptyLine == MeetingViewState.nothingSaid)
+        #expect(empty.latestCaption == nil)
+        #expect(marked(20_000).latestCaption?.contains("o2") == true)
+    }
+
     @Test func gapRowsReadTheirReasonsAndEndATurn() {
         let state = MeetingViewState.make(
             input(

@@ -28,6 +28,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     case captions(MeetingTrack, LiveTranscriptUpdate)
     /// A span of zeros on a track (samples on the recorder's timeline).
     case gap(MeetingGap)
+    /// The Others track holds silence over these samples although the call may have spoken (add-notch-meetings D13):
+    /// its tap missed audio, was being started, or was lost. `gap` leaves out the seconds that were already saved as
+    /// silence before the audio came back; this holds them.
+    case othersMissing(Range<Int>)
     /// The Others source stopped for good (a second stall, or it could not start); the Me track keeps recording.
     case othersUnavailable
     /// The zeros rule fired and the self-probe read only zeros (D3): Meeting audio is not granted.
@@ -102,7 +106,15 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     private final class Input {
         var cutoff: Int?
         var gapReason: MeetingGapReason?
+        /// Where the tap was started or rebuilt, until its next audio.
+        var startedAt: Int?
     }
+
+    /// What a stalled tap can have lost before its rebuild is reported: the watchdog's 3 s, its check once a second and
+    /// the rebuild.
+    private static let stallSamples = Int(TapWatchdog.stallSeconds + 2) * TrackTimeline.sampleRate
+    /// A started tap delivers its first audio within this. One that stays silent for longer is idle: nothing plays.
+    private static let startSamples = 2 * TrackTimeline.sampleRate
 
     /// Smoothed dBFS per track for the bar (the dictation meter's smoothing).
     public private(set) var levels: [MeetingTrack: Double] = [
@@ -126,6 +138,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private var writers: [MeetingTrack: Writer] = [:]
     /// Timeline index from which the Others track is not captured; nil while it is.
     @ObservationIgnored private var othersMissingSince: Int? = 0
+    /// One past the last sample the Others source delivered.
+    @ObservationIgnored private var othersHeard = 0
     @ObservationIgnored private var pausedAt: Int?
     @ObservationIgnored private var mutes: [Mute] = []
     @ObservationIgnored private var activeDictations: Set<UUID> = []
@@ -346,6 +360,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         }
         if let since = othersMissingSince, index - since > TrackTimeline.tolerance {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: index, reason: .othersUnavailable)))
+            reportMissing(from: since, to: index)
         }
         othersMissingSince = nil
         return recording
@@ -354,6 +369,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     private func consumeSystem(_ recording: SystemAudioRecording, after placement: Task<Void, Never>?) {
         let previous = systemTask
         let input = Input()
+        input.startedAt = max(0, timeline.index(at: dependencies.now()))
         systemInput = input
         systemTask = Task { [weak self] in
             await previous?.value
@@ -384,8 +400,12 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         switch event {
         case .rebuilt(let reason):
             input.gapReason = reason == .stalled ? .stall : .rebuild
+            let now = max(0, timeline.index(at: dependencies.now()))
+            reportMissing(from: max(othersHeard, now - Self.stallSamples), to: now)
+            input.startedAt = now
         case .unavailable:
             let cutoff = max(0, timeline.index(at: dependencies.now()))
+            reportMissing(from: max(othersHeard, cutoff - Self.stallSamples), to: cutoff)
             retireSystem(at: cutoff)
             systemRunning = false
             loseOthers(at: cutoff, report: true)
@@ -410,11 +430,35 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
             reason = input.gapReason ?? .rebuild
         }
         input.gapReason = nil
+        if track == .others { noteHeard(chunk, from: input) }
         if let gap = timeline.place(chunk, on: track, reason: reason) { onEvent?(.gap(gap)) }
         let seconds = Double(chunk.samples.count) / Double(TrackTimeline.sampleRate)
         let target = MicrophoneCapture.dBFS(rms: MicrophoneCapture.rms(chunk.samples))
         levels[track] = MicrophoneCapture.smooth(
             previous: levels[track] ?? MicrophoneCapture.floor, target: target, dt: seconds)
+    }
+
+    /// Reports what the Others track missed before `chunk`: since the tap started, or since its last audio when that is
+    /// not saved yet. Older silence is a tap that was idle, because nothing played. Also reports the part of `chunk`
+    /// whose seconds were already saved as silence, because it comes too late.
+    private func noteHeard(_ chunk: TimedChunk, from input: Input) {
+        let start = timeline.index(at: chunk.hostTime)
+        let end = start + chunk.samples.count
+        let position = timeline.position(of: .others)
+        var missingFrom = position
+        if let startedAt = input.startedAt, start - startedAt <= Self.startSamples {
+            missingFrom = max(othersHeard, min(position, startedAt))
+        }
+        input.startedAt = nil
+        reportMissing(from: missingFrom, to: start)
+        reportMissing(from: max(start, othersHeard), to: min(end, position))
+        othersHeard = max(othersHeard, end)
+    }
+
+    /// Shorter breaks are the tap following the audio clock, not lost audio.
+    private func reportMissing(from start: Int, to end: Int) {
+        let shortest = Int(SystemAudioTap.gapSeconds * Double(TrackTimeline.sampleRate))
+        if end - start > shortest { onEvent?(.othersMissing(start..<end)) }
     }
 
     // MARK: Seconds

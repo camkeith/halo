@@ -85,7 +85,8 @@ import Testing
                 LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 4_480, text: "first"),
                 LiveTranscriptSegment(startMilliseconds: 4_480, endMilliseconds: 11_000, text: "second", gated: true),
             ],
-            volatile: "tail", speech: [true, false, true, true])
+            volatile: "tail", speech: [true, false, true, true], transcribed: 0..<11_000,
+            volatileStartMilliseconds: 11_400)
         #expect(try LiveTranscriptUpdate(jsonData: update.jsonData()) == update)
         for outcome in [LiveUpdateOutcome.updated(update), .failed(.sessionNotFound)] {
             #expect(try LiveUpdateOutcome(jsonData: outcome.jsonData()) == outcome)

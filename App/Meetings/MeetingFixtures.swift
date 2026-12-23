@@ -16,6 +16,8 @@
             case speakers
             /// In person, the room told apart, one name long enough to be cut.
             case speakersInRoom
+            /// Marked moments in the final and the live transcript (add-notch-meetings D14).
+            case marks, marksLive
         }
 
         enum Step {
@@ -183,6 +185,15 @@
                 input.title = "Tokyo office check-in"
                 input.language = japanese
                 input.languageSupport = .afterMeeting
+                return input
+            case .marks, .marksLive:
+                let live = page == .marksLive
+                var input = make(
+                    phase: live ? .recording : .done, duration: live ? 91_000 : 2_530_000,
+                    segments: segments(final: !live), gaps: [dictation])
+                input.marks = [
+                    MeetingMarkInput(id: "k1", milliseconds: 45_000), MeetingMarkInput(id: "k2", milliseconds: 90_500),
+                ]
                 return input
             case .echoNote:
                 var input = make(phase: .done, duration: 2_530_000, segments: segments(final: true))

@@ -4,10 +4,10 @@ import Testing
 
 @testable import HaloUI
 
-/// Every meeting notice's text fits its two lines beside its buttons on the bar, so nothing ends in an ellipsis
-/// (add-meeting-capture D15). The row is measured from its parts with the bar's own paddings and spacings. The
-/// reminder that names the comparison of voices (add-meeting-speakers) is longer than the bar's two lines; meeting
-/// notices are toasts (#116), so the bar draws a notice only for a notice center without a presenter.
+/// Every meeting notice's text fits the shared toast card without an ellipsis (add-notch-meetings D10). Each notice,
+/// the call offer included, is a `NoticeCenter.FeatureToast` drawn by `NotificationToast`: a 360 pt card whose
+/// message wraps to at most three lines. The call offer names the app, so the longest name the detector can report
+/// is measured too: it may wrap to two lines, never truncate.
 @MainActor @Suite struct MeetingNoticeFitTests {
     nonisolated static let notices: [MeetingNotice] = [
         .offer(appName: "Zoom"), .offer(appName: "Microsoft Teams"), .offer(appName: "Google Chrome"),
@@ -15,50 +15,53 @@ import Testing
         .stopped(.silence, nobodySpoke: false), .stopped(.silence, nobodySpoke: true),
         .stopped(.sleep, nobodySpoke: false), .stopped(.diskFull, nobodySpoke: false),
         .stopped(.saveFailed, nobodySpoke: false), .othersSilent, .othersUnavailable,
-        .consentReminder(tellsSpeakersApart: false),
+        .consentReminder(tellsSpeakersApart: false), .consentReminder(tellsSpeakersApart: true),
         .recovered(count: 1), .recovered(count: 12), .diskLow(freeBytes: 1_960_000_000), .diskTooLow,
-        .presentingHint(chord: "\u{2325}\u{2318}H"), .presentingHint(chord: nil),
+        .microphoneUnavailable, .presentingHint(chord: "\u{2325}\u{2318}H"), .presentingHint(chord: nil),
     ]
+
+    /// An app name the detector can hand the offer when no known app matches: `CallDetector` falls back to the
+    /// process's `localizedName`, which has no length limit. 40 characters.
+    nonisolated static let longestFallbackName = "Jon's Very Long Conferencing Application"
 
     private func width<Content: View>(_ view: Content) -> CGFloat {
         NSHostingView(rootView: view).fittingSize.width
     }
 
-    /// The width the row leaves the text: the bar less its paddings, the leading mark, the buttons and the
-    /// stack's spacings (mark, text, spacer and each button are siblings).
-    private func textWidth(_ notice: MeetingNotice) -> CGFloat {
-        let spacing = HaloTokens.Spacing.sm
-        let leading =
-            notice.showsRecordingDot
-            ? width(
-                HStack(spacing: HaloTokens.Spacing.xs) {
-                    RecordingDot(token: HaloTokens.Color.goldInk)
-                    Text("Recording").haloTextStyle(HaloTokens.Typography.label).fixedSize()
-                })
-            : width(StatusGlyph(notice.status))
-        let buttons = notice.actions.reduce(CGFloat(0)) { total, action in
-            total + width(Button(action.rawValue) {}.buttonStyle(HaloButtonStyle(.secondary, size: .small)))
-        }
-        let bar = FloatingBarFrame.size(for: .meetingNotice(notice)).width
-        return bar - 2 * HaloTokens.Spacing.xs - 2 * HaloTokens.Spacing.md - leading - buttons
-            - CGFloat(2 + notice.actions.count) * spacing
+    /// The width the card leaves its message: 360 less the card's padding, the spacing before the dismiss button and
+    /// that button itself (`NotificationToast.body`).
+    private var messageWidth: CGFloat {
+        let dismiss = width(
+            Button(action: {}) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 16)
+            }
+            .buttonStyle(HaloButtonStyle(.plain, size: .small)))
+        return 360 - 2 * HaloTokens.Spacing.md - HaloTokens.Spacing.sm - dismiss
     }
 
-    @Test(arguments: notices) func noticeTextFitsTwoLines(_ notice: MeetingNotice) {
-        let available = textWidth(notice)
-        #expect(available > 0)
+    private func lines(_ text: String) -> Double {
+        let available = messageWidth
         let height = NSHostingView(
-            rootView: Text(notice.message)
-                .haloTextStyle(HaloTokens.Typography.label)
+            rootView: Text(verbatim: text)
+                .haloTextStyle(HaloTokens.Typography.headline)
                 .frame(width: available)
                 .fixedSize(horizontal: false, vertical: true)
         ).fittingSize.height
-        #expect(
-            height <= 2 * HaloTokens.Typography.label.lineHeight + 0.5,
-            "\(notice.message) needs \(height) pt at \(available) pt")
+        return Double(height / HaloTokens.Typography.headline.lineHeight)
     }
 
-    @Test(arguments: notices) func noticeFitsTheBarHeight(_ notice: MeetingNotice) {
-        #expect(FloatingBarFrame.size(for: .meetingNotice(notice)).height >= 56)
+    /// `NotificationToast` cuts the message at three lines, so a notice that needs more would end in an ellipsis.
+    @Test(arguments: notices) func noticeTextFitsTheToastCard(_ notice: MeetingNotice) {
+        #expect(messageWidth > 0)
+        let used = lines(notice.message)
+        #expect(used <= 3.01, "\(notice.message) needs \(used) lines at \(messageWidth) pt")
+    }
+
+    @Test func theLongestCallAppNameWrapsAtMostToTwoLines() {
+        for name in ["Microsoft Teams", "Microsoft Edge", "Google Chrome", Self.longestFallbackName] {
+            let used = lines(MeetingNotice.offer(appName: name).message)
+            #expect(used <= 2.01, "\(name) needs \(used) lines at \(messageWidth) pt")
+        }
+        #expect(Self.longestFallbackName.count == 40)
     }
 }

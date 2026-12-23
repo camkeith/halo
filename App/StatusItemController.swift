@@ -51,6 +51,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The call the menu offers to record ("Record Zoom call") while it lasts, and its process.
         var offerAppName: String?
         var offerPID: Int32?
+        /// The live captions card is switched on (add-notch-meetings D13).
+        var captionsOn = false
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14) and `Meeting`.
@@ -93,6 +95,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var meetingPauseTitle: String?
         /// The meeting is paused: the item reads Resume Meeting and only resumes.
         var meetingPaused = false
+        /// The live captions card is switched on, so the item reads Hide Live Captions (add-notch-meetings D13).
+        var captionsOn = false
         /// "Record Zoom call" while a call is offered and no meeting is open; nil hides the item.
         var offerTitle: String? { offerAppName.map { DialCatalog.recordOfferTitle(appName: $0) } }
         /// The offered call the item names, so its click records only that call (add-notch-meetings D9).
@@ -139,6 +143,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         /// The meeting's header, items and capture dot; a dictation's own button state, set after this, wins.
         private mutating func applyMeeting(_ meeting: Meeting) {
+            captionsOn = meeting.captionsOn
             let timer = TimerFormat.meeting(meeting.elapsedMilliseconds / 1_000)
             switch meeting.activity {
             case .recording:
@@ -189,6 +194,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var pauseMeeting: () -> Void = {}
         var resumeMeeting: () -> Void = {}
         var recordOfferedCall: (_ pid: Int32?, _ appName: String) -> Void = { _, _ in }
+        /// Shows or hides the live captions card (add-notch-meetings D13).
+        var showCaptions: (Bool) -> Void = { _ in }
+        /// Marks this moment of the recording (add-notch-meetings D14); a no-op while nothing records.
+        var markMoment: () -> Void = {}
     }
 
     /// The notch's tools the status menu shares with the dial and More (improve-notch-island D21), read when the
@@ -264,6 +273,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let openMeetingItem = NSMenuItem(
             title: DialCatalog.menuTitle(.openMeeting) ?? "Open Meeting", action: #selector(openMeeting(_:)),
             keyEquivalent: "")
+        /// Only while the meeting records: a paused one has no moment to mark (add-notch-meetings D14).
+        let markItem = NSMenuItem(
+            title: DialCatalog.menuTitle(.markMoment) ?? "Mark Moment", action: #selector(markMoment(_:)),
+            keyEquivalent: "")
+        let captionsItem = NSMenuItem(title: "", action: #selector(showCaptions(_:)), keyEquivalent: "")
 
         var actions: Actions?
         /// The notch's tools (D21); nil hides their rows.
@@ -393,6 +407,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// say too (add-notch-meetings D8, D9).
         enum MeetingIntent: Equatable {
             case record, stop, pause, resume, open
+            case captions(show: Bool)
+            case mark
             case offer(pid: Int32?, appName: String)
         }
         /// The two separators around the notch's tools, hidden with them.
@@ -409,7 +425,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             let dictationItems = [
                 dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
                 copyItem, copySpokenItem, teachItem, aiEditItem, offerItem, recordItem, meetingPauseItem,
-                openMeetingItem,
+                openMeetingItem, markItem, captionsItem,
             ]
             let toolItems = [
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
@@ -501,8 +517,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             refreshTools()
         }
 
-        /// The meeting header in Martian Mono from `content`; the record item with its chord, Pause or Resume, Open and
-        /// the offer from `items`, as the open menu drew them.
+        /// The meeting header in Martian Mono from `content`; the record item with its chord, Pause or Resume, Open,
+        /// Mark Moment, the captions and the offer from `items`, as the open menu drew them.
         private func updateMeeting(_ content: Content, items: Content, available: Bool, shortcuts: ShortcutLookup) {
             meetingHeaderItem.isHidden = content.meetingHeader == nil
             if let header = content.meetingHeader {
@@ -520,6 +536,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 items.meetingOpen ? (items.meetingPaused ? MeetingIntent.resume : MeetingIntent.pause) : nil
             openMeetingItem.isHidden = !available || !items.meetingOpen
             openMeetingItem.representedObject = items.meetingOpen ? MeetingIntent.open : nil
+            let marks = items.meetingOpen && !items.meetingPaused
+            markItem.isHidden = !available || !marks
+            markItem.representedObject = marks ? MeetingIntent.mark : nil
+            DictationShortcuts.apply(shortcuts.menuKey(.markMoment), to: markItem)
+            captionsItem.title = DialCatalog.menuTitle(.captions, captionsOn: items.captionsOn) ?? ""
+            captionsItem.isHidden = !available || !items.meetingOpen
+            captionsItem.representedObject =
+                items.meetingOpen ? MeetingIntent.captions(show: !items.captionsOn) : nil
             offerItem.title = items.offerTitle ?? ""
             offerItem.isHidden = !available || items.offerTitle == nil
             offerItem.representedObject = items.offerAppName.map {
@@ -684,6 +708,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func openMeeting(_ item: NSMenuItem) {
             guard item.representedObject as? MeetingIntent == .open else { return }
             actions?.openMeeting()
+        }
+        @objc private func markMoment(_ item: NSMenuItem) {
+            guard item.representedObject as? MeetingIntent == .mark else { return }
+            actions?.markMoment()
+        }
+        @objc private func showCaptions(_ item: NSMenuItem) {
+            guard case .captions(let show)? = item.representedObject as? MeetingIntent else { return }
+            actions?.showCaptions(show)
         }
         @objc private func recordOffer(_ item: NSMenuItem) {
             guard case .offer(let pid, let appName)? = item.representedObject as? MeetingIntent else { return }

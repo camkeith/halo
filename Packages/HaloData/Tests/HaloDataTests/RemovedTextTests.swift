@@ -644,6 +644,7 @@ import Testing
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
           retrieval_revision compares_voices
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
+        meeting_mark: id meeting_id at_ms created_at
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
         meeting_span: id meeting_id track start_ms end_ms reason
@@ -912,6 +913,9 @@ import Testing
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)
         try await store.addSpan(meetingID: meeting, MeetingSpan(track: .me, startMs: 0, endMs: 50, reason: .rebuild))
+        // The meeting is finished, so its mark comes back the way Undo puts one back.
+        #expect(
+            try await store.restoreMeetingMark(MeetingMark(id: "mark", meetingID: meeting, atMs: 20, createdAt: start)))
         let other = try await f.meeting("\(word) secret")
         try await store.replaceSegments(
             meetingID: other, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],

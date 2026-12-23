@@ -57,7 +57,8 @@
             "dial-cue", "dial-quick-ask", "membrane-near", "membrane-close", "membrane-side", "membrane-contrast",
             "command-listening", "meeting-recording", "meeting-paused", "meeting-settled", "meeting-settled-paused",
             "meeting-dictating", "meeting-hover-m0", "meeting-recording-reduced", "meeting-settled-contrast",
-            "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned", "dial-record", "dial-record-offer",
+            "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned", "dial-meeting-captions", "dial-record",
+            "dial-record-offer",
         ]
 
         /// The membrane states' pointer, shape-local (add-notch-membrane M18): 36 pt below the housing centre (c 0.5,
@@ -96,7 +97,7 @@
         /// The chords as the default bindings show them.
         private static let chords = DialInputs.Chords(
             dictationKey: "Fn", pauseDictation: "\u{2303}\u{21E7}Space", pasteLast: "\u{2303}\u{2318}V",
-            copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R")
+            copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R", markMoment: "\u{2325}\u{2318}B")
         static let showControlsChord = "\u{2303}\u{21E7}\u{2318}N"
         static let presentingChord = "\u{2303}\u{21E7}\u{2318}H"
         private static let words = "Let's move the review to Thursday and loop in Jon on the pricing draft."
@@ -324,10 +325,11 @@
                 return meeting(.recording, shape: .meetingSettled, metrics: metrics)
             case "meeting-settled-paused":
                 return meeting(.paused, shape: .meetingSettled, metrics: metrics)
-            case "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned":
+            case "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned", "dial-meeting-captions":
                 // The meeting's own dial (add-notch-meetings D8): Pause first, the mark, dot and timer in the wings.
                 return meetingDial(
-                    paused: name == "dial-meeting-paused", pinned: name == "dial-meeting-pinned", metrics: metrics)
+                    paused: name == "dial-meeting-paused", pinned: name == "dial-meeting-pinned",
+                    captionsOn: name == "dial-meeting-captions", metrics: metrics)
             case "dial-record", "dial-record-offer":
                 // Record Meeting in slot 4 at rest, or the offered call (D9), hovered for its caption.
                 var record = inputs(last: pasteable, frontmost: "Safari")
@@ -361,11 +363,14 @@
 
         /// The meeting dial 12 minutes 4 seconds in, as `IslandHost.content` draws it: the short dial with the meeting's
         /// mark and timer in the wings and the dot, the focus ring on Pause when pinned (D8).
-        private static func meetingDial(paused: Bool, pinned: Bool, metrics: NotchMetrics) -> NotchContentState {
+        private static func meetingDial(
+            paused: Bool, pinned: Bool, captionsOn: Bool, metrics: NotchMetrics
+        ) -> NotchContentState {
             let presence = MeetingPresence(phase: paused ? .paused : .recording, elapsedSeconds: 12 * 60 + 4)
             var dialInputs = inputs(
                 .meeting(paused: paused), last: last(.pasteable(prefix: nil)), showRecent: true, rows: 3)
             dialInputs.record = DialInputs.Record()
+            dialInputs.captionsOn = captionsOn
             let focus = pinned ? PinnedFocus(slots: DialCatalog.slots(for: dialInputs)).position : nil
             var state = dial(
                 dialInputs, metrics: metrics, shape: .capturingDial,

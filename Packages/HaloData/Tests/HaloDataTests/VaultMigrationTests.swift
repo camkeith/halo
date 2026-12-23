@@ -61,6 +61,7 @@ import Testing
             "v47-ask-steps",
             "v49-mcp-servers",
             "v50-item-titles",
+            "v52-meeting-marks",
             "v53-writing-signs",
         ]
         for pass in 1...2 {

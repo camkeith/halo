@@ -94,6 +94,7 @@ import Testing
                 "restoreMeeting", "restoreConversation", "restoreDictations", "restoreNoteVersion",
                 "restorePersonalization", "restorePreviousTranscript", "restoreReplacements", "restoreGraphIdentity",
                 "setAIEditUndone", "restoreItemTitle",
+                "restoreMeetingMark",
             ], .exception(.undoAndPutBack))
         add(
             [
@@ -105,6 +106,7 @@ import Testing
                 "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
                 "linkMeetingCalendar", "branchConversationWithUndo", "removeItemTitle",
+                "addMeetingMark", "removeMeetingMark",
             ], .notYet)
         add(
             [

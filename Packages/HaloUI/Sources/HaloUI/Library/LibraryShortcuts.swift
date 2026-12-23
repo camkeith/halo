@@ -271,6 +271,8 @@ public enum LibraryShortcuts {
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+        // Halo's only while a meeting records (HaloPlatform `MarkMomentShortcut`).
+        add(KeyChord("b", [.option, .command]), "Mark Moment", "add-notch-meetings", .global)
         add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
         add(KeyChord("n", [.control, .shift, .command]), "Show Halo Controls", "improve-notch-island", .global)
         add(KeyChord("h", [.control, .shift, .command]), "Hide While Presenting", "improve-notch-island", .global)
@@ -286,7 +288,6 @@ public enum LibraryShortcuts {
         add(KeyChord("t", [.control, .command]), "Show Timeline Strip", "add-time-views", .reserved)
         add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)
         add(KeyChord("p", [.option, .command]), "Pause or Resume Recording", "add-meeting-capture", .reserved)
-        add(KeyChord("b", [.option, .command]), "Bookmark Moment", "add-meeting-capture", .reserved)
         add(KeyChord("1", .control), "Notes Tab", "add-meeting-notes", .reserved)
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)

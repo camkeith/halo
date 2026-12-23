@@ -37,6 +37,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public var consentReminder: Bool
     /// Tell speakers apart in new meetings (add-meeting-speakers D11).
     public var separateSpeakers: Bool
+    /// The live captions card while recording (add-notch-meetings D13).
+    public var showsLiveCaptions: Bool
     public var summarizes: Bool
     /// What the summaries switch needs, when this Mac writes none now.
     public var summaryNote: String?
@@ -48,7 +50,7 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
 
     public init(
         askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, separateSpeakers: Bool = true,
-        summarizes: Bool = true,
+        showsLiveCaptions: Bool = false, summarizes: Bool = true,
         summaryNote: String? = nil,
         template: String = "general", templates: [MeetingSummaryViewState.Template] = [], meetingAudio: Permission,
         calendar: Permission, models: [MeetingModelRow]
@@ -61,6 +63,7 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
         self.autoStopSilence = autoStopSilence
         self.consentReminder = consentReminder
         self.separateSpeakers = separateSpeakers
+        self.showsLiveCaptions = showsLiveCaptions
         self.meetingAudio = meetingAudio
         self.calendar = calendar
         self.models = models
@@ -68,6 +71,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
 
     public static let recordingTitle = "Recording"
     public static let shortcutTitle = "Record meeting"
+    public static let markTitle = "Mark moment"
+    public static let markFooter = "Works while a meeting records. Other apps keep this shortcut the rest of the time."
     public static let askTitle = "Ask to record when a call starts"
     public static let askFooter =
         "Halo notices when a call app starts using the mic and asks first. It never records on its own."
@@ -77,6 +82,10 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let speakersTitle = "Tell speakers apart"
     public static let speakersFooter =
         "In new meetings, Halo compares the voices on this Mac and keeps nothing it compared."
+    public static let captionsTitle = "Show live captions while recording"
+    public static let captionsFooter =
+        "The last words said, in a small card by the notch or the floating bar. Anyone you share your screen with "
+        + "may see it. Hide While Presenting hides it."
     public static let speakersNeedsModel = "Needs the speaker model (22 MB)."
     /// The speaker model's id in the ledger.
     public static let speakerModelID = ModelRegistry.speakerSeparation.id
@@ -115,6 +124,7 @@ public struct MeetingsSettingsActions: Sendable {
     public var setAutoStopSilence: @MainActor @Sendable (Bool) -> Void
     public var setConsentReminder: @MainActor @Sendable (Bool) -> Void
     public var setSeparateSpeakers: @MainActor @Sendable (Bool) -> Void
+    public var setShowsLiveCaptions: @MainActor @Sendable (Bool) -> Void
     public var setSummarizes: @MainActor @Sendable (Bool) -> Void
     public var setTemplate: @MainActor @Sendable (String) -> Void
     public var meetingAudio: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
@@ -127,6 +137,7 @@ public struct MeetingsSettingsActions: Sendable {
         setAutoStopSilence: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setConsentReminder: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setSeparateSpeakers: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setShowsLiveCaptions: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setSummarizes: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setTemplate: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         meetingAudio: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
@@ -138,6 +149,7 @@ public struct MeetingsSettingsActions: Sendable {
         self.setAutoStopSilence = setAutoStopSilence
         self.setConsentReminder = setConsentReminder
         self.setSeparateSpeakers = setSeparateSpeakers
+        self.setShowsLiveCaptions = setShowsLiveCaptions
         self.setSummarizes = setSummarizes
         self.setTemplate = setTemplate
         self.meetingAudio = meetingAudio
@@ -153,20 +165,30 @@ public struct MeetingsSettingsView: View {
     private let state: MeetingsSettingsViewState
     private let actions: MeetingsSettingsActions
     private let recorder: @MainActor () -> AnyView
+    private let markRecorder: @MainActor () -> AnyView
 
-    /// `recorder` is the Record meeting shortcut recorder (HaloPlatform's `ShortcutRecorder`).
+    /// `recorder` and `markRecorder` are the Record meeting and Mark moment shortcut recorders (HaloPlatform's
+    /// `ShortcutRecorder`).
     public init(
-        state: MeetingsSettingsViewState, actions: MeetingsSettingsActions, recorder: @escaping @MainActor () -> AnyView
+        state: MeetingsSettingsViewState, actions: MeetingsSettingsActions,
+        recorder: @escaping @MainActor () -> AnyView, markRecorder: @escaping @MainActor () -> AnyView
     ) {
         self.state = state
         self.actions = actions
         self.recorder = recorder
+        self.markRecorder = markRecorder
     }
 
     public var body: some View {
         SettingsPane {
             Section {
                 LabeledContent(S.shortcutTitle) { recorder() }
+                LabeledContent {
+                    markRecorder()
+                } label: {
+                    Text(S.markTitle)
+                    Text(S.markFooter).foregroundStyle(HaloTokens.Color.ink2.color)
+                }
                 Toggle(isOn: binding(state.askWhenCallStarts, actions.setAskWhenCallStarts)) {
                     Text(S.askTitle)
                     Text(S.askFooter).foregroundStyle(HaloTokens.Color.ink2.color)
@@ -193,6 +215,10 @@ public struct MeetingsSettingsView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(state.speakersFootnoteLine ?? MeetingModelRow.download)
                     .accessibilityHint(MeetingModelRow.source)
+                }
+                Toggle(isOn: binding(state.showsLiveCaptions, actions.setShowsLiveCaptions)) {
+                    Text(S.captionsTitle)
+                    Text(S.captionsFooter).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             } header: {
                 Text(S.recordingTitle)

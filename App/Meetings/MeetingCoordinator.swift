@@ -111,7 +111,18 @@ enum MeetingStartSource: Sendable, Equatable {
         var gateSince: Int?
         var lastDiskCheck: Date
         var othersLostShown = false
+        /// Meeting audio turned out not to be allowed, so the Others track holds only silence.
+        var othersSilent = false
         var paused = false
+        /// Me's live updates since the call's last one, about one a second: many mean that the call's captions could not
+        /// open or are stuck.
+        var updatesWithoutCall = 0
+        /// Keeps the call that the microphone hears out of the captions card's Me row (add-notch-meetings D13). It
+        /// holds words only while the card shows.
+        var echo = CaptionEchoFilter()
+        /// The card shows no words said before this: they are in another language, or were said before the In person
+        /// switch changed whose they are.
+        var captionsFrom = 0
 
         init(
             id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
@@ -131,9 +142,22 @@ enum MeetingStartSource: Sendable, Equatable {
 
         /// Where the recording is now on the meeting timeline.
         var milliseconds: Int { offsetMs + recorder.recordedMilliseconds }
+
+        /// The call's own audio is being recorded.
+        var recordsCall: Bool { recorder.othersRecording && !othersSilent }
+
+        /// The call's own audio is recorded and transcribed.
+        var captionsCall: Bool { recordsCall && updatesWithoutCall < MeetingCoordinator.callCaptionsLateUpdates }
+
+        /// Whether the sound played through the speakers at some time from `start` to `end`.
+        func onSpeakers(from start: Int, to end: Int) -> Bool {
+            speakerRanges.contains { $0.lowerBound < end && start < $0.upperBound }
+                || speakersSince.map { $0 < end } ?? false
+        }
     }
 
     static let callEndedSeconds: TimeInterval = 10
+    static let callCaptionsLateUpdates = 15
     static let calendarGraceSeconds: TimeInterval = 120
     static let quietBeforeCalendarStopSeconds: TimeInterval = 60
     static let silenceSeconds: TimeInterval = 15 * 60
@@ -151,10 +175,9 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Ticks handled, so tests can wait for one.
     private(set) var ticks = 0
 
-    /// Shows a notice on the bar: only the call offer (#116).
-    @ObservationIgnored var onNotice: (@MainActor (MeetingNotice) -> Void)?
-    /// Posts every other notice as a toast (`NoticeCenter.postToast`); false when no presenter took it.
-    @ObservationIgnored var onToast: (@MainActor (MeetingNotice, NoticeCenter.FeatureToast) -> Bool)?
+    /// Posts a notice, or the summary's or a mark's toast (no notice), through `NoticeCenter.postToast`; false when no
+    /// presenter took it.
+    @ObservationIgnored var onToast: (@MainActor (MeetingNotice?, NoticeCenter.FeatureToast) -> Bool)?
     /// Withdraws a toast by its key (`NoticeCenter.retireToast`).
     @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
     /// A toast's Delete moved the meeting to Trash: the library registers Undo for the change set (TRASH FIRST).
@@ -166,6 +189,16 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
     @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored var willCapture: (@MainActor () -> Void)?
+    /// The live captions card's words (add-notch-meetings D13), set only while the card shows: each update of a track,
+    /// with the words of the call that the microphone picked up left out of Me.
+    @ObservationIgnored var onCaption: (@MainActor (MeetingTrack, LiveTranscriptUpdate) -> Void)? {
+        didSet { if onCaption == nil { live?.echo.clear() } }
+    }
+    /// Whether a moment can be marked now: a meeting records and is not paused. Mark Moment's chord is Halo's only then
+    /// (add-notch-meetings D14).
+    @ObservationIgnored var onCanMark: (@MainActor (Bool) -> Void)?
+    /// The recording meeting's language or In person switch changed: the card starts over without the words it has.
+    @ObservationIgnored var onCaptionsRestarted: (@MainActor () -> Void)?
     /// A final transcript was written, so its summary can start (add-meeting-notes).
     @ObservationIgnored var onTranscript: (@MainActor (String) -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
@@ -184,6 +217,10 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var postedStopMeetingID: String?
     /// The meeting the recovery toast's Open shows, so a delete elsewhere retires it.
     @ObservationIgnored private var recoveredMeetingID: String?
+    /// The meeting the summary toast's Open shows, so opening or deleting another one leaves it.
+    @ObservationIgnored private var summaryMeetingID: String?
+    /// The meeting pages on screen by owner, each with whether its window is key now.
+    @ObservationIgnored private var pages: [UUID: (meetingID: String, isKey: @MainActor () -> Bool)] = [:]
     /// Withdraws the Resume offer at its deadline, even while its toast is hovered or queued.
     @ObservationIgnored private var stopExpiry: Task<Void, Never>?
     /// The work the last toast button started (Resume, Delete, Open), so tests can wait for it.
@@ -224,12 +261,26 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// The app is quitting: the assertion goes; an open journal is recovered at the next launch.
     func applicationWillTerminate() {
+        onCanMark?(false)
         dependencies.power.release()
         dependencies.sleep.stop()
     }
 
     /// The meeting being recorded or paused.
     var currentMeetingID: String? { live?.id }
+
+    /// Show live captions while recording (add-notch-meetings D13), for the dial, the status menu and the card.
+    var showsLiveCaptions: Bool {
+        get { dependencies.settings.showLiveCaptions }
+        set { dependencies.settings.showLiveCaptions = newValue }
+    }
+
+    /// The call plays through the speakers and Halo does not record or transcribe it, so nothing can tell the person's
+    /// words from the call's and the captions card shows none (add-notch-meetings D13).
+    var captionsNeedCallAudio: Bool {
+        guard let live else { return false }
+        return !live.inPerson && live.speakersSince != nil && !live.captionsCall
+    }
 
     /// The louder track's smoothed level for the bar.
     var level: Double { live?.recorder.level ?? MicrophoneCapture.floor }
@@ -298,6 +349,7 @@ enum MeetingStartSource: Sendable, Equatable {
         guard let live, !live.paused else { return }
         live.recorder.pause()
         live.paused = true
+        onCanMark?(false)
         dependencies.power.release()
         activity = .paused(live.id)
         dependencies.announcer.announce(.paused)
@@ -321,6 +373,7 @@ enum MeetingStartSource: Sendable, Equatable {
             return
         }
         live.paused = false
+        onCanMark?(true)
         live.lastSpeech = dependencies.now()
         dependencies.power.create()
         activity = .recording(live.id)
@@ -340,6 +393,7 @@ enum MeetingStartSource: Sendable, Equatable {
     private func stop(reason: MeetingStopReason, sleep: SleepStop?) async {
         guard let live else { return }
         self.live = nil
+        onCanMark?(false)
         stopping = true
         defer { stopping = false }
         let id = live.id
@@ -415,6 +469,14 @@ enum MeetingStartSource: Sendable, Equatable {
         try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
         guard let live, live.id == id else { return }
         await live.captions.reopen(in: language)
+        restartCaptions(live)
+    }
+
+    /// The captions card forgets its words, and those said until now that are still being transcribed never reach it.
+    private func restartCaptions(_ live: Live) {
+        live.captionsFrom = live.offsetMs + live.recorder.timelineMilliseconds
+        live.echo.clear()
+        onCaptionsRestarted?()
     }
 
     /// The meeting header's In person switch (D1): journaled; while recording, on stops the tap and off starts it.
@@ -429,6 +491,7 @@ enum MeetingStartSource: Sendable, Equatable {
         } else if dependencies.settings.lastProbe == .granted {
             live.recorder.startOthers(dependencies.makeSystemAudio())
         }
+        restartCaptions(live)
         return change
     }
 
@@ -449,23 +512,23 @@ enum MeetingStartSource: Sendable, Equatable {
         await resumeStopped(stopped)
     }
 
-    /// A button on the bar's call offer. Every other notice is a toast whose buttons carry their own meeting or stop.
+    /// An answer to the call that is offered now. Every other notice's buttons carry their own meeting or stop.
     func perform(_ action: MeetingNoticeAction) async {
         switch action {
         case .record:
             guard let offer else { return }
             await start(source: .offer(offer))
         case .notNow:
-            if let offer { suppressed.insert(offer.pid) }
-            offer = nil
+            declineOffer()
         case .resume, .delete, .open, .openSettings, .copyMessage:
             break  // Toast actions (#116).
         }
     }
 
-    /// "Record Zoom call" on the dial or in the status menu (add-notch-meetings D9): records only while that app, and
-    /// that process when one is named, is still the call offered, so a click for Zoom never records the Teams call
-    /// that replaced it. The check and `perform(.record)`'s read of `offer` run with no suspension between them.
+    /// "Record Zoom call" on the dial, in the status menu or on the offer's toast (add-notch-meetings D9, D10):
+    /// records only while that app, and that process when one is named, is still the call offered, so a click for Zoom
+    /// never records the Teams call that replaced it. The check and `perform(.record)`'s read of `offer` run with no
+    /// suspension between them.
     func recordOffer(pid: pid_t?, appName: String) async {
         guard let offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true else { return }
         await perform(.record)
@@ -488,9 +551,9 @@ enum MeetingStartSource: Sendable, Equatable {
         let running = Set(activity.input.map(\.pid))
         suppressed.formIntersection(running)
         offered.formIntersection(running)
-        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { self.offer = nil }
+        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { clearOffer() }
         guard live == nil, !starting, dependencies.settings.askWhenCallStarts else {
-            offer = nil
+            clearOffer()
             return
         }
         guard offer == nil,
@@ -564,7 +627,7 @@ enum MeetingStartSource: Sendable, Equatable {
             HaloLog.app.notice("meeting state=notStarted")
             return
         }
-        offer = nil
+        clearOffer()
         pendingOffer = nil
         let granted = dependencies.settings.lastProbe == .granted
         let tap = !inPerson && granted
@@ -671,6 +734,7 @@ enum MeetingStartSource: Sendable, Equatable {
         dependencies.power.create()
         elapsedMilliseconds = offsetMs
         activity = .recording(id)
+        onCanMark?(true)
         dependencies.announcer.announce(.started)
         HaloLog.app.notice("meeting state=recording")
         HaloLog.app.notice("meeting route=\(route.rawValue, privacy: .public)")
@@ -746,7 +810,8 @@ enum MeetingStartSource: Sendable, Equatable {
                 live.lastSpeech = dependencies.now()
                 live.anySpeech = true
             }
-            store(update.confirmed, of: track, in: live)
+            live.updatesWithoutCall = track == .others ? 0 : live.updatesWithoutCall + 1
+            showCaptions(store(update.confirmed, of: track, in: live), update, of: track, in: live)
         case .gap(let gap):
             guard let reason = MeetingSpanReason(rawValue: gap.reason.rawValue) else { return }
             let span = MeetingSpan(
@@ -754,11 +819,15 @@ enum MeetingStartSource: Sendable, Equatable {
                 reason: reason)
             let id = live.id
             write { store in try await store.addSpan(meetingID: id, span) }
+        case .othersMissing(let samples):
+            live.echo.callMissing(
+                live.offsetMs + samples.lowerBound / 16..<live.offsetMs + (samples.upperBound + 15) / 16)
         case .othersUnavailable:
             guard !live.othersLostShown else { return }
             live.othersLostShown = true
             notify(.othersUnavailable)
         case .othersSilent:
+            live.othersSilent = true
             dependencies.settings.lastProbe = .notGranted
             HaloLog.app.notice("meeting probe=notGranted")
             HaloLog.app.notice("meeting others=no")
@@ -776,8 +845,13 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// Stores confirmed live captions (recorder timeline) on the meeting timeline and runs bleed detection (D10).
-    private func store(_ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live) {
-        guard !segments.isEmpty else { return }
+    /// Returns the ones the captions card may show, and whether each may hold the call that the microphone heard: all
+    /// but Me's that are known to repeat it (add-notch-meetings D13).
+    @discardableResult
+    private func store(
+        _ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live
+    ) -> [(segment: LiveTranscriptSegment, onSpeakers: Bool)] {
+        guard !segments.isEmpty else { return [] }
         let placed = segments.map { segment in
             LiveTranscriptSegment(
                 startMilliseconds: live.offsetMs + segment.startMilliseconds,
@@ -787,31 +861,65 @@ enum MeetingStartSource: Sendable, Equatable {
         // Captions can confirm after the route changes. Use the audio interval, not the current route.
         let generation = live.redactionGeneration
         let drafts = placed.map { segment in
-            let overlapsClosedSpan = live.speakerRanges.contains {
-                $0.lowerBound < segment.endMilliseconds && segment.startMilliseconds < $0.upperBound
-            }
-            let overlapsOpenSpan = live.speakersSince.map { $0 < segment.endMilliseconds } ?? false
-            return MeetingSegmentDraft(
-                startMs: segment.startMilliseconds, endMs: segment.endMilliseconds,
-                text: segment.text, gated: segment.gated, capturedOnSpeakers: overlapsClosedSpan || overlapsOpenSpan)
+            MeetingSegmentDraft(
+                startMs: segment.startMilliseconds, endMs: segment.endMilliseconds, text: segment.text,
+                gated: segment.gated,
+                capturedOnSpeakers: live.onSpeakers(from: segment.startMilliseconds, to: segment.endMilliseconds))
         }
         write { store in
             try await store.insertLiveSegments(
                 meetingID: id, track: track, segments: drafts, onSpeakers: false, redactionGeneration: generation)
         }
-        guard !live.inPerson else { return }
+        guard !live.inPerson else { return placed.map { ($0, false) } }
+        var shown: [(segment: LiveTranscriptSegment, onSpeakers: Bool)] = []
         for segment in placed {
+            let onSpeakers = live.onSpeakers(from: segment.startMilliseconds, to: segment.endMilliseconds)
             switch track {
             case .others:
+                live.othersSilent = false
                 live.bleed.addOthers(segment)
+                shown.append((segment, onSpeakers))
             case .me:
-                guard live.bleed.addMe(segment).turnGateOn else { continue }
+                let verdict = live.bleed.addMe(segment)
+                if !verdict.bleed { shown.append((segment, onSpeakers)) }
+                guard verdict.turnGateOn else { continue }
                 live.gateSince = segment.startMilliseconds
                 let captions = live.captions
                 Task { await captions.setGate(true) }
                 HaloLog.app.notice("meeting bleed gate=on")
             }
         }
+        return shown
+    }
+
+    /// Hands one update to the captions card, with times on the meeting's timeline (add-notch-meetings D13). Me's
+    /// confirmed words come out of `CaptionEchoFilter`, which waits for the call's own words to compare them with.
+    private func showCaptions(
+        _ confirmed: [(segment: LiveTranscriptSegment, onSpeakers: Bool)], _ update: LiveTranscriptUpdate,
+        of track: MeetingTrack, in live: Live
+    ) {
+        // The recorder's last updates come while Stop saves: they are stored, but the card is on its way out.
+        guard let onCaption, self.live === live else { return }
+        let confirmed = confirmed.filter { $0.segment.startMilliseconds >= live.captionsFrom }
+        var update = update
+        update.transcribed =
+            live.offsetMs + update.transcribed.lowerBound..<live.offsetMs + update.transcribed.upperBound
+        update.volatileStartMilliseconds = update.volatileStartMilliseconds.map { live.offsetMs + $0 }
+        // The tentative words were said after this.
+        let tentativeFrom = update.transcribed.upperBound
+        var hidesTentative = tentativeFrom < live.captionsFrom
+        switch track {
+        case .others:
+            live.echo.callTranscribed(update.transcribed)
+            update.confirmed = confirmed.map(\.segment)
+        case .me:
+            for line in confirmed { live.echo.add(line.segment, onSpeakers: line.onSpeakers) }
+            update.confirmed = live.echo.take(checkedBy: live.bleed, callRecording: live.recordsCall)
+            // Nothing checks Me's tentative words, so none show that the call may have spoken.
+            if !live.inPerson, live.onSpeakers(from: tentativeFrom, to: .max) { hidesTentative = true }
+        }
+        if hidesTentative { update.volatile = "" }
+        onCaption(track, update)
     }
 
     /// Ends the open speakers and bleed-gate spans at `end`.
@@ -853,20 +961,43 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         // While presenting, only the status menu offers it (D12).
         guard dependencies.hideState() != .hiddenWhilePresenting else { return }
-        notify(.offer(appName: candidate.name))
+        // The buttons refuse unless this call is still the one offered, so a click for Zoom never records or silences
+        // the Teams call that replaced it. Record starts in a task, as the stop toast's Resume does, and checks the
+        // call again there (add-notch-meetings D10).
+        notify(.offer(appName: candidate.name)) { [weak self] action in
+            guard let self, let offer, offer.pid == candidate.pid, offer.name == candidate.name else { return false }
+            switch action {
+            case .record:
+                toastWork = Task { await self.recordOffer(pid: candidate.pid, appName: candidate.name) }
+            case .notNow:
+                declineOffer()
+            default:
+                return false
+            }
+            return true
+        }
     }
 
-    /// Shows `notice` on exactly one surface (#116): the call offer on the bar with its announcement, every other
-    /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
-    /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
+    /// Not now: this process is not offered again until it stops using the microphone.
+    private func declineOffer() {
+        if let offer { suppressed.insert(offer.pid) }
+        clearOffer()
+    }
+
+    /// The offer goes, and its toast with it: the call ended, a meeting started, or Not now was chosen (D10).
+    /// `retireToast` is a no-op when the toast already closed or was never posted.
+    private func clearOffer() {
+        guard offer != nil else { return }
+        offer = nil
+        onRetireToast?(MeetingToasts.offerKey)
+    }
+
+    /// Shows `notice` on exactly one surface (#116, add-notch-meetings D10): a toast, which the notice center
+    /// announces once. `perform` runs the toast's buttons; by default the ones that need no meeting (Open Settings,
+    /// Copy Message). Internal so tests can route every notice.
     func notify(_ notice: MeetingNotice, perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil) {
         let perform = perform ?? { [weak self] action in self?.standardAction(action, for: notice) ?? false }
-        guard let toast = MeetingToasts.toast(for: notice, perform: perform) else {
-            onNotice?(notice)
-            dependencies.announcer.announce(notice)
-            return
-        }
-        _ = onToast?(notice, toast)
+        _ = onToast?(notice, MeetingToasts.toast(for: notice, perform: perform))
     }
 
     private func standardAction(_ action: MeetingNoticeAction, for notice: MeetingNotice) -> Bool {
@@ -986,9 +1117,9 @@ enum MeetingStartSource: Sendable, Equatable {
         return true
     }
 
-    /// Meeting `id` went to Trash (Delete Meeting… on its page, or a toast's Delete). Its stop and recovery toasts go,
-    /// with the stop's Resume, so no button acts on a meeting in Trash. Delete Now, Empty Trash and the purge erase
-    /// only meetings already in Trash, so this covers every way a meeting leaves the library.
+    /// Meeting `id` went to Trash (Delete Meeting… on its page, or a toast's Delete). Its stop, recovery and summary
+    /// toasts go, with the stop's Resume, so no button acts on a meeting in Trash. Delete Now, Empty Trash and the
+    /// purge erase only meetings already in Trash, so this covers every way a meeting leaves the library.
     func meetingTrashed(_ id: String) {
         if resumable?.id == id { resumable = nil }
         if postedStopMeetingID == id { retireStop() }
@@ -996,9 +1127,75 @@ enum MeetingStartSource: Sendable, Equatable {
             recoveredMeetingID = nil
             onRetireToast?(MeetingToasts.recoveredKey)
         }
+        meetingSeen(id)
     }
 
-    /// Open on a stop or recovery toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
+    // MARK: Mark Moment (add-notch-meetings D14)
+
+    /// Stores the time of the press on the meeting's timeline and confirms it with a toast that offers Undo. Nothing
+    /// happens while no meeting records, while it is paused, or within 2 s of another mark (a double press).
+    func markMoment() {
+        guard let live, !live.paused else { return }
+        let id = live.id
+        // The press itself, not the last second already saved.
+        let at = live.offsetMs + live.recorder.timelineMilliseconds
+        let store = dependencies.store
+        let now = dependencies.now()
+        // In line with the other writes: after the state a Start or Resume just wrote, because the store marks only a
+        // recording meeting, and before a Stop that follows at once.
+        let previous = writes
+        let work = Task { [weak self] in
+            await previous?.value
+            do {
+                guard let mark = try await store.addMeetingMark(meetingID: id, atMs: at, at: now) else { return }
+                HaloLog.app.notice("meeting mark ok=1")
+                _ = self?.onToast?(nil, MeetingToasts.momentMarked { [weak self] in self?.unmark(mark) ?? false })
+            } catch {
+                HaloLog.app.notice("meeting journal failed reason=mark")
+            }
+        }
+        writes = work
+        toastWork = work
+    }
+
+    private func unmark(_ mark: MeetingMark) -> Bool {
+        let store = dependencies.store
+        toastWork = Task { try? await store.removeMeetingMark(id: mark.id) }
+        return true
+    }
+
+    // MARK: Summary ready (add-notch-meetings D11)
+
+    /// A summary Halo started by itself is stored: one toast with Open, unless the person is looking at that meeting.
+    /// A newer one replaces it.
+    func summaryWritten(_ id: String) {
+        guard !pages.values.contains(where: { $0.meetingID == id && $0.isKey() }) else { return }
+        summaryMeetingID = id
+        _ = onToast?(nil, MeetingToasts.summaryReady { [weak self] in self?.open(id) ?? false })
+    }
+
+    /// Meeting `id` was opened, is on screen in the key window, or went to Trash: its summary toast goes.
+    func meetingSeen(_ id: String) {
+        guard summaryMeetingID == id else { return }
+        summaryMeetingID = nil
+        onRetireToast?(MeetingToasts.summaryKey)
+    }
+
+    /// A page of meeting `id` is on screen until `pageHidden(owner:)`; `isKey` says whether its window is key now.
+    func pageShown(_ id: String, owner: UUID, isKey: @escaping @MainActor () -> Bool) {
+        pages[owner] = (id, isKey)
+        pageMayBeKey(owner: owner)
+    }
+
+    /// Some window became key; it may be this page's.
+    func pageMayBeKey(owner: UUID) {
+        guard let page = pages[owner], page.isKey() else { return }
+        meetingSeen(page.meetingID)
+    }
+
+    func pageHidden(owner: UUID) { pages[owner] = nil }
+
+    /// Open on a stop, recovery or summary toast: meeting `id`, unless it is gone or in Trash. A library that cannot be read
     /// still opens the page, which shows its own state.
     private func open(_ id: String) -> Bool {
         let store = dependencies.store

@@ -26,12 +26,14 @@ extension SettingsWindowTests {
         #expect(state.autoStopSilence)
         #expect(state.consentReminder)
         #expect(state.separateSpeakers)
+        #expect(!state.showsLiveCaptions, "live captions are opt-in")
         #expect(state.meetingAudio == .init(words: "Not set up", status: .info, action: .turnOn))
         #expect(state.calendar == .init(words: "Not set up", status: .info, action: .allow))
         #expect(
             DictationShortcuts.recordMeetingDefault
                 == SessionHotkey(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey)))
         #expect(SettingsInputs.shortcutText(.recordMeeting, lookup: SettingsFixtures.defaultShortcuts) == "⌥⌘R")
+        #expect(SettingsInputs.shortcutText(.markMoment, lookup: SettingsFixtures.defaultShortcuts) == "⌥⌘B")
 
         let window = SettingsFixtures.meetingsWindow(installed: false)
         defer { window.close() }

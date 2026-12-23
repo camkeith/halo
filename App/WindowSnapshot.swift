@@ -805,18 +805,26 @@
                 { FloatingBarFixtures.window(.meeting(.recording(elapsed: 754, level: -18))) }
             ),
             ("floating-bar-meeting-paused", { FloatingBarFixtures.window(.meeting(.paused(elapsed: 754))) }),
-            ("floating-bar-meeting-offer", { notice(.offer(appName: "Zoom")) }),
             // The same three in the production `FloatingBarPanel` host (issue #118).
             (
                 "floating-bar-meeting-panel-recording",
                 { FloatingBarFixtures.panel(.meeting(.recording(elapsed: 754, level: -18))) }
             ),
             ("floating-bar-meeting-panel-paused", { FloatingBarFixtures.panel(.meeting(.paused(elapsed: 754))) }),
+            // The live captions card in its own panel (add-notch-meetings D13).
+            ("meeting-captions-notch", { MeetingCaptionsFixtures.window(.notch) }),
+            ("meeting-captions-bar", { MeetingCaptionsFixtures.window(.bar) }),
+            ("meeting-captions-long", { MeetingCaptionsFixtures.window(.long) }),
+            ("meeting-captions-paused", { MeetingCaptionsFixtures.window(.paused) }),
+            ("meeting-captions-unavailable", { MeetingCaptionsFixtures.window(.unavailable) }),
+            ("meeting-captions-speakers", { MeetingCaptionsFixtures.window(.speakers) }),
+            // Every meeting notice is a toast (#116, add-notch-meetings D10).
+            ("notification-toast-meeting-offer", { meetingToast(.offer(appName: "Zoom")) }),
+            ("notification-toast-meeting-mark", { featureToastWindow(MeetingToasts.momentMarked { true }) }),
             (
-                "floating-bar-meeting-panel-offer",
-                { FloatingBarFixtures.panel(.meetingNotice(.offer(appName: "Zoom"))) }
+                "notification-toast-meeting-summary-ready",
+                { featureToastWindow(MeetingToasts.summaryReady { true }) }
             ),
-            // Every meeting notice but the offer is a toast (#116).
             (
                 "notification-toast-meeting-stopped-call-ended",
                 { meetingToast(.stopped(.callEnded, nobodySpoke: false)) }
@@ -861,6 +869,8 @@
             ("meeting-failed", { M.window(.failed) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-marks", { M.window(.marks) }),
+            ("meeting-marks-live", { M.window(.marksLive) }),
             ("meeting-speakers", { M.window(.speakers) }),
             ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
             ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
@@ -1167,10 +1177,6 @@
             ("notification-toast-no-field-both", { noFieldToastWindow([.dictations, .today]) }),
             ("notification-toast-no-field-today", { noFieldToastWindow(.today) }),
         ]
-
-        private static func notice(_ notice: MeetingNotice) -> NSWindow {
-            FloatingBarFixtures.window(.meetingNotice(notice))
-        }
 
         /// A meeting outcome's toast, from the same builder the coordinator posts through (#116).
         private static func meetingToast(_ notice: MeetingNotice) -> NSWindow {

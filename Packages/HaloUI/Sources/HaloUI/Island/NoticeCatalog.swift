@@ -142,16 +142,20 @@ public enum NoticeCatalog {
     /// A toast another feature posts through `NoticeCenter.postToast` (Ask answers, meeting stops and recoveries).
     /// The words are the feature's predefined copy and counts, never transcript text, a file path or clipboard
     /// contents. `actionVerb` names the primary action; its effect runs only through the live toast. P0 is
-    /// reserved for the dictation hotkey, so a feature toast is P1 at most.
+    /// reserved for the dictation hotkey, so a feature toast is P1 at most. `announcement` replaces the spoken
+    /// text when the feature has its own sentence for VoiceOver (the call offer names its chord, D10); the
+    /// priority stays the one the tier and role give.
     public static func feature(
         id: UUID, key: String, title: String, detail: String?, tier: HaloNotice.Tier = .p1,
-        role: HaloNotice.Role = .info, actionVerb: String? = nil, life: TimeInterval? = nil
+        role: HaloNotice.Role = .info, actionVerb: String? = nil, life: TimeInterval? = nil,
+        announcement: String? = nil
     ) -> HaloNotice {
         let action = actionVerb.map { Action(symbol: "arrow.up.right", verb: $0, effect: .feature, activates: .none) }
         var notice = make(
             .operationResult, key: featureKeyPrefix + key, max(tier, .p1), role, nil, title, detail, action,
             home: .none)
         if let life, life > 0 { notice.life = life }
+        if let announcement, !announcement.isEmpty { notice.announce.text = announcement }
         notice.featureID = id
         return notice
     }

@@ -193,6 +193,9 @@ import QuartzCore
         var primary: Action?
         /// Shown only beside a primary action.
         var secondary: Action?
+        /// The sentence VoiceOver hears instead of the title and detail, when the feature has its own words (the
+        /// call offer names the chord that records, add-notch-meetings D10). Predefined copy and counts only.
+        var announcement: String?
     }
 
     /// Posts a feature toast. False when this app has no toast presenter (a test host without one).
@@ -203,7 +206,7 @@ import QuartzCore
         if toast.primary == nil { toast.secondary = nil }
         let notice = NoticeCatalog.feature(
             id: id, key: toast.key, title: toast.title, detail: toast.detail, tier: toast.tier, role: toast.role,
-            actionVerb: toast.primary?.title, life: toast.life)
+            actionVerb: toast.primary?.title, life: toast.life, announcement: toast.announcement)
         features[notice.key] = (id, toast)
         post(notice)
         return true

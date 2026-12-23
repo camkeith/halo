@@ -205,7 +205,7 @@ final class HourglassMarkView: NSView {
             showReady()
         case .paused:
             showPaused(frozenFill: sampledFill ?? model.fill)
-        case .notice, .meetingNotice:
+        case .notice:
             showWriting(streak: false)
         case .hidden, .meeting:
             stopLink()
@@ -818,7 +818,7 @@ struct HourglassPalette: Equatable {
         case .listening, .ready: return fill[0]
         case .writing: return body
         // The rehearsal bar never shows a meeting (add-meeting-capture D15).
-        case .paused, .notice, .hidden, .meeting, .meetingNotice: return nil
+        case .paused, .notice, .hidden, .meeting: return nil
         }
     }
 }

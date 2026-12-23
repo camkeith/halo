@@ -736,6 +736,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         case .openToday: break  // the App opens today's note (add-notes-editor D16)
         case .quickAsk: break  // registered and handled by `QuickAskShortcut` (add-ask D12)
+        case .markMoment: break  // registered and handled by `MarkMomentShortcut` (add-notch-meetings D14)
         }
     }
 

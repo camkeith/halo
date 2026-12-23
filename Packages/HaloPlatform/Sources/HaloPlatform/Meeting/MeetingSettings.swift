@@ -51,6 +51,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let unfinishedSummaries = "meetings.unfinishedSummaries"
         public static let cancelledSummaries = "meetings.cancelledSummaries"
         public static let separateSpeakers = "meetings.separateSpeakers"
+        public static let showLiveCaptions = "meetings.showLiveCaptions"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -74,6 +75,11 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     /// when the speaker model is installed. Default on.
     public var separateSpeakers: Bool {
         didSet { defaults.set(separateSpeakers, forKey: Key.separateSpeakers) }
+    }
+
+    /// Show the live captions card while a meeting is open (add-notch-meetings D13). Default off.
+    public var showLiveCaptions: Bool {
+        didSet { defaults.set(showLiveCaptions, forKey: Key.showLiveCaptions) }
     }
 
     /// Write a summary when a meeting's final transcript is ready (add-meeting-notes). Default on.
@@ -147,6 +153,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         autoStopSilence = defaults.object(forKey: Key.autoStopSilence) as? Bool ?? true
         consentReminder = defaults.object(forKey: Key.consentReminder) as? Bool ?? true
         separateSpeakers = defaults.object(forKey: Key.separateSpeakers) as? Bool ?? true
+        showLiveCaptions = defaults.bool(forKey: Key.showLiveCaptions)
         summarizeAutomatically = defaults.object(forKey: Key.summarizeAutomatically) as? Bool ?? true
         summaryTemplate =
             defaults.string(forKey: Key.summaryTemplate).flatMap(MeetingSummaryTemplate.init(rawValue:)) ?? .general

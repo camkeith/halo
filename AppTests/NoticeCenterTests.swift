@@ -497,6 +497,28 @@ import Testing
         #expect(rig.announcements.texts.filter { $0 == "Answer ready" }.count == 1)
     }
 
+    /// The one announcement is the feature's own sentence when it has one, and a dictation in between does not repeat
+    /// it (add-notch-meetings D10).
+    @Test func aFeaturesOwnSentenceIsSpokenOnce() throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let rig = NotchRig(clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.postToast(
+            .init(key: "meeting.offer", title: "Zoom is using your mic.", life: 20, announcement: "Say it like this."))
+        #expect(rig.announcements.texts == ["Say it like this."])
+        clock.now = 28
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        let session = UUID()
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+        #expect(toast.shown == nil)
+        rig.update { $0.state = .idle }
+        #expect(toast.shown?.notice.title == "Zoom is using your mic.")
+        #expect(toast.shown?.deadline == 48, "its full time again")
+        #expect(rig.announcements.texts.filter { $0 == "Say it like this." }.count == 1)
+    }
+
     @Test func noPresenterMeansNoFeatureToast() {
         let rig = NotchRig(clock: { 10 })
         #expect(!rig.notices.postToast(.init(key: "ask.answer", title: "Answer ready")))

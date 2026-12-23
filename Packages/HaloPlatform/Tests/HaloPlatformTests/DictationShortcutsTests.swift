@@ -55,6 +55,7 @@ struct DictationShortcutsTests {
             DictationShortcuts.defaultChords == [
                 .pauseDictation: controlShiftSpace, .pasteLastTranscript: Self.controlCommandV,
                 .copyLastTranscript: Self.controlCommandC, .recordMeeting: optionCommandR,
+                .markMoment: SessionHotkey(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: UInt32(optionKey | cmdKey)),
                 .quickAsk: SessionHotkey(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(controlKey | cmdKey)),
                 .showHaloControls: Self.controlShiftCommandN, .hideWhilePresenting: Self.controlShiftCommandH,
             ])
@@ -182,7 +183,7 @@ struct DictationShortcutsTests {
     @Test func actionTitles() {
         let titles = [
             "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Record meeting",
-            "Teach Halo the selected word", "Switch language", "Open Today", "Quick Ask",
+            "Mark moment", "Teach Halo the selected word", "Switch language", "Open Today", "Quick Ask",
             "Show Halo Controls", "Hide While Presenting", "Undo AI Edit", "Open Dictations",
         ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)

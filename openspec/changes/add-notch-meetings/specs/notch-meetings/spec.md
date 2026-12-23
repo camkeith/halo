@@ -112,6 +112,10 @@ When a summary that Halo started by itself is stored, Halo SHALL post one toast 
 - **WHEN** a summary is written while another app is frontmost
 - **THEN** the toast shows and Open shows the meeting
 
+#### Scenario: Summary finishes while the person is away
+- **WHEN** the toast showed and closed while nobody used the Mac
+- **THEN** it shows once more when the person is back, and its Open works
+
 #### Scenario: Summary asked for
 - **WHEN** the user chose Summarize Again
 - **THEN** no toast shows
@@ -124,15 +128,11 @@ Every floating bar state, every property of the bar's model and every status men
 - **THEN** the parity test fails and names the item
 
 ### Requirement: Live captions card
-When Show live captions is on and a meeting is open, Halo SHALL show the latest words of each side in one card under the notch or beside the bar. Each row SHALL carry the speaker's name. Words of the call that the microphone picked up from the speakers SHALL NOT show as the person's own. The card SHALL never take focus or clicks, SHALL be off by default, and SHALL follow the hidden, presenting and locked rules.
+When Show live captions is on and a meeting is open, Halo SHALL show the latest words of each side in one card under the notch or beside the bar. Each row SHALL carry the speaker's name. The card SHALL never take focus or clicks, SHALL be off by default, and SHALL follow the hidden, presenting and locked rules.
 
 #### Scenario: Captions at the notch
 - **WHEN** captions are on and the other side speaks
 - **THEN** the card under the notch shows "Others" and their latest words
-
-#### Scenario: Call on speakers
-- **WHEN** the call plays through the speakers and the microphone hears it
-- **THEN** the card shows those words once, under "Others"
 
 #### Scenario: Captions off
 - **WHEN** captions are off
@@ -141,6 +141,52 @@ When Show live captions is on and a meeting is open, Halo SHALL show the latest 
 #### Scenario: Language without captions
 - **WHEN** the meeting's language has no live captions
 - **THEN** the card says that live captions aren't available in that language
+
+#### Scenario: New language or In person switch
+- **WHEN** the meeting's language or its In person switch changes while the card shows
+- **THEN** the card forgets its words, and nothing said before the change shows on it afterwards
+
+### Requirement: Caption rows keep their places
+The caption rows SHALL NOT swap while both sides talk. Only a side that said nothing for 3 seconds SHALL move last when it speaks again, by the times of its words and not by when they arrive.
+
+#### Scenario: Both sides talk
+- **WHEN** both sides talk at the same time, for however long, and their words arrive in blocks of 11 seconds at different moments
+- **THEN** each keeps its row
+
+#### Scenario: A new turn
+- **WHEN** one side speaks again after 3 seconds of silence
+- **THEN** its row is the last
+
+### Requirement: The call is never captioned as the person
+Words of the call that the microphone picked up from the speakers SHALL NOT show as the person's own. What the microphone heard on speakers SHALL show only after the call's own track was transcribed past it, and only when it does not repeat the call. A phrase too short to compare SHALL be left out while the call talks over it.
+
+#### Scenario: Call on speakers
+- **WHEN** the call plays through the speakers and the microphone hears it
+- **THEN** the card shows those words once, under "Others"
+
+#### Scenario: Echo confirmed first
+- **WHEN** the call plays through the speakers and the microphone's copy of its words is confirmed before the call's own
+- **THEN** the card never shows them as the person's
+
+#### Scenario: The call joins later
+- **WHEN** the call's track starts after the microphone's, because Meeting audio was allowed or In person was turned off during the call
+- **THEN** no words of the call show as the person's, neither those said before nor those said after
+
+#### Scenario: Short phrase on speakers
+- **WHEN** the call says "Sounds good." through the speakers
+- **THEN** the card shows it once, under "Others"
+
+#### Scenario: One word heard differently
+- **WHEN** the call says "we can ship it on Friday" through the speakers and the microphone's copy reads "we can chip it on Friday"
+- **THEN** the card shows the sentence once, under "Others"
+
+#### Scenario: A hole in the call's audio
+- **WHEN** the call's track misses a moment, or starts again after a pause or a change of speakers
+- **THEN** what the user said before and after it, while the call was recorded, still shows, and what was said during it does not
+
+#### Scenario: Call audio not recorded
+- **WHEN** the call plays through the speakers and Halo does not record its audio, or cannot caption it
+- **THEN** the card shows no words and says "On speakers, your words show only while Halo records and captions the call's audio too."
 
 ### Requirement: Captions stay private
 Caption text for the card SHALL stay in memory on this Mac, SHALL be cleared when the meeting stops, and SHALL NOT be logged or announced.
@@ -154,7 +200,11 @@ While a meeting records, Mark Moment SHALL store the current time of the recordi
 
 #### Scenario: Mark and find
 - **WHEN** the user marks a moment at 12:04 and opens the meeting after it ended
-- **THEN** the final transcript shows "Marked 0:12:04" before the words said then
+- **THEN** the final transcript shows "Marked 12:04" before the words said then
+
+#### Scenario: Press right before Stop
+- **WHEN** the user marks a moment and stops the meeting at once
+- **THEN** the mark is stored
 
 #### Scenario: Deleted meeting
 - **WHEN** a meeting is erased from Trash

@@ -60,6 +60,17 @@ public struct MeetingGapInput: Equatable, Sendable {
     }
 }
 
+/// A moment the person marked while the meeting recorded (add-notch-meetings D14).
+public struct MeetingMarkInput: Equatable, Sendable {
+    public var id: String
+    public var milliseconds: Int
+
+    public init(id: String, milliseconds: Int) {
+        self.id = id
+        self.milliseconds = milliseconds
+    }
+}
+
 /// Where the meeting is in its life.
 public enum MeetingPhase: Equatable, Sendable {
     case recording
@@ -130,6 +141,7 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var separableAudio: Bool
     public var segments: [MeetingSegmentInput]
     public var gaps: [MeetingGapInput]
+    public var marks: [MeetingMarkInput]
     /// Display name of the final pass's engine ("Parakeet Ultra").
     public var finalEngine: String?
     public var finalMilliseconds: Int?
@@ -152,7 +164,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
         speakers: [MeetingSpeakerNames.Speaker] = [], speakerModel: MeetingEchoState = .notDownloaded,
         separableAudio: Bool = true, segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [],
-        finalEngine: String? = nil,
+        marks: [MeetingMarkInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
         audioDeletedOn: Date? = nil, canResume: Bool = false, timeZone: TimeZone = .current,
         locale: Locale = .autoupdatingCurrent
@@ -176,6 +188,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.separableAudio = separableAudio
         self.segments = segments
         self.gaps = gaps
+        self.marks = marks
         self.finalEngine = finalEngine
         self.finalMilliseconds = finalMilliseconds
         self.echo = echo
@@ -264,15 +277,23 @@ public struct MeetingGapRow: Equatable, Sendable, Identifiable {
     public var text: String
 }
 
+/// A marked moment ("Marked 12:04"), before the words that were being said then.
+public struct MeetingMarkRow: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+}
+
 /// A transcript item in time order.
 public enum MeetingTranscriptItem: Equatable, Sendable, Identifiable {
     case row(MeetingRow)
     case gap(MeetingGapRow)
+    case mark(MeetingMarkRow)
 
     public var id: String {
         switch self {
         case .row(let row): "row:\(row.id)"
         case .gap(let gap): "gap:\(gap.id)"
+        case .mark(let mark): "mark:\(mark.id)"
         }
     }
 }
@@ -372,6 +393,9 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let echoDownloading = "Downloading the echo remover"
     public static let pausedGap = "Paused"
     public static let dictationGap = "You dictated here"
+    public static let removeMark = "Remove Mark"
+    /// "Marked 12:04", in the row times' format.
+    static func marked(_ milliseconds: Int) -> String { "Marked \(time(milliseconds))" }
     public static let callAudioGap = "Halo couldn't hear the call here"
     /// Call audio gaps shorter than this are device switches nobody would read; they are not drawn.
     public static let shortestCallAudioGap = 1_000
@@ -466,7 +490,8 @@ public struct MeetingViewState: Equatable, Sendable {
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 
-    /// Rows and gap rows in time order, from the segments the page shows; a gap ends a turn.
+    /// Rows, gap rows and marks in time order, from the segments the page shows; a gap or a mark ends a turn, so the
+    /// next row names its speaker.
     private static func items(_ input: MeetingViewInput, others: String) -> [MeetingTranscriptItem] {
         let segments = input.shownSegments
         let gaps = input.gaps.filter { gap in
@@ -477,6 +502,15 @@ public struct MeetingViewState: Equatable, Sendable {
         enum Entry {
             case segment(MeetingSegmentInput)
             case gap(Int, MeetingGapInput)
+            /// Whether a mark at `time` stands before this entry: the words still being said then, or a gap that had not
+            /// begun. The mark is placed by its own time and nothing is snapped, so the final transcript, which cuts the
+            /// words anew, keeps it in the right place (add-notch-meetings D14).
+            func follows(_ time: Int) -> Bool {
+                switch self {
+                case .segment(let segment): segment.endMilliseconds > time
+                case .gap(_, let gap): gap.startMilliseconds > time
+                }
+            }
             var start: Int {
                 switch self {
                 case .segment(let segment): segment.startMilliseconds
@@ -501,7 +535,14 @@ public struct MeetingViewState: Equatable, Sendable {
             .map(\.element)
         // A turn breaks where the track or the shown speaker changes.
         var previous: (MeetingSpeaker, String?)?
-        return entries.map { entry in
+        var marks = input.marks.sorted { ($0.milliseconds, $0.id) < ($1.milliseconds, $1.id) }[...]
+        func marksBefore(_ entry: Entry?) -> [MeetingTranscriptItem] {
+            let due = marks.prefix { entry?.follows($0.milliseconds) ?? true }
+            marks = marks.dropFirst(due.count)
+            if !due.isEmpty { previous = nil }
+            return due.map { .mark(MeetingMarkRow(id: $0.id, text: marked($0.milliseconds))) }
+        }
+        func item(_ entry: Entry) -> MeetingTranscriptItem {
             switch entry {
             case .gap(let index, let gap):
                 previous = nil
@@ -526,6 +567,9 @@ public struct MeetingViewState: Equatable, Sendable {
                         textToken: isMe ? HaloTokens.Color.ink : HaloTokens.Color.ink2, speakerHint: hint))
             }
         }
+        var items: [MeetingTranscriptItem] = []
+        for entry in entries { items += marksBefore(entry) + [item(entry)] }
+        return items + marksBefore(nil)
     }
 
     private static func notes(_ input: MeetingViewInput, canRedo: Bool) -> [MeetingNote] {

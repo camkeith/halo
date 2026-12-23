@@ -16,12 +16,18 @@ public struct MeetingPresence: Sendable, Equatable {
     public var offerAppName: String?
     /// The offered call's process, so Record Zoom call records that call and no other (add-notch-meetings D9).
     public var offerPID: Int32?
+    /// The live captions card is switched on (add-notch-meetings D13), for the meeting dial's control.
+    public var captionsOn: Bool
 
-    public init(phase: Phase? = nil, elapsedSeconds: Int = 0, offerAppName: String? = nil, offerPID: Int32? = nil) {
+    public init(
+        phase: Phase? = nil, elapsedSeconds: Int = 0, offerAppName: String? = nil, offerPID: Int32? = nil,
+        captionsOn: Bool = false
+    ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
         self.offerAppName = offerAppName
         self.offerPID = offerPID
+        self.captionsOn = captionsOn
     }
 
     public var isOpen: Bool { phase != nil }
@@ -56,7 +62,8 @@ public struct MeetingPresence: Sendable, Equatable {
     }
 
     /// True when `self` needs a redraw that `old` did not, for a notch that draws no timer: the phase, the offer or
-    /// the whole minute changed (D4). A shape that shows the timer redraws on every second instead.
+    /// the whole minute changed (D4). A shape that shows the timer redraws on every second instead, and so does the
+    /// dial, the only place that shows `captionsOn`.
     public func changesUntimedForm(from old: MeetingPresence) -> Bool {
         phase != old.phase || offerAppName != old.offerAppName || offerPID != old.offerPID
             || wholeMinutes != old.wholeMinutes

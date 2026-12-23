@@ -33,11 +33,19 @@ final class FakeMeetingSpeech: MeetingSpeech {
         var cancelled: [UUID] = []
         /// Languages with no engine: `beginSession` throws `noEngine`.
         var noEngine: Set<DictationLanguage> = []
+        /// Tracks whose live session cannot open: `beginSession` throws.
+        var noLive: Set<MeetingTrack> = []
         /// Speech flags for every live update; Me's when set.
         var speech: [Bool] = [false]
         var meSpeech: [Bool]?
         /// Confirmed segments by track and the session's update number (1 based), in session milliseconds.
         var live: [MeetingTrack: [Int: [LiveTranscriptSegment]]] = [:]
+        /// Tentative words by track, sent with every live update.
+        var volatile: [MeetingTrack: String] = [:]
+        /// What each live update calls transcribed, by track; without an entry, every second sent so far.
+        var transcribed: [MeetingTrack: Range<Int>] = [:]
+        /// The last segments of a live session that finishes, by track.
+        var liveTail: [MeetingTrack: [LiveTranscriptSegment]] = [:]
         /// Repass replies by track; a missing one returns one segment "final <track>".
         var repass: [MeetingTrack: Result<[LiveTranscriptSegment], MeetingPassFailure>] = [:]
     }
@@ -76,6 +84,9 @@ final class FakeMeetingSpeech: MeetingSpeech {
         }
         try state.withLock { state in
             if state.noEngine.contains(request.language) { throw SpeechServiceError.noEngine(request.language) }
+            if request.kind == .meetingLive, let track = request.track, state.noLive.contains(track) {
+                throw SpeechServiceError.sessionNotFound
+            }
             state.requests[request.sessionID] = request
             state.begins.append(request)
         }
@@ -95,7 +106,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
             let number = state.updates[sessionID] ?? 0
             let flags = track == .me ? (state.meSpeech ?? state.speech) : state.speech
             return LiveTranscriptUpdate(
-                confirmed: state.live[track]?[number] ?? [], volatile: "", speech: flags)
+                confirmed: state.live[track]?[number] ?? [], volatile: state.volatile[track] ?? "", speech: flags,
+                transcribed: state.transcribed[track] ?? 0..<number * 1_000)
         }
     }
 
@@ -111,7 +123,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
         let result: Result<[LiveTranscriptSegment], MeetingPassFailure> = state.withLock { state in
             guard let request = state.requests[sessionID] else { return .success([]) }
             state.finished.append(request)
-            guard kind == .meetingRepass, let track = request.track else { return .success([]) }
+            guard let track = request.track else { return .success([]) }
+            guard kind == .meetingRepass else { return .success(state.liveTail[track] ?? []) }
             return state.repass[track]
                 ?? .success([LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 900, text: "final \(track)")])
         }
@@ -367,6 +380,12 @@ final class GatedMeetingStore: MeetingStore {
         try await base.addSpan(meetingID: meetingID, span)
     }
 
+    func addMeetingMark(meetingID: String, atMs: Int, at time: Date) async throws -> MeetingMark? {
+        try await base.addMeetingMark(meetingID: meetingID, atMs: atMs, at: time)
+    }
+
+    func removeMeetingMark(id: String) async throws { try await base.removeMeetingMark(id: id) }
+
     func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         if resumeFails.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
         return try await base.resumeMeeting(id: id, gapStartMs: gapStartMs, gapEndMs: gapEndMs)
@@ -472,10 +491,8 @@ final class GatedMeetingStore: MeetingStore {
     var micFails = false
     private(set) var systems: [FakeSystemAudio] = []
     private(set) var mics: [NullMic] = []
-    /// Every notice the coordinator showed, on the bar or as a toast.
+    /// Every notice the coordinator showed, each as a toast (#116, add-notch-meetings D10).
     private(set) var notices: [MeetingNotice] = []
-    /// The notices shown on the bar (only the call offer, #116).
-    private(set) var barNotices: [MeetingNotice] = []
     /// Every toast posted, oldest first, and the keys retired.
     private(set) var toasts: [NoticeCenter.FeatureToast] = []
     private(set) var retired: [String] = []
@@ -541,12 +558,8 @@ final class GatedMeetingStore: MeetingStore {
                 clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase,
                 termsAccepted: { [unowned self] in termsAccepted },
                 speakerModelReady: { [unowned self] in speakerModelReady }))
-        coordinator.onNotice = { [unowned self] notice in
-            notices.append(notice)
-            barNotices.append(notice)
-        }
         coordinator.onToast = { [unowned self] notice, toast in
-            notices.append(notice)
+            if let notice { notices.append(notice) }
             toasts.append(toast)
             liveToasts[toast.key] = toasts.count - 1
             return true

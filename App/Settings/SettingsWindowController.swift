@@ -141,6 +141,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Set Up Meetings… and Turn On: the first-use window from Settings.
         var setUp: @MainActor () -> Void
         var recorder: @MainActor () -> AnyView
+        /// Mark moment's recorder (add-notch-meetings D14).
+        var markRecorder: @MainActor () -> AnyView
         var models: @MainActor () -> [MeetingModelRow]
         var download: @MainActor (String) -> Void
         /// Why the main model writes no summaries; nil when it does.
@@ -787,6 +789,7 @@ private struct MeetingsHost: View {
                 setAutoStopSilence: { settings.autoStopSilence = $0 },
                 setConsentReminder: { settings.consentReminder = $0 },
                 setSeparateSpeakers: { settings.separateSpeakers = $0 },
+                setShowsLiveCaptions: { settings.showLiveCaptions = $0 },
                 setSummarizes: { settings.summarizeAutomatically = $0 },
                 setTemplate: { settings.summaryTemplate = MeetingSummaryTemplate(rawValue: $0) ?? .general },
                 meetingAudio: { action in
@@ -807,7 +810,7 @@ private struct MeetingsHost: View {
                 },
                 setUp: { sources.setUp() },
                 download: { sources.download($0) }),
-            recorder: sources.recorder)
+            recorder: sources.recorder, markRecorder: sources.markRecorder)
     }
 }
 

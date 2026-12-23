@@ -47,6 +47,25 @@ public struct BleedDetector: Sendable {
         return Verdict(bleed: true, turnGateOn: true)
     }
 
+    /// Whether the live captions card must leave a Me segment said on speakers out, by what the Others track has said
+    /// by now and without counting it (add-notch-meetings D13). `isBleed` misses a sentence of five to seven words with
+    /// one word heard differently, which breaks up to three trigrams, so a line also repeats the call when the call
+    /// said at least 60% of its words in the same order within 3 s. A phrase with too few words for `isBleed` cannot be
+    /// told from an echo while the call talks over it, so it counts as one then, and also when the call said the same
+    /// words within 3 s.
+    public func mayRepeatCall(_ segment: LiveTranscriptSegment) -> Bool {
+        if Self.isBleed(segment, others: others) { return true }
+        let near = Self.near(segment, others)
+        let (mine, heard) = (Self.words(segment.text), Self.words(near.map(\.text).joined(separator: " ")))
+        guard Self.trigrams(segment.text).count < Self.sharedTrigrams else {
+            return Self.sharedInOrder(mine, heard) * 5 >= mine.count * 3
+        }
+        let talksOver = near.contains {
+            $0.startMilliseconds < segment.endMilliseconds && segment.startMilliseconds < $0.endMilliseconds
+        }
+        return talksOver || heard.contains(mine)
+    }
+
     /// Starts a new route span; returns true when the gate was on and the app should turn it off.
     public mutating func routeChanged(to route: OutputRoute) -> Bool {
         guard route != self.route else { return false }
@@ -58,24 +77,46 @@ public struct BleedDetector: Sendable {
 
     /// True when at least 3 of `me`'s word trigrams appear in the Others text that overlaps it within 3 s.
     public static func isBleed(_ me: LiveTranscriptSegment, others: [LiveTranscriptSegment]) -> Bool {
-        let near = others.filter {
+        let heard = trigrams(near(me, others).map(\.text).joined(separator: " "))
+        return trigrams(me.text).intersection(heard).count >= sharedTrigrams
+    }
+
+    /// The Others segments that overlap `me` within 3 s, in the order they were said.
+    private static func near(
+        _ me: LiveTranscriptSegment, _ others: [LiveTranscriptSegment]
+    ) -> [LiveTranscriptSegment] {
+        others.filter {
             $0.endMilliseconds >= me.startMilliseconds - nearMilliseconds
                 && $0.startMilliseconds <= me.endMilliseconds + nearMilliseconds
-        }
-        guard !near.isEmpty else { return false }
-        let ordered = near.sorted { $0.startMilliseconds < $1.startMilliseconds }
-        let heard = trigrams(ordered.map(\.text).joined(separator: " "))
-        return trigrams(me.text).intersection(heard).count >= sharedTrigrams
+        }.sorted { $0.startMilliseconds < $1.startMilliseconds }
     }
 
     /// The distinct word trigrams of `text`, lower-cased, with punctuation removed.
     static func trigrams(_ text: String) -> Set<[String]> {
-        let words =
-            text.lowercased()
+        let words = words(text)
+        guard words.count >= 3 else { return [] }
+        return Set((0...(words.count - 3)).map { Array(words[$0..<$0 + 3]) })
+    }
+
+    /// How many of `mine` appear in `heard` in the same order, other words between them or not (the longest common
+    /// subsequence).
+    private static func sharedInOrder(_ mine: [String], _ heard: [String]) -> Int {
+        var best = [Int](repeating: 0, count: heard.count + 1)
+        for word in mine {
+            var diagonal = 0
+            for (index, other) in heard.enumerated() {
+                let above = best[index + 1]
+                best[index + 1] = word == other ? diagonal + 1 : max(above, best[index])
+                diagonal = above
+            }
+        }
+        return best[heard.count]
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased()
             .split { !($0.isLetter || $0.isNumber || $0 == "'") }
             .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "'")) }
             .filter { !$0.isEmpty }
-        guard words.count >= 3 else { return [] }
-        return Set((0...(words.count - 3)).map { Array(words[$0..<$0 + 3]) })
     }
 }

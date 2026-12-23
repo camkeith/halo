@@ -507,6 +507,74 @@ extension LocalStore {
         }
     }
 
+    // MARK: Marks (add-notch-meetings D14)
+
+    /// Two marks closer than this are one press.
+    public static let meetingMarkGapMs = 2_000
+
+    /// Marks a moment of a recording meeting. Nil, and nothing stored, when it is not recording, is in Trash or has a
+    /// mark within 2 s. Marks are a time without words, so they stay out of the change journal: the toast and the
+    /// meeting's page undo them.
+    public func addMeetingMark(meetingID: String, atMs: Int, at time: Date) async throws -> MeetingMark? {
+        let stamp = StoreTime.string(from: time)
+        let mark = MeetingMark(
+            id: Self.newID(), meetingID: meetingID, atMs: atMs, createdAt: StoreTime.date(from: stamp) ?? time)
+        return try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO meeting_mark (id, meeting_id, at_ms, created_at)
+                        SELECT ?1, id, ?3, ?4 FROM meeting
+                        WHERE id = ?2 AND state = 'recording' AND trashed_at IS NULL AND NOT EXISTS (
+                          SELECT 1 FROM meeting_mark WHERE meeting_id = ?2 AND abs(at_ms - ?3) < ?5)
+                        """,
+                    arguments: [mark.id, meetingID, atMs, stamp, Self.meetingMarkGapMs])
+                return db.changesCount == 1 ? mark : nil
+            }
+        }
+    }
+
+    public func removeMeetingMark(id: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(sql: "DELETE FROM meeting_mark WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    /// Puts a removed mark back (Undo). False when its meeting is gone.
+    @discardableResult
+    public func restoreMeetingMark(_ mark: MeetingMark) async throws -> Bool {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO meeting_mark (id, meeting_id, at_ms, created_at)
+                        SELECT ?1, id, ?3, ?4 FROM meeting WHERE id = ?2
+                        """,
+                    arguments: [mark.id, mark.meetingID, mark.atMs, StoreTime.string(from: mark.createdAt)])
+                return try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM meeting_mark WHERE id = ?)", arguments: [mark.id]) ?? false
+            }
+        }
+    }
+
+    /// The meeting's marks in time order.
+    public func meetingMarks(meetingID: String) async throws -> [MeetingMark] {
+        try await read { db in try Self.storedMeetingMarks(db, id: meetingID) }
+    }
+
+    static func storedMeetingMarks(_ db: Database, id: String) throws -> [MeetingMark] {
+        try Row.fetchAll(
+            db, sql: "SELECT id, at_ms, created_at FROM meeting_mark WHERE meeting_id = ? ORDER BY at_ms, id",
+            arguments: [id]
+        ).map { row in
+            MeetingMark(
+                id: row["id"], meetingID: id, atMs: row["at_ms"],
+                createdAt: StoreTime.date(from: row["created_at"]) ?? .distantPast)
+        }
+    }
+
     // MARK: Trash
 
     /// Moves the meeting to Trash through the journal, hiding it from search and lists. Its audio stays, encrypted
@@ -757,7 +825,8 @@ extension LocalStore {
     static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
         guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
         return try MeetingPlaybackSnapshot(
-            record: record, segments: storedMeetingSegments(db, id: id), speakers: storedMeetingSpeakers(db, id: id))
+            record: record, segments: storedMeetingSegments(db, id: id), speakers: storedMeetingSpeakers(db, id: id),
+            marks: storedMeetingMarks(db, id: id))
     }
 
     private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {

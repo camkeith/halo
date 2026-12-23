@@ -108,6 +108,21 @@ enum NoticeFixtures {
         #expect(quiet.announce.priority == .medium)
     }
 
+    /// A feature can say its own sentence to VoiceOver (the call offer names the chord that records,
+    /// add-notch-meetings D10); an empty one keeps the title and detail, and the priority stays the tier's and role's.
+    @Test func aFeaturesOwnSentenceReplacesTheSpokenTitle() {
+        func notice(_ announcement: String?, role: HaloNotice.Role = .info) -> HaloNotice {
+            NoticeCatalog.feature(
+                id: UUID(), key: "meeting.offer", title: "Zoom is using your mic.", detail: nil, role: role,
+                actionVerb: "Record", life: 20, announcement: announcement)
+        }
+        let spoken = "Zoom is using your mic. Record from the Halo menu or press Option-Command-R."
+        #expect(notice(spoken).announce == .init(text: spoken, priority: .medium))
+        #expect(notice(spoken).title == "Zoom is using your mic.")
+        #expect(notice(spoken, role: .warning).announce.priority == .high)
+        for none in [nil, ""] { #expect(notice(none).announce.text == "Zoom is using your mic.") }
+    }
+
     @Test func livesFollowTheAction() {
         for notice in all {
             let expected: TimeInterval =

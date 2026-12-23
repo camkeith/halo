@@ -405,17 +405,41 @@
             let dial = try #require(Self.dial(rig))
             #expect(
                 dial.slots.map { $0?.id } == [
-                    .pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more,
+                    .pauseMeeting, .recordMeeting, .openMeeting, .markMoment, .start, .captions, nil, .more,
                 ])
             #expect(dial.meta.text == "Recording \u{00B7} stays on this Mac")
             // Stop goes last: an accepted Stop closes the dial (D8), so a control of the closed dial does nothing.
-            for index in [0, 2, 1, 2] {
+            for index in [0, 2, 3, 1, 3] {
                 let slot = try #require(dial.slots[index])
                 rig.host.perform(slot.action)
             }
             #expect(
-                performed.actions == [.pauseMeeting, .openMeeting, .stopMeeting],
-                "Open meeting after Stop closed the dial does nothing")
+                performed.actions == [.pauseMeeting, .openMeeting, .markMoment, .stopMeeting],
+                "Mark moment after Stop closed the dial does nothing")
+        }
+
+        /// Live captions switch from the dial (D13): the control then names the other way, and the second click of a
+        /// double-click never undoes the first.
+        @Test func liveCaptionsSwitchOnceFromTheDial() throws {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            clock.now += 1
+            let show = try #require(Self.dial(rig)?.slots[5])
+            #expect(show.id == .captions && show.action == .showCaptions(true) && !show.pressed)
+            rig.host.perform(show.action)
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 0, captionsOn: true))
+            let hide = try #require(Self.dial(rig)?.slots[5])
+            #expect(hide.action == .showCaptions(false) && hide.pressed)
+            rig.host.perform(show.action)
+            rig.host.perform(hide.action)
+            #expect(performed.actions == [.showCaptions(true)], "neither the old control nor a quick second click acts")
+            clock.now += 0.301
+            rig.host.perform(hide.action)
+            #expect(performed.actions == [.showCaptions(true), .showCaptions(false)])
+            #expect(rig.host.committed == .capturingDial, "the dial stays open")
         }
 
         @Test func thePinnedMeetingDialPausesOnReturn() throws {

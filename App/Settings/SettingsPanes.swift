@@ -373,7 +373,7 @@ enum MeetingsPaneBuilder {
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
             consentReminder: settings.consentReminder, separateSpeakers: settings.separateSpeakers,
-            summarizes: settings.summarizeAutomatically,
+            showsLiveCaptions: settings.showLiveCaptions, summarizes: settings.summarizeAutomatically,
             summaryNote: summaryNote,
             template: settings.summaryTemplate.rawValue,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },

@@ -25,6 +25,8 @@ public struct MeetingViewActions: Sendable {
     /// Marks the meeting as one whose voices may be compared and writes its final transcript again.
     public var tellSpeakersApart: @MainActor @Sendable () -> Void
     public var downloadSpeakerModel: @MainActor @Sendable () -> Void
+    /// Remove on a marked moment, by its id (add-notch-meetings D14).
+    public var removeMark: @MainActor @Sendable (String) -> Void
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -43,6 +45,7 @@ public struct MeetingViewActions: Sendable {
         nameSpeakers: @escaping @MainActor @Sendable ([String: String?]) -> Void = { _ in },
         tellSpeakersApart: @escaping @MainActor @Sendable () -> Void = {},
         downloadSpeakerModel: @escaping @MainActor @Sendable () -> Void = {},
+        removeMark: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         rowAppeared: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.rename = rename
@@ -59,6 +62,7 @@ public struct MeetingViewActions: Sendable {
         self.nameSpeakers = nameSpeakers
         self.tellSpeakersApart = tellSpeakersApart
         self.downloadSpeakerModel = downloadSpeakerModel
+        self.removeMark = removeMark
         self.rowAppeared = rowAppeared
     }
 }
@@ -505,6 +509,8 @@ public struct MeetingView: View {
                         .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
                         MeetingGapView(gap: gap, collapsed: collapsed)
+                    case .mark(let mark):
+                        MeetingMarkView(mark: mark, collapsed: collapsed) { actions.removeMark(mark.id) }
                     }
                 }
             }
@@ -1093,6 +1099,49 @@ private struct MeetingGapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A marked moment (add-notch-meetings D14): the flag in the gutter and "Marked 12:04", with Remove Mark under the
+/// pointer, from the keyboard, in its menu and for VoiceOver.
+private struct MeetingMarkView: View {
+    let mark: MeetingMarkRow
+    let collapsed: Bool
+    let remove: () -> Void
+    @State private var isHovered = false
+    @FocusState private var isButtonFocused: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Image(systemName: "flag")
+                .font(.system(size: 11, weight: .medium))
+                .frame(
+                    width: collapsed
+                        ? nil
+                        : HaloTokens.Layout.transcriptTimestampGutter + HaloTokens.Layout.transcriptSpeakerGutter,
+                    alignment: .leading
+                )
+                .padding(.trailing, collapsed ? HaloTokens.Spacing.sm : 0)
+            Text(mark.text).haloTextStyle(HaloTokens.Typography.caption)
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(MeetingViewState.removeMark)
+            .focused($isButtonFocused)
+            .opacity(isHovered || isButtonFocused ? 1 : 0)
+            .padding(.leading, HaloTokens.Spacing.xs)
+            .accessibilityHidden(true)
+        }
+        .foregroundStyle(HaloTokens.Color.ink2.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .contextMenu { Button(MeetingViewState.removeMark, action: remove) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(mark.text)
+        .accessibilityAction(named: MeetingViewState.removeMark, remove)
     }
 }
 
