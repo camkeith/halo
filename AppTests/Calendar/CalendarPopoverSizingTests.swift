@@ -198,7 +198,8 @@ import Testing
         }
         model.selection = .event(CalendarModelHarness.key("invitation"))
         try #require(await eventually { text().contains("Synthetic guest") }, "\(text())")
-        #expect(text().contains { $0.contains("From Jon. You accepted.") }, "\(text())")
+        // The details fill in one after the other.
+        #expect(await eventually { text().contains { $0.contains("From Jon. You accepted.") } }, "\(text())")
         #expect(!text().contains("Jon"), "\(text())")
     }
 
