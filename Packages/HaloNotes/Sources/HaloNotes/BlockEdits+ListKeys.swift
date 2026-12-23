@@ -25,7 +25,8 @@ extension BlockEdits {
         return document.returnKey(at: selection.location)
     }
 
-    /// Tab in a list item: indents it and its nested lines by the earlier sibling's content offset.
+    /// Tab in a list item: indents it and its nested lines by the earlier sibling's content offset, or to the column of the
+    /// items already nested there.
     public static func indent(in text: String, selection: NSRange) -> KeyResult {
         let document = Document(text)
         guard document.region(of: selection) == .body else { return .notApplicable }
