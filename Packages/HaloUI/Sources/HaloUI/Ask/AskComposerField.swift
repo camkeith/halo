@@ -268,15 +268,20 @@ public final class AskComposerTextView: NSTextView {
     static let font = NSFont.systemFont(ofSize: HaloTokens.Typography.readingHuman.size)
 
     var maxLines = Int(HaloTokens.Layout.composerMaxLines)
-    var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    // A separate, click-through view can disappear even when TextKit redraws only edited glyphs.
+    private final class Hint: NSTextField {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    private let hint = Hint(labelWithString: "")
+    var placeholder = "" { didSet { if placeholder != oldValue { updatePlaceholder() } } }
     /// Shown instead under the composer's narrow size class (R2.6), decided from this view's own width in the same
     /// layout pass, never by measuring after display.
-    var shortPlaceholder: String? { didSet { if shortPlaceholder != oldValue { needsDisplay = true } } }
+    var shortPlaceholder: String? { didSet { if shortPlaceholder != oldValue { updatePlaceholder() } } }
     /// The field is the composer's width less its 16 pt insets, so the 440 pt composer threshold is 408 here.
     static let shortPlaceholderBelow: CGFloat = 440 - 2 * 16
     var menuOpen = false
     var dictating = false
-    var increaseContrast = false { didSet { if increaseContrast != oldValue { needsDisplay = true } } }
+    var increaseContrast = false { didSet { if increaseContrast != oldValue { updatePlaceholder() } } }
     var isLongPaste: (String) -> Bool = { _ in false }
     var actions = AskComposerFieldActions() {
         didSet {
@@ -347,6 +352,13 @@ public final class AskComposerTextView: NSTextView {
         defaultParagraphStyle = paragraph
         typingAttributes = Self.attributes
         textStorage?.delegate = self
+        hint.setAccessibilityElement(false)
+        hint.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.lineHeight * 2)
+        hint.autoresizingMask = [.width]
+        hint.maximumNumberOfLines = 2
+        hint.lineBreakMode = .byWordWrapping
+        addSubview(hint)
+        updatePlaceholder()
         setAccessibilityLabel("Ask Halo")
         setAccessibilityHelp("Return sends. Shift-Return adds a line.")
     }
@@ -376,7 +388,7 @@ public final class AskComposerTextView: NSTextView {
         }
         typingAttributes = Self.attributes
         enclosingFieldView?.textHeightMayHaveChanged()
-        needsDisplay = true
+        updatePlaceholder()
     }
 
     // MARK: Origins
@@ -427,6 +439,7 @@ public final class AskComposerTextView: NSTextView {
 
     fileprivate func textChanged(in range: NSRange, by delta: Int) {
         let text = string
+        hint.isHidden = !text.isEmpty
         let old = range.location..<range.location + range.length - delta
         if case .draft = source { states = [:] }
         if undoManager?.isUndoing == true || undoManager?.isRedoing == true {
@@ -694,18 +707,15 @@ public final class AskComposerTextView: NSTextView {
     public override func setFrameSize(_ newSize: NSSize) {
         let crossed = (frame.width < Self.shortPlaceholderBelow) != (newSize.width < Self.shortPlaceholderBelow)
         super.setFrameSize(newSize)
-        if crossed { needsDisplay = true }
+        if crossed { updatePlaceholder() }
     }
 
-    public override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let placeholder = visiblePlaceholder
-        guard string.isEmpty, !placeholder.isEmpty else { return }
+    private func updatePlaceholder() {
+        hint.isHidden = !string.isEmpty
         var attributes = Self.attributes
         let token = increaseContrast ? HaloTokens.Color.ink : HaloTokens.Color.ink2
         attributes[.foregroundColor] = token.nsColor
-        let rect = NSRect(x: 0, y: 0, width: bounds.width, height: Self.lineHeight * 2)
-        (placeholder as NSString).draw(with: rect, options: [.usesLineFragmentOrigin], attributes: attributes)
+        hint.attributedStringValue = NSAttributedString(string: visiblePlaceholder, attributes: attributes)
     }
 
     public override func accessibilityPlaceholderValue() -> String? { visiblePlaceholder }

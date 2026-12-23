@@ -1325,6 +1325,9 @@ import Testing
         #expect(text(added) == "Example is downloaded.")
         #expect(text(ModelRegistry.qwen35_9B.id) == "Example is downloaded.")
         #expect(text(Self.ultra) == "Example is ready. Dictation runs on this Mac.")
+        for spec in ModelRegistry.meetings + [ModelRegistry.qwen3Embedding, ModelRegistry.s1MiniQ4KM] {
+            #expect(text(spec.id) == "Example is downloaded.")
+        }
     }
 
     @Test func aDownloadSuccessClearsAQueuedM3() {

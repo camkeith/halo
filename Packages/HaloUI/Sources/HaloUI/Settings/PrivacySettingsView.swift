@@ -113,7 +113,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let suggestsNamesLine =
         "Halo looks for names in your notes and finished meetings, on this Mac. Nothing is added until you choose it. "
         + "Turning this off erases the suggestions and keeps everyone you added."
-    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in Halo's text"
+    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in notes"
     public static let textServicesLine =
         "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
     public var meetings: Meetings

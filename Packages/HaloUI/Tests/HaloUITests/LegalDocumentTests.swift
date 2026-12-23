@@ -160,7 +160,7 @@ import Testing
         #expect(privacy.contains("whatever Keep dictations says"))
         #expect(privacy.contains("Only when you click Load, or Load All"))
         #expect(privacy.contains("**Remove from history**, in a note's History"))
-        #expect(privacy.contains("Allow Writing Tools, Look Up, Translate and Services in Halo's text"))
+        #expect(privacy.contains("Allow Writing Tools, Look Up, Translate and Services in notes"))
         #expect(!privacy.contains("Halo has no switch that sends its text to Apple"))
         #expect(!privacy.contains("it is not written into a note"))
         #expect(!privacy.contains("**Version history** would"))

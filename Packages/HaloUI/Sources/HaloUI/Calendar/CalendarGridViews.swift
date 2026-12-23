@@ -53,10 +53,11 @@ public struct EventBlockView: View {
         self.content = content
         self.state = state
         self.swatch = swatch
-        self.size = size
+        let width = max(0, size.width)
+        self.size = CGSize(width: width, height: size.height)
         self.titleSize = titleSize
         self.increaseContrast = increaseContrast
-        self.textSpan = textSpan ?? 0...size.width
+        self.textSpan = textSpan ?? 0...width
     }
 
     private var appearance: BlockAppearance {

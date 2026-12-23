@@ -622,6 +622,22 @@ import Testing
         }
     }
 
+    @Test func narrowWeekKeepsItsTitleWithTimeZoneSupport() async throws {
+        let section = try await section(hiding: 1)
+        section.update {
+            $0.timeZoneSupport = true
+            $0.displayZoneID = "Europe/London"
+        }
+        section.show(.week, containing: FakeCalendar.date(9))
+        let header = try Header(section, width: 500)
+        let title = NSHostingView(
+            rootView: Text(try #require(section.titles.last))
+                .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
+        ).fittingSize.width
+        #expect(header.title.width >= title * 0.85)
+        #expect(header.end <= 500 - HaloTokens.Spacing.lg + 1)
+    }
+
     /// While its list is open the button stays, also once nothing is hidden any more; it is not cut then either.
     @Test func theHiddenButtonIsNotCutWhenNothingIsHiddenAnyMore() async throws {
         let section = try await section(hiding: 1)

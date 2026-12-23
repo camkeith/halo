@@ -93,7 +93,7 @@ import Testing
         #expect(DictationSettingsViewState.alsoAddToTodayTitle == "Also add to Today")
         #expect(
             PrivacySettingsViewState.textServicesTitle
-                == "Allow Writing Tools, Look Up, Translate and Services in Halo's text")
+                == "Allow Writing Tools, Look Up, Translate and Services in notes")
         #expect(
             PrivacySettingsViewState.textServicesLine
                 == "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."

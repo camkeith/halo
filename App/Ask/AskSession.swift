@@ -203,7 +203,7 @@ import Observation
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
         languageModels: LanguageModelCoordinator? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
-        openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.open() },
+        openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.requestAndOpen() },
         checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
         openSpeechModels: @escaping @MainActor () -> Void = {},
         writeToPasteboard: ((String) -> Bool)? = nil,

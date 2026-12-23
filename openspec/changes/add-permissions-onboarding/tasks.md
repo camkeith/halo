@@ -175,3 +175,8 @@ Run each on the dev Mac with a `make build` Debug app at `build/DerivedData/Buil
 - [x] Verify the model check track stays inside its bounds, the grant label stays still and adjacent steps never stack.
 - [x] Verify speech exercises show the current engine state, offer the relevant recovery and allow skipping.
 - [x] Review a native window recording through completion.
+
+## Flow review (2026-12-23)
+
+- [x] Keep the guide shadow outside its clickable window so adjacent System Settings controls remain reachable.
+- [x] Request microphone access from Ask and Privacy when onboarding was skipped, before opening the microphone pane.

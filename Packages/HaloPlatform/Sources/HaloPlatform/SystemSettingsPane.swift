@@ -94,6 +94,12 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
     /// User-initiated repairs outside onboarding, which manages its own prompt and guide sequence.
     @MainActor public func requestAndOpen() {
         switch self {
+        case .microphone where PermissionProbes.live.microphone() == .notDetermined:
+            Task {
+                _ = await PermissionRequests.microphone()
+                open()
+            }
+            return
         case .typing where ControlPermission.liveScope() == .notGranted:
             #if !HALO_APP_STORE
                 if PermissionRegime.current == .protectionOverride { PermissionRequests.requestPostEvent() }

@@ -245,3 +245,8 @@ For 16.6, the same CI job ran standalone HaloCore SwiftPM tests (410 passed in 5
 For 16.8, `openspec validate add-calendar-views --strict` ran directly on `7ca69f54751223033ad51fbcc1bb1e447aea6637` and reported `Change 'add-calendar-views' is valid`.
 
 Calendar privacy follow-up: a detail or move lookup checks the resolved record’s calendar before reading participants, notes or alarms. A confirmed move into a hidden calendar closes its popover and clears the matching selection. `CalendarInviteePrivacyTests.movingAnOpenEventToAHiddenCalendarDropsSelectionWithoutReadingItsPrivateFields` covers a populated popover, a far move and the getter counts. The CalendarInviteePrivacyTests suite passed in the cited App CI job.
+
+## Flow review (2026-12-23)
+
+- [x] Shorten the time zone menu in narrow headers and describe what a recorded meeting retains.
+- [x] Keep event and overflow row frames finite during zero-width Day and narrow Week layout.

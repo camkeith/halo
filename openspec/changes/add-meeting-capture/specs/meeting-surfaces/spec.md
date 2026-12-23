@@ -9,6 +9,11 @@ Defines what the owner sees and touches for meetings: the floating bar's meeting
 ### Requirement: Bar meeting mode
 While a meeting records, the floating bar SHALL show the Meeting recording state at 300 by 36 pt: the thick hourglass in the 28 pt well, a solid 8 pt gold dot, the label "Recording", an `h:mm:ss` timer in Martian Mono, Pause and Stop buttons, and a body that opens the meeting.
 
+#### Scenario: Move the recording bar
+- **WHEN** the owner drags the body during recording or pause
+- **THEN** the bar SHALL move within the chosen display without opening the meeting or changing recording state
+- **AND** the bar SHALL keep that position through timer updates and pause or resume for this meeting
+
 #### Scenario: Timer format
 - **WHEN** a meeting has recorded for 1 hour, 2 minutes and 3 seconds
 - **THEN** the bar's timer reads `1:02:03`

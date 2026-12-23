@@ -215,7 +215,8 @@ public struct MainWindowView: View {
                     .accessibilityHidden(true)
                 CommandOverlay(
                     mode: mode, context: state.paletteContext,
-                    catalog: OverlayCatalog(snapshot: state.snapshot, registry: state.registry)
+                    catalog: OverlayCatalog(snapshot: state.snapshot, registry: state.registry),
+                    refocus: state.overlayRefocus
                 ) { effect in
                     handle(effect)
                 }

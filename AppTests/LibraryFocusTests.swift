@@ -76,6 +76,22 @@ import Testing
         }
     }
 
+    @Test func commandKRefocusesAnOpenPaletteWithoutClearingIt() async throws {
+        let (controller, _) = makeController()
+        defer { controller.window.close() }
+        try await settle(controller)
+        let window = controller.window
+        controller.showCommandPalette(nil)
+        try await waitUntil { overlayFieldIsEditing(window) }
+        window.sendEvent(Key.character("g").event(in: window))
+        try await waitUntil { editedField(window)?.stringValue == "g" }
+        controller.searchLibrary(nil)
+        try await waitUntil { toolbarSearchFieldIsEditing(window) }
+        controller.showCommandPalette(nil)
+        try await waitUntil { overlayFieldIsEditing(window) }
+        #expect(editedField(window)?.stringValue == "g")
+    }
+
     @Test func commandDeleteStaysWithSearchField() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }

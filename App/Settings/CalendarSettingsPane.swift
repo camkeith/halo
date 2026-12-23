@@ -19,7 +19,8 @@ struct CalendarSettingsPane: View {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     Text(
                         "Halo reads your calendar while Calendar is open. "
-                            + "Event details stay in memory and are never saved by Halo."
+                            + "A recorded meeting can keep its event title, identifier and date. "
+                            + "If you connect Calendar History, Halo also saves past events in your library."
                     )
                     Text(
                         "Changes appear here as soon as your Mac's calendar has them. "

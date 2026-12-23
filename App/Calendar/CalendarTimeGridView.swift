@@ -623,7 +623,8 @@ private struct CalendarClusterListBlock: View {
             if canDrawEvents {
                 ForEach(Array(more.rows.enumerated()), id: \.element) { index, key in
                     if let event = context.grid.occurrences[key] {
-                        let frame = more.rowFrame(index).insetBy(dx: 2, dy: 0)
+                        let rowFrame = more.rowFrame(index)
+                        let frame = rowFrame.insetBy(dx: min(2, rowFrame.width / 2), dy: 0)
                         row(event, size: frame.size, calendar: calendar)
                             .offset(x: frame.minX, y: frame.minY)
                     }
@@ -781,7 +782,7 @@ struct CalendarDayHeaderView: View {
                                 .haloTextStyle(HaloTokens.Typography.caption)
                                 .foregroundStyle(HaloTokens.Color.ink2.color)
                                 .frame(
-                                    width: strip.columnWidth - 4,
+                                    width: max(0, strip.columnWidth - 4),
                                     height: rows.height(ofRow: allDay.visibleRowCount - 1), alignment: .leading
                                 )
                                 .padding(.leading, HaloTokens.Spacing.xs)
@@ -835,7 +836,7 @@ struct CalendarDayHeaderView: View {
     ) -> some View {
         if let occurrence = context.grid.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
             let day = context.grid.days[segment.firstColumn]
-            let width = CGFloat(segment.columnCount) * strip.columnWidth - 2
+            let width = max(0, CGFloat(segment.columnCount) * strip.columnWidth - 2)
             let barX = strip.x(ofColumn: strip.window.column(of: day)) + 1
             let barHeight = rows.barHeight(ofRow: segment.row)
             let showingDetail = context.model.openPopover == .event(segment.key)

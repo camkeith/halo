@@ -27,8 +27,6 @@ final class SettingsGuidePanel: NSPanel {
         }
     }
 
-    /// Room around the guide for its popover shadow (DESIGN.md: 0 8 24 at 14 percent).
-    private static let shadowMargin = HaloTokens.Spacing.xl2
     /// The guide's distance from the visible frame's top and trailing edges.
     private static let edgeInset = HaloTokens.Spacing.xl2
 
@@ -53,8 +51,8 @@ final class SettingsGuidePanel: NSPanel {
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        // The SwiftUI content draws the popover shadow; the window server's shadow would be a second one.
-        hasShadow = false
+        // Keep the shadow outside the panel so clicks beside the guide reach System Settings.
+        hasShadow = true
         contentView = hosting
     }
 
@@ -119,10 +117,9 @@ final class SettingsGuidePanel: NSPanel {
         guard let screen = anchorWindow?.screen ?? NSScreen.main else { return }
         let size = hosting.fittingSize
         let visible = screen.visibleFrame
-        let margin = Self.shadowMargin
         let origin = NSPoint(
-            x: visible.maxX - Self.edgeInset - size.width + margin,
-            y: visible.maxY - Self.edgeInset + margin - size.height)
+            x: visible.maxX - Self.edgeInset - size.width,
+            y: visible.maxY - Self.edgeInset - size.height)
         setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
@@ -156,7 +153,7 @@ final class SettingsGuidePanel: NSPanel {
     }
 }
 
-/// The guide with room for its popover shadow.
+/// The panel fits the guide exactly.
 private struct GuideContent: View {
     var title = ""
     var lines: [String] = []
@@ -174,10 +171,6 @@ private struct GuideContent: View {
                 SettingsGuideView(title: title, lines: lines, phase: phase, backToHalo: backToHalo, close: close)
             }
         }
-        // One shadow from the flattened card, so the hallmark chip and buttons inside cast none of their own.
-        .compositingGroup()
-        .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
-        .padding(HaloTokens.Spacing.xl2)
     }
 }
 

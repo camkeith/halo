@@ -16,6 +16,7 @@ public struct FloatingBarView: View {
     /// The recorded pause chord as macOS writes it ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
     private let pauseShortcut: String?
     private let stop: () -> Void
+    private let moveMeeting: (CGPoint) -> Void
     /// True when the host draws the material behind the bar and the shadow around it (the live `FloatingBarPanel`).
     /// The view then has no room around the bar, and draws the stone tint as a plain fill instead of its own glass,
     /// which in that clear panel adapts to the windows behind it and washed a light bar over a dark window out to
@@ -43,6 +44,7 @@ public struct FloatingBarView: View {
         rehearsal: Bool = false,
         pauseShortcut: String? = nil,
         hovered: Bool = false,
+        moveMeeting: @escaping (CGPoint) -> Void = { _ in },
         hoverChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         _hovering = State(initialValue: hovered)
@@ -55,6 +57,7 @@ public struct FloatingBarView: View {
         self.open = open
         self.pauseShortcut = pauseShortcut
         self.stop = stop
+        self.moveMeeting = moveMeeting
         self.hostMaterial = hostMaterial
         self.hoverChanged = hoverChanged
     }
@@ -161,20 +164,28 @@ public struct FloatingBarView: View {
     /// timer (`MeetingBarState.timerText`), Pause or Resume and Stop. The body opens the meeting. The fill carries the motion; the dot never moves.
     private func meetingRow(_ state: MeetingBarState) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
-            well
-            HStack(spacing: HaloTokens.Spacing.xs) {
-                RecordingDot(token: state.dotToken)
-                Text(state.label)
-                    .haloTextStyle(HaloTokens.Typography.label)
-                    .foregroundStyle(HaloTokens.Color.ink.color)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                well
+                HStack(spacing: HaloTokens.Spacing.xs) {
+                    RecordingDot(token: state.dotToken)
+                    Text(state.label)
+                        .haloTextStyle(HaloTokens.Typography.label)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Text(state.timerText)
+                    .haloTextStyle(HaloTokens.Typography.monoTimer)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
                     .lineLimit(1)
+                    .accessibilityLabel(state.timerText)
             }
-            Spacer(minLength: 0)
-            Text(state.timerText)
-                .haloTextStyle(HaloTokens.Typography.monoTimer)
-                .foregroundStyle(HaloTokens.Color.ink2.color)
-                .lineLimit(1)
-                .accessibilityLabel(state.timerText)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .onChanged { moveMeeting($0.startLocation) }
+                    .exclusively(before: TapGesture().onEnded { open() })
+            )
             BarIconButton(
                 label: state.pauseAccessibilityLabel, help: state.pauseAccessibilityLabel,
                 systemName: state.isPaused ? "play.fill" : "pause.fill", reduceMotion: motionReduced, action: pause)
@@ -182,8 +193,6 @@ public struct FloatingBarView: View {
                 label: MeetingBarState.stopAccessibilityLabel, help: MeetingBarState.stopAccessibilityLabel,
                 systemName: "stop.fill", reduceMotion: motionReduced, action: stop)
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: open)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.accessibilityLabel)
         .accessibilityAction(named: "Open meeting", open)

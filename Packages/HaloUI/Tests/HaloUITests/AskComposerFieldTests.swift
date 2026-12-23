@@ -47,6 +47,31 @@ import Testing
     private let upKey: (UInt16, String) = (126, String(UnicodeScalar(NSUpArrowFunctionKey)!))
     private let downKey: (UInt16, String) = (125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
 
+    @Test func nativeEditsRedrawThePlaceholder() throws {
+        let (view, _) = makeField()
+        let field = view.textView
+        field.placeholder = "Ask anything"
+        let hint = try #require(
+            field.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Ask anything" })
+        #expect(!hint.isHidden)
+        #expect(hint.hitTest(.zero) == nil)
+        field.insertText("how", replacementRange: NSRange(location: 0, length: 0))
+        #expect(hint.isHidden)
+        #expect(field.string == "how")
+        field.setSelectedRange(NSRange(location: 1, length: 0))
+        field.insertText("e", replacementRange: field.selectedRange())
+        #expect(hint.isHidden)
+        #expect(field.selectedRange().location == 2)
+        field.selectAll(nil)
+        field.deleteBackward(nil)
+        #expect(field.string.isEmpty)
+        #expect(!hint.isHidden)
+        field.replaceAll(with: "Restored draft")
+        #expect(hint.isHidden)
+        field.replaceAll(with: "")
+        #expect(!hint.isHidden)
+    }
+
     @Test func heightGrowsOneLinePerWrappedLineAndStopsAtTheCap() {
         let (view, _) = makeField(width: 240, maxLines: 10)
         let line = AskComposerTextView.lineHeight

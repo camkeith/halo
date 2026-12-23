@@ -165,8 +165,8 @@ enum NoticeMapping {
             }
         }
         if ready.count == 1, let id = ready.first {
-            let isLanguageModel = !(ModelRegistry.all + ModelRegistry.meetings).contains { $0.id == id }
-            diff.posts.append(NoticeCatalog.m2(modelID: id, modelName: name(id), isLanguageModel: isLanguageModel))
+            let speech = id == ModelRegistry.parakeetUltra.id || id == ModelRegistry.parakeetV2.id
+            diff.posts.append(NoticeCatalog.m2(modelID: id, modelName: name(id), downloadOnly: !speech))
         } else if ready.count > 1 {
             diff.posts.append(NoticeCatalog.m6(count: ready.count))
         }

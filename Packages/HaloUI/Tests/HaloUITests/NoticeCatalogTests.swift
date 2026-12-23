@@ -27,7 +27,7 @@ enum NoticeFixtures {
             NoticeCatalog.m4(modelID: "parakeet-ultra", modelName: model, neededGB: 1.2, freeGB: 0.4),
             NoticeCatalog.m5(modelID: "parakeet-ultra", modelName: model),
             NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model),
-            NoticeCatalog.m2(modelID: "qwen", modelName: model, isLanguageModel: true), NoticeCatalog.m6(count: 2),
+            NoticeCatalog.m2(modelID: "qwen", modelName: model, downloadOnly: true), NoticeCatalog.m6(count: 2),
             NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.library(.forgetRefused),
             NoticeCatalog.library(.forgetIncomplete), NoticeCatalog.library(.erasureIncomplete(.trash)),
             NoticeCatalog.c2(),

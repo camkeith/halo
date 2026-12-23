@@ -195,6 +195,20 @@ struct CalendarSectionHeader: View {
         .onChange(of: section.model.period) { _, _ in section.dismissHiddenList() }
     }
 
+    private func zoneMenu<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        Menu {
+            ForEach(section.timeZoneChoices, id: \.identifier) { zone in
+                Button(zone.localizedName(for: .generic, locale: .current) ?? zone.identifier) {
+                    section.setDisplayZone(zone)
+                }
+            }
+        } label: {
+            label()
+        }
+        .controlSize(.small)
+        .fixedSize()
+    }
+
     @ViewBuilder private func view(for item: CalendarHeaderItem) -> some View {
         switch item {
         case .previous:
@@ -248,19 +262,16 @@ struct CalendarSectionHeader: View {
             .accessibilityLabel(label ?? "Nothing hidden")
             .layoutPriority(1)
         case .timeZone:
-            Menu(
+            let name =
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)
-                    ?? section.displayZone.identifier
-            ) {
-                ForEach(section.timeZoneChoices, id: \.identifier) { zone in
-                    Button(zone.localizedName(for: .generic, locale: .current) ?? zone.identifier) {
-                        section.setDisplayZone(zone)
-                    }
-                }
+                ?? section.displayZone.identifier
+            ViewThatFits(in: .horizontal) {
+                zoneMenu { Text(name) }
+                zoneMenu { Image(systemName: "globe") }
             }
-            .controlSize(.small)
-            .fixedSize()
-            .help("Time zone")
+            .help("Time zone: \(name)")
+            .accessibilityLabel("Time zone")
+            .accessibilityValue(name)
         case .views:
             ViewThatFits(in: .horizontal) {
                 viewPicker.pickerStyle(.segmented).frame(idealWidth: Self.segmentsRoom)

@@ -283,3 +283,7 @@ Conventions for every task:
 - **Archive order:** archive after `add-app-scaffold`, because this change ADDs a requirement to its `app-shell` capability.
 - **Later UI changes** (`add-permissions-onboarding`, `add-floating-bar`, `add-library-views` and onward) register their windows in `App/WindowSnapshot.swift`, attach the light and dark PNGs to their review, and follow the D3 detail-view rule.
 - **`upgrade-toolchain-xcode-27`:** re-runs tasks 2.5, 4.2 and 4.3 on Xcode 27.2 and macOS 27 (K3).
+
+## Flow review (2026-12-23)
+
+- [x] Return focus to the open command palette on repeated Command-K without clearing its query.
