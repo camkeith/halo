@@ -82,6 +82,7 @@ public enum AskQueryTerms {
         var phrases: [String] = []
         var unquoted = extractPhrases(question, into: &phrases)
         unquoted = unquoted.replacing("&", with: " and ")
+        unquoted = unquoted.replacing(/(?i)\b(who|when|where)['\u{2019}]s\b/) { "\($0.1) is" }
         // "Run me through Wednesday" asks for a summary, and does not end at Wednesday.
         unquoted = unquoted.replacingOccurrences(
             of: #"\b((bring|catch|get)\s+(me|us)\s+up(\s+to\s+(speed|date))?|fill\s+(me|us)\s+in"#
@@ -450,9 +451,9 @@ public enum AskQueryTerms {
         if dates.count == 1, last.reach == .itself {
             // A lone day is read as it stands, unless the question may ask for what is ahead: "is Jon free on Friday",
             // "is it done by the call on Friday", "what is due this week". `namedRange` then keeps the day.
-            return isUnfinished(last) && asksForWhatIsToCome(words)
-                || last.name == .weekday && !isPast && before.last != "from"
-                    && (asksInThePresent(words) || before.contains("by"))
+            let isAskedNow = !isPast && before.last != "from"
+            return isUnfinished(last) && (asksForWhatIsToCome(words) || isAskedNow && asksInThePresent(words))
+                || last.name == .weekday && isAskedNow && (asksInThePresent(words) || before.contains("by"))
         }
         // Nothing has happened since a day still to come, or is older or newer than it.
         if last.reach == .onward && isSince(before)
@@ -489,7 +490,11 @@ public enum AskQueryTerms {
                 return true
             }
         }
-        return time.dates.contains(where: \.isBare) && asksForWhatIsToCome(words)
+        return asksForADayToCome(time)
+    }
+
+    private static func asksForADayToCome(_ time: Time) -> Bool {
+        time.dates.contains(where: \.isBare) && asksForWhatIsToCome(time.words)
     }
 
     private static func asksForWhatIsToCome(_ words: [String]) -> Bool {
@@ -498,9 +503,11 @@ public enum AskQueryTerms {
                 || zip(words, words.dropFirst()).contains { $0 == "left" && $1 == "to" })
     }
 
-    /// "Does Jon come on Friday", "when is the call on Friday". "Can you" and "do you" ask Halo.
+    /// "Does Jon come on Friday", "who does the gutter on Friday", "what time is the call on Friday". "Can you" and "do
+    /// you" ask Halo.
     private static func asksInThePresent(_ words: [String]) -> Bool {
-        let verb = words.first == "when" ? words.dropFirst() : words[...]
+        let lead = words.starts(with: ["what", "time"]) ? 2 : ["when", "where", "who"].contains(words.first) ? 1 : 0
+        let verb = words.dropFirst(lead)
         return verb.first.map(presentWords.contains) ?? false && verb.dropFirst().first != "you"
     }
 
@@ -644,7 +651,8 @@ public enum AskQueryTerms {
         let looksAhead = looksAhead(words)
         guard dates.isEmpty else {
             let end = wholeTime(dates, now: now, calendar: calendar)?.end ?? .distantFuture
-            return !(looksAhead && end > now) && !asksAhead(time, now: now)
+            // "What happened after today" has nothing to search for, and the newest of every date answer it.
+            return !(looksAhead && end > now) && !asksForADayToCome(time)
                 && !dates.contains { $0.name != .other && words[..<$0.place.lowerBound].last == "for" }
         }
         if words.contains("lately") || words.contains("recently") || hasPair(["these"], "days") { return true }

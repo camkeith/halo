@@ -482,6 +482,10 @@ import Testing
             ("has the gutter leaked since before last week", try at(11, 2), try at(12, 7)),
             ("does Jon come for the gutter on Friday", try at(12, 4), try at(12, 7)),
             ("what gutter work is due this week", try at(12, 6), try at(12, 2)),
+            ("who does the gutter on Friday", try at(12, 4), try at(12, 2)),
+            ("what time does Jon come for the gutter on Friday", try at(12, 4), try at(12, 2)),
+            ("who does the gutter this week", try at(12, 6), try at(12, 2)),
+            ("is Jon here for the gutter this week", try at(12, 6), try at(12, 2)),
         ] as [(String, Date, Date)] {
             let ids = [
                 try await fixture.store.insertDictation(

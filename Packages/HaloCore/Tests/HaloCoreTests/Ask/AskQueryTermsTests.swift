@@ -382,6 +382,9 @@ import Testing
         "does Jon come for the gutter on Friday", "when does Jon come for the gutter on Friday",
         "is the gutter done by the meeting on Friday", "what gutter work is needed by the meeting on Friday",
         "what gutter work is due this week", "what should Jon do about the gutter this month",
+        "who does the gutter on Friday", "what time does Jon come for the gutter on Friday",
+        "where is the gutter meeting on Friday", "when's the gutter appointment on Friday",
+        "who\u{2019}s fixing the gutter on Friday", "who does the gutter this week", "is the gutter dry this week",
         // "1:1" looks like more of the date, as in "Monday 12/7".
         "what did Jon say about the gutter before yesterday's 1:1 with Cameron",
     ])
@@ -431,7 +434,8 @@ import Testing
             ("can you show what was written about the gutter on Friday", "2026-12-04", "2026-12-05"),
             ("what did Jon say about the gutter by the door on Friday", "2026-12-04", "2026-12-05"),
             ("what did Jon say we should do about the gutter this week", "2026-12-06", "2026-12-08"),
-            ("is the gutter dry this week", "2026-12-06", "2026-12-08"),
+            ("who fixed the gutter on Friday", "2026-12-04", "2026-12-05"),
+            ("what does the note say about the gutter on Friday", "2026-12-04", "2026-12-05"),
             ("what gutter work is due today", "2026-12-07", "2026-12-08"),
         ] as [(String, String, String)])
     func aTimeBesideWhatIsAheadKeepsItsDays(question: String, afterDay: String, beforeDay: String) {
@@ -491,11 +495,13 @@ import Testing
             #expect(query.dateOnly && query.searchesEveryDate && query.beforeDay == "2026-12-08", "\(question)")
         }
         // The same after a day or a week that is not over. What was done after an event of today is there already.
-        for question in ["what should I do after today", "what do we do after this week"] {
+        for question in [
+            "what should I do after today", "what do we do after this week", "what is left after today",
+            "what is left to do after this week", "what happened after today",
+        ] {
             let query = parse(question)
             #expect(query.dateOnly && query.searchesEveryDate && query.beforeDay == "2026-12-08", "\(question)")
         }
-        #expect(parse("what is left to do after this week").searchesEveryDate)
         #expect(parse("what did I do after work today").afterDay == "2026-12-07")
         #expect(parse("what is the plan for Friday").searchesEveryDate)
         #expect(parse("what did Jon say about the plan on Friday").afterDay == "2026-12-04")
