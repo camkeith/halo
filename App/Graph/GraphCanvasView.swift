@@ -911,7 +911,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                     string: title,
                     attributes: [
                         .font: NSFont.preferredFont(forTextStyle: .subheadline, options: [:]),
-                        .foregroundColor: NSColor(HaloTokens.Color.ink2.color),
+                        // Fixed here: a text layer would resolve a dynamic color for the app's appearance, not the window's.
+                        .foregroundColor: Self.fixed(NSColor(HaloTokens.Color.ink2.color)),
                     ])
             }
             label.contentsScale = window?.backingScaleFactor ?? 1
@@ -921,6 +922,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         for label in rowLabels[used...] { label.removeFromSuperlayer() }
         rowLabels.removeSubrange(used...)
     }
+
+    /// The color as the current drawing appearance shows it.
+    private static func fixed(_ color: NSColor) -> NSColor { NSColor(cgColor: color.cgColor) ?? color }
 
     private func showEdge(_ hit: GraphCanvasViewport.EdgeHit, at point: CGPoint) {
         let text: String
@@ -936,11 +940,13 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let padding = HaloTokens.Spacing.sm
         let width = min(320, bounds.width - 2 * padding)
         guard let layer, width > 0 else { return }
+        var ink = NSColor.labelColor
+        effectiveAppearance.performAsCurrentDrawingAppearance { ink = Self.fixed(.labelColor) }
         let label = NSAttributedString(
             string: text,
             attributes: [
                 .font: NSFont.preferredFont(forTextStyle: .callout, options: [:]),
-                .foregroundColor: NSColor.labelColor,
+                .foregroundColor: ink,
             ])
         let measured = label.boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
