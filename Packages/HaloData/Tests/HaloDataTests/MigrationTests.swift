@@ -44,6 +44,7 @@ import Testing
         "v46-meeting-speakers",
         "v47-ask-steps",
         "v49-mcp-servers",
+        "v50-item-titles",
         "v53-writing-signs",
     ]
     private let timingColumns = [

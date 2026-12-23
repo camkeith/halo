@@ -110,9 +110,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var meetings: MeetingsSources? = nil
         /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
         var showKeyboardShortcuts: @MainActor () -> Void = {}
+        /// Settings › General › Titles (add-notes-ai D19); nil in tests that do not need it.
+        var titles: TitlesSection? = nil
         /// The learned habits of writing style, for Undo and Restore Defaults in a kind's sheet
         /// (add-writing-styles-and-languages D8); nil before the notices exist, and in tests that do not need them.
         var styleNotice: @MainActor () -> StyleNotice? = { nil }
+    }
+
+    /// What Write short titles reads and does.
+    struct TitlesSection {
+        var settings: TitleSettings
+        /// A language model is installed.
+        var hasModel: @MainActor () -> Bool
+        var set: @MainActor (Bool) -> Void
+        var openModels: @MainActor () -> Void
+
+        /// The General pane's title rows.
+        func fill(_ state: inout GeneralSettingsViewState) {
+            state.writeShortTitles = settings.writesTitles
+            state.hasLanguageModel = hasModel()
+        }
     }
 
     /// What Settings › Meetings reads and does.
@@ -371,7 +388,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "General", symbol: "gearshape",
                 view: AnyView(
                     GeneralHost(
-                        live: live, settings: sources.settings, updates: sources.updates, actions: generalActions))),
+                        live: live, settings: sources.settings, updates: sources.updates, titles: sources.titles,
+                        actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -462,7 +480,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             setAnnounceListening: { [settings = sources.settings] value in
                 settings.announceListening = AnnounceListening(rawValue: value.rawValue) ?? .headphonesElseTone
-            })
+            },
+            setWriteShortTitles: { [weak self] on in self?.sources.titles?.set(on) },
+            openModels: { [weak self] in self?.sources.titles?.openModels() })
     }
 
     /// A recorded chord changed: the footers that name it read it again (chords are not observable).
@@ -795,15 +815,16 @@ private struct GeneralHost: View {
     let live: SettingsLive
     let settings: DictationSettings
     let updates: UpdateController?
+    let titles: SettingsWindowController.TitlesSection?
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(
-            state: GeneralSettingsViewState(
-                loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
-                menuBarIconHidden: StatusItemPlacement.current.hidden,
-                notices: Self.notices(settings), updates: updates?.settingsState),
-            actions: actions)
+        var state = GeneralSettingsViewState(
+            loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
+            menuBarIconHidden: StatusItemPlacement.current.hidden,
+            notices: Self.notices(settings), updates: updates?.settingsState)
+        titles?.fill(&state)
+        return GeneralSettingsView(state: state, actions: actions)
     }
 
     /// The Notices rows from the stored settings (improve-notch-island D20).

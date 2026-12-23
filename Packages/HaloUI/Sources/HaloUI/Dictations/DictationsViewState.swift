@@ -79,12 +79,15 @@ public struct DictationRowInput: Equatable, Sendable, Identifiable {
     /// Nil when cleaned equals raw (D7); otherwise whether the AI edit is undone.
     public var aiEditUndone: Bool?
     public var transcribing: Bool
+    /// The short title Halo wrote (add-notes-ai D17); nil leaves the row as it was, showing the item's own words.
+    public var writtenTitle: String?
 
     public init(
         id: String, createdAt: Date, preview: String, appName: String? = nil, audioMilliseconds: Int? = nil,
         status: DictationItemStatus = .done, outcome: DictationItemOutcome? = .inserted, recovered: Bool = false,
         fineness: DictationFineness? = nil, canPlay: Bool = true, retryEngines: [DictationEngineOption] = [],
-        aiEditUndone: Bool? = nil, transcribing: Bool = false, fieldGroupID: UUID? = nil
+        aiEditUndone: Bool? = nil, transcribing: Bool = false, fieldGroupID: UUID? = nil,
+        writtenTitle: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -100,6 +103,7 @@ public struct DictationRowInput: Equatable, Sendable, Identifiable {
         self.retryEngines = retryEngines
         self.aiEditUndone = aiEditUndone
         self.transcribing = transcribing
+        self.writtenTitle = writtenTitle
     }
 }
 
@@ -200,6 +204,8 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var opensCorrect = false
     /// The transcript player (add-transcript-player D7); nil hides the row.
     public var player: TranscriptPlayerState?
+    /// The short title Halo wrote (add-notes-ai D17); nil keeps the day as the heading.
+    public var writtenTitle: String?
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -211,9 +217,10 @@ public struct DictationDetailInput: Equatable, Sendable {
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
         correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
         learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
-        player: TranscriptPlayerState? = nil
+        player: TranscriptPlayerState? = nil, writtenTitle: String? = nil
     ) {
         self.player = player
+        self.writtenTitle = writtenTitle
         self.id = id
         self.createdAt = createdAt
         self.rawText = rawText
@@ -382,6 +389,8 @@ public enum DictationMenuItem: Equatable, Sendable {
     case toggleAIEdit(undone: Bool)
     /// Correct… (⌘E): opens the detail with its sheet (add-personalization D11).
     case correct
+    /// Remove Halo's Title, with Undo; only on a row that shows one (add-notes-ai D17).
+    case removeTitle
     /// Move to Trash: never asks, Undo puts it back (add-trash-everywhere D2, D9).
     case delete
     /// Delete Immediately…: asks in the main window, then erases it (add-trash-everywhere D5).
@@ -395,6 +404,7 @@ public enum DictationMenuItem: Equatable, Sendable {
         case .retry(let engines): engines.count == 1 ? "Retry with \(engines[0].name)" : "Retry"
         case .toggleAIEdit(let undone): DictationsCopy.aiEditTitle(undone: undone)
         case .correct: DictationsCopy.correct
+        case .removeTitle: DictationsCopy.removeWrittenTitle
         case .delete: DictationsCopy.moveToTrash
         case .deleteImmediately: DictationsCopy.deleteImmediately
         }
@@ -410,11 +420,22 @@ public struct DictationRowState: Equatable, Sendable, Identifiable {
     public let hasText: Bool
     public let time: String
     public let app: String?
+    /// The short title Halo wrote (add-notes-ai D17); nil leaves the words as the row's first line.
+    public let writtenTitle: String?
     /// The trailing column: the length over the marker or the fineness.
     public let ledger: DictationLedger
     public let transcribing: Bool
     public let accessibilityLabel: String
     public let menu: [DictationMenuItem]
+
+    /// The row's first line: Halo's title when it wrote one, else the item's own words.
+    public var title: String { writtenTitle ?? preview }
+
+    /// The line under it: the app, and the words after it once a title stands on the first line (D17).
+    public var caption: String? {
+        guard writtenTitle != nil, hasText else { return app }
+        return [app, preview].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
 
     /// "0:12".
     public var duration: String? { ledger.length }
@@ -559,6 +580,19 @@ public struct DictationDetailState: Equatable, Sendable {
     public var opensCorrect = false
     /// The transcript player row between the header and the text (add-transcript-player D11); nil without audio.
     public var player: TranscriptPlayerState?
+    /// The short title Halo wrote, over the words (add-notes-ai D17); nil leaves the day as the heading.
+    public var writtenTitle: String?
+    /// "Title written on this Mac", under Halo's title; nil when no title stands.
+    public var writtenTitleNote: String? { writtenTitle == nil ? nil : DictationsCopy.titleWrittenHere }
+
+    /// The header's heading: Halo's title when it wrote one, else the day.
+    public var heading: String { writtenTitle ?? title }
+
+    /// The meta line under the heading: the day joins it once Halo's title is the heading.
+    public var headingMeta: String {
+        [writtenTitle == nil ? nil : title, subtitle.isEmpty ? nil : subtitle].compactMap { $0 }
+            .joined(separator: " \u{00B7} ")
+    }
 
     /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
     public var retryTitle: String? {
@@ -659,6 +693,10 @@ public enum DictationsCopy {
     public static let restorePrevious = "Restore Previous Transcript"
     public static let pasteLastFollows = "Paste Last Transcript now pastes this text."
     public static let noCleanup = "No cleanup ran"
+    /// Under Halo's own title in the detail (add-notes-ai D17), so a written title is never taken for a typed
+    /// one.
+    public static let titleWrittenHere = "Title written on this Mac"
+    public static let removeWrittenTitle = "Remove Halo's Title"
     public static let audioOnly = "Audio only"
     public static let moveToTrash = "Move to Trash"
     public static let deleteImmediately = "Delete Immediately\u{2026}"
@@ -891,7 +929,10 @@ public struct DictationsViewState: Equatable, Sendable {
         let hasText = !input.preview.isEmpty
         let preview = hasText ? oneLine(input.preview) : DictationsCopy.audioOnly
         let time = Self.time(input.createdAt, clock: clock)
+        // A title Halo wrote only shows over words that are there to read.
+        let written = hasText ? input.writtenTitle.flatMap { $0.isEmpty ? nil : $0 } : nil
         var spoken = [time]
+        if let written { spoken.append(written) }
         if let app = input.appName, !app.isEmpty { spoken.append(app) }
         if let ms = input.audioMilliseconds { spoken.append(Self.spokenDuration(ms)) }
         if let marker { spoken.append(marker.title) }
@@ -910,11 +951,13 @@ public struct DictationsViewState: Equatable, Sendable {
         }
         if let undone = input.aiEditUndone, input.status == .done { menu.append(.toggleAIEdit(undone: undone)) }
         if input.status == .done, hasText, !input.transcribing { menu.append(.correct) }
+        if written != nil { menu.append(.removeTitle) }
         if !input.transcribing { menu.append(contentsOf: [.delete, .deleteImmediately]) }
         return DictationRowState(
             id: input.id, fieldGroupID: input.fieldGroupID, createdAt: input.createdAt, preview: preview,
             hasText: hasText, time: time,
-            app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
+            app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, writtenTitle: written, ledger: ledger,
+            transcribing: input.transcribing,
             accessibilityLabel: spoken.joined(separator: ", "),
             menu: menu)
     }
@@ -1004,7 +1047,9 @@ public struct DictationsViewState: Equatable, Sendable {
             learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
             retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil,
             opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty,
-            player: readable ? input.player : nil)
+            player: readable ? input.player : nil,
+            writtenTitle: done && !input.shownText.isEmpty
+                ? input.writtenTitle.flatMap { $0.isEmpty ? nil : $0 } : nil)
     }
 
     /// Each live replacement found in the shown text by its occurrence, in text order; a replacement whose words are
@@ -1147,6 +1192,8 @@ public struct DictationsActions: Sendable {
     public var correctOpened: @MainActor @Sendable () -> Void
     /// Dictation id and the selected words, for Memory (add-agent-memory D4). Nil hides Remember….
     public var remember: (@MainActor @Sendable (String, String) -> Void)?
+    /// Remove Halo's Title for this dictation, with Undo (add-notes-ai D17).
+    public var removeWrittenTitle: @MainActor @Sendable (String) -> Void = { _ in }
     /// The transcript player's actions (add-transcript-player D11).
     public var player = TranscriptPlayerActions()
     /// The app's player, read by the player row once per frame while playing.

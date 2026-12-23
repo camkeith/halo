@@ -72,6 +72,10 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public var loginItem: LoginItem
     /// macOS refused the last change to the login item (add-startup-setting D4).
     public var loginItemFailed: Bool
+    /// Write short titles (add-notes-ai D19), off by default.
+    public var writeShortTitles: Bool
+    /// A language model is installed and ready, so titles can actually be written.
+    public var hasLanguageModel: Bool
     /// Halo's menu bar icon is parked behind the camera housing (improve-notch-island D7).
     public var menuBarIconHidden: Bool
     public var notices: Notices
@@ -79,10 +83,13 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
 
     public init(
         loginItem: LoginItem, loginItemFailed: Bool = false, menuBarIconHidden: Bool = false,
-        notices: Notices = Notices(), updates: Updates? = nil
+        notices: Notices = Notices(), updates: Updates? = nil, writeShortTitles: Bool = false,
+        hasLanguageModel: Bool = true
     ) {
         self.loginItem = loginItem
         self.loginItemFailed = loginItemFailed
+        self.writeShortTitles = writeShortTitles
+        self.hasLanguageModel = hasLanguageModel
         self.menuBarIconHidden = menuBarIconHidden
         self.notices = notices
         self.updates = updates
@@ -96,6 +103,13 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let announceFootnote =
         "By default, Halo plays a tone on speakers: the microphone may hear VoiceOver and type its words."
     public static let noticesFooter = "Notices about a dictation you just made always show."
+
+    public static let titlesTitle = "Titles"
+    public static let writeShortTitlesTitle = "Write short titles"
+    public static let writeShortTitlesFootnote =
+        "Written on this Mac, only while a language model from Models is already in memory."
+    public static let writeShortTitlesNeedsModel = "Needs a language model."
+    public static let openModelsTitle = "Models\u{2026}"
 
     public static let openAtLoginTitle = "Open Halo at login"
     public static let footer =
@@ -136,6 +150,9 @@ public struct GeneralSettingsActions: Sendable {
     public var setShowBackground: @MainActor @Sendable (Bool) -> Void
     public var setKeepNotices: @MainActor @Sendable (GeneralSettingsViewState.KeepNotices) -> Void
     public var setAnnounceListening: @MainActor @Sendable (GeneralSettingsViewState.AnnounceListening) -> Void
+    /// Write short titles (add-notes-ai D19). Off deletes the titles Halo wrote.
+    public var setWriteShortTitles: @MainActor @Sendable (Bool) -> Void
+    public var openModels: @MainActor @Sendable () -> Void
 
     public init(
         setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
@@ -148,7 +165,9 @@ public struct GeneralSettingsActions: Sendable {
         setShowBackground: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setKeepNotices: @escaping @MainActor @Sendable (GeneralSettingsViewState.KeepNotices) -> Void = { _ in },
         setAnnounceListening: @escaping @MainActor @Sendable (GeneralSettingsViewState.AnnounceListening) -> Void =
-            { _ in }
+            { _ in },
+        setWriteShortTitles: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        openModels: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setOpenAtLogin = setOpenAtLogin
         self.openLoginItems = openLoginItems
@@ -160,6 +179,8 @@ public struct GeneralSettingsActions: Sendable {
         self.setShowBackground = setShowBackground
         self.setKeepNotices = setKeepNotices
         self.setAnnounceListening = setAnnounceListening
+        self.setWriteShortTitles = setWriteShortTitles
+        self.openModels = openModels
     }
 }
 
@@ -188,6 +209,7 @@ public struct GeneralSettingsView: View {
                 SettingsLine(text: S.footer)
             }
             notices
+            titles
             Section {
                 SettingsLine(text: S.appearanceLine)
             } header: {
@@ -235,6 +257,21 @@ public struct GeneralSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(S.rerunConfirm)
+        }
+    }
+
+    /// Write short titles (add-notes-ai D19). Turning it off removes the titles Halo wrote for dictations.
+    private var titles: some View {
+        Section {
+            Toggle(S.writeShortTitlesTitle, isOn: binding(state.writeShortTitles, actions.setWriteShortTitles))
+            if !state.hasLanguageModel {
+                SettingsActionLine(
+                    text: S.writeShortTitlesNeedsModel, title: S.openModelsTitle, action: actions.openModels)
+            }
+        } header: {
+            Text(S.titlesTitle)
+        } footer: {
+            SettingsLine(text: S.writeShortTitlesFootnote)
         }
     }
 

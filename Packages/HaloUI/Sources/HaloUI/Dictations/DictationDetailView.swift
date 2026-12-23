@@ -927,7 +927,8 @@ private struct DictationDetailHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            Text(state.title)
+            // Halo's own title stands over the words; the day then joins the meta line (add-notes-ai D17).
+            Text(state.heading)
                 .haloTextStyle(HaloTokens.Typography.titleMeeting)
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
@@ -935,13 +936,18 @@ private struct DictationDetailHeader: View {
                 Text(state.time)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
-                if !state.subtitle.isEmpty {
-                    Text("\u{00B7} \(state.subtitle)")
+                if !state.headingMeta.isEmpty {
+                    Text("\u{00B7} \(state.headingMeta)")
                         .haloTextStyle(HaloTokens.Typography.caption)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             }
             .accessibilityElement(children: .combine)
+            if let note = state.writtenTitleNote {
+                Text(note)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            }
             if let outcome = state.outcomeLine {
                 Text(outcome)
                     .haloTextStyle(HaloTokens.Typography.callout)

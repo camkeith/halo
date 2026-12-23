@@ -107,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
+    private let titleSettings = TitleSettings(defaults: .standard)
+    private var titles: TitleCoordinator?
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
         settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
@@ -1488,6 +1490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
+                writesTitles: { [settings = titleSettings] in settings.writesTitles },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 dictationsDeleted: { [weak self] ids in
                     AppDelegate.revokeDeletedDictations(
@@ -1775,6 +1778,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         attachDictationRecovery(recovery)
         Task { await recovery.run() }
+        startTitles(store, history: history)
+    }
+
+    /// Short titles for settled dictations over the one language model service (add-notes-ai D15, D16).
+    private func startTitles(_ store: LocalStore, history: DictationHistory) {
+        guard let llmClient, let resourceCoordinator else { return }
+        let coordinator = TitleCoordinator(
+            .init(
+                store: store, service: llmClient, isEnabled: { [settings = titleSettings] in settings.writesTitles },
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                isGuardHeld: { resourceCoordinator.isGuardHeld },
+                changed: { id in
+                    await history.post(id.map { DictationHistoryChange.changed(id: $0) } ?? .reloaded)
+                }))
+        titles = coordinator
+        coordinator.start(history)
+    }
+
+    /// Settings › General › Write short titles (add-notes-ai D19). A closed library removes the titles when it opens.
+    private func setWritesTitles(_ on: Bool) {
+        titleSettings.set(on)
+        Task { await titles?.settingChanged() }
     }
 
     func attachDictationRecovery(_ recovery: DictationRecovery) {
@@ -2243,12 +2273,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
+                    let titles = self?.titleSettings
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
-                            notes: notes, meetingPlayback: self?.meetingPlayback)
+                            notes: notes, meetingPlayback: self?.meetingPlayback, titles: titles)
+                        await self?.titles?.settingChanged()
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -2278,6 +2310,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     }),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") },
+                titles: SettingsWindowController.TitlesSection(
+                    settings: titleSettings,
+                    hasModel: { [weak self] in self?.languageModels?.installedIDs.isEmpty == false },
+                    set: { [weak self] on in self?.setWritesTitles(on) },
+                    openModels: { [weak self] in self?.showSettings(tab: "Models") }),
                 styleNotice: { [weak self] in self?.styleNotice }))
     }
 
@@ -2328,12 +2365,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
-    /// D2). Always-on's choices stay as they are, since a reset could lengthen what it keeps (add-always-on D4).
+    /// D2), and Write short titles goes back to its default (add-item-titles). Always-on's choices stay as they are,
+    /// since a reset could lengthen what it keeps (add-always-on D4).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil,
+        meetingPlayback: MeetingPlaybackController? = nil, titles: TitleSettings? = nil
     ) async {
+        titles?.reset()
         player?.resetSpeeds()
         meetingPlayback?.resetSpeed()
         dictation.resetDictation()
