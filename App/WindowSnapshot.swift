@@ -1604,6 +1604,11 @@
             else { throw SnapshotError.missingScreen }
             let capture = SnapshotGeometry.capture(window, on: screen.frame)
             guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
+            // A sheet nobody could see is a fault of the app: the recovery key sheet once opened 0 by 1 pt, and its
+            // picture showed the window behind it.
+            if let sheet = window.attachedSheet, min(sheet.frame.width, sheet.frame.height) < 40 {
+                throw SnapshotError.emptyCapture
+            }
             return try await grab(
                 windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
                 requiredChildCount: requiredChildCount,
