@@ -54,6 +54,35 @@ import Testing
         if window.firstResponder !== previous { Issue.record("\(responderReport(window))") }
     }
 
+    /// Command-K just after a click in the list, or just after another section opened, on a Mac that is busy for a
+    /// moment: macOS drops a request for the keyboard while the window settles the last one, and typing went nowhere.
+    @Test(arguments: [false, true]) func paletteTakesTheKeyboardWhileTheWindowSettles(opensSection: Bool) async throws {
+        let (controller, model) = makeController()
+        defer { controller.window.close() }
+        try await settle(controller)
+        let window = controller.window
+        for delay in [4, 40, 90] {
+            if opensSection {
+                let home = model.state.destination == .section(.home)
+                model.state.destination = .section(home ? .dictations : .home)
+            } else {
+                #expect(window.makeFirstResponder(try #require(collectionTable(in: window))))
+            }
+            controller.showCommandPalette(nil)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(delay))
+                keepBusy()
+            }
+            try await waitUntil { overlayFieldIsEditing(window) }
+            window.sendEvent(Key.escape.event(in: window))
+            try await waitUntil { model.state.overlay == nil }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    /// Holds the main thread, as a busy Mac does.
+    private func keepBusy() { usleep(250_000) }
+
     @Test func commandDeleteStaysWithSearchField() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }
