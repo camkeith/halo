@@ -44,7 +44,7 @@ public struct VaultExportFile: Sendable, Equatable {
     }
 }
 
-/// A stored occurrence refers to an exported object by identity and full source range.
+/// A link that the library recorded in a note, by its full source range and the identity of its target.
 public struct VaultExportOccurrence: Sendable, Equatable {
     public enum Target: Sendable, Equatable {
         case note(String)
@@ -52,9 +52,10 @@ public struct VaultExportOccurrence: Sendable, Equatable {
     }
 
     public let range: NSRange
-    public let target: Target
+    /// Nil for a link to nothing that is exported.
+    public let target: Target?
 
-    public init(range: NSRange, target: Target) {
+    public init(range: NSRange, target: Target?) {
         self.range = range
         self.target = target
     }
@@ -94,19 +95,14 @@ public enum VaultMarkdownExport {
             return Plan(notePaths: notePaths, attachmentPaths: combined)
         }
 
-        public func render(noteID: String, body: String, occurrences: [VaultExportOccurrence]) throws -> VaultExportFile
-        {
+        /// `occurrences` holds every link the library recorded for this text, one with an empty range or without a
+        /// target too. `reviewed` holds the links of an import's review: the index leaves out one without a target.
+        public func render(
+            noteID: String, body: String, occurrences: [VaultExportOccurrence], reviewed: Set<NSRange> = []
+        ) throws -> VaultExportFile {
             guard let source = notePaths[noteID] else { throw VaultExportError.invalidPath }
-            var targets: [NSRange: VaultExportOccurrence.Target] = [:]
-            for occurrence in occurrences {
-                if let previous = targets.updateValue(occurrence.target, forKey: occurrence.range),
-                    previous != occurrence.target
-                {
-                    throw VaultExportError.duplicateOccurrence
-                }
-            }
-            let rewritten = rewrite(body, stored: Set(targets.keys)) { link in
-                switch targets[link.range] {
+            func path(to target: VaultExportOccurrence.Target?) -> String? {
+                switch target {
                 case .note(let id):
                     return notePaths[id].map { relative(from: source, to: $0, droppingMarkdownExtension: true) }
                 case .attachment(let id):
@@ -115,10 +111,38 @@ public enum VaultMarkdownExport {
                     return nil
                 }
             }
+            // The library records the links that have a target key.
+            let links = HaloMarkdown.parse(body).links.filter { $0.targetKey?.isEmpty == false }
+            let rewritten: (text: String, linksLeft: Int)
+            if let targets = targets(of: links, occurrences: occurrences, reviewed: reviewed) {
+                rewritten = rewrite(body, links: links) { path(to: targets[$0.range] ?? nil) }
+            } else {
+                rewritten = (body, min(links.count, occurrences.count { path(to: $0.target) != nil }))
+            }
             let text = FrontMatterEditor.setValue(.scalar(noteID), for: "halo-id", in: rewritten.text)
             return VaultExportFile(
                 path: source, bytes: Data(text.utf8), linksLeftAsWritten: rewritten.linksLeft)
         }
+    }
+
+    /// The recorded target at each range, or nil when the ranges are not those of the note's links. 0.0.2 misplaced
+    /// some Markdown links, and a library keeps its ranges until a note is saved again. Another link can be at such a
+    /// range, so then no target of the note can be trusted.
+    private static func targets(
+        of links: [Link], occurrences: [VaultExportOccurrence], reviewed: Set<NSRange>
+    ) -> [NSRange: VaultExportOccurrence.Target?]? {
+        var targets: [NSRange: VaultExportOccurrence.Target?] = [:]
+        for occurrence in occurrences {
+            if let previous = targets.updateValue(occurrence.target, forKey: occurrence.range),
+                previous != occurrence.target
+            {
+                return nil
+            }
+        }
+        let ranges = Set(links.map(\.range))
+        let recorded = Set(targets.keys)
+        guard recorded.isSubset(of: ranges), ranges.isSubset(of: recorded.union(reviewed)) else { return nil }
+        return targets
     }
 
     public static func plan(
@@ -141,7 +165,6 @@ public enum VaultMarkdownExport {
     public enum VaultExportError: Error, Equatable {
         case duplicateNote
         case duplicateAttachment
-        case duplicateOccurrence
         case invalidPath
     }
 
@@ -217,7 +240,7 @@ public enum VaultMarkdownExport {
         _ body: String, from source: String, notes: [Placed]
     ) -> (text: String, linksLeft: Int) {
         let attachments = notes.flatMap(\.attachments).map(\.file)
-        return rewrite(body) { link in
+        return rewrite(body, links: HaloMarkdown.parse(body).links) { link in
             guard let target = linkTarget(link) else { return nil }
             if let note = unique(notes, matching: target) {
                 return relative(from: source, to: note.path, droppingMarkdownExtension: true)
@@ -229,20 +252,15 @@ public enum VaultMarkdownExport {
         }
     }
 
-    /// `stored` holds the ranges the library recorded for the body's links. One that no link has was recorded by an
-    /// older parser that misplaced Markdown links, so another link could have it by chance: then no Markdown link of
-    /// the body is rewritten.
     private static func rewrite(
-        _ body: String, stored: Set<NSRange> = [], destination: (Link) -> String?
+        _ body: String, links: [Link], destination: (Link) -> String?
     ) -> (text: String, linksLeft: Int) {
         let units = Array(body.utf16)
-        let links = HaloMarkdown.parse(body).links
-        let misplaced = stored.subtracting(links.map(\.range)).count
-        var linksLeft = misplaced
+        var linksLeft = 0
         var edits: [(range: NSRange, replacement: String)] = []
         for link in links {
             guard link.scheme == nil, var written = destination(link) else { continue }
-            guard safe(written), link.holdsTarget(in: units), misplaced == 0 || link.syntax == .wikilink else {
+            guard safe(written), link.holdsTarget(in: units) else {
                 linksLeft += 1
                 continue
             }

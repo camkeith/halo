@@ -40,6 +40,7 @@ import Testing
             occurrences: [
                 .init(range: links[0].range, target: .note("home")),
                 .init(range: links[1].range, target: .note("work")),
+                .init(range: links[2].range, target: nil),
                 .init(range: links[3].range, target: .attachment("photo")),
             ])
         let text = String(decoding: rewritten.bytes, as: UTF8.self)

@@ -262,10 +262,96 @@ import Testing
         }
     }
 
-    @MainActor private func importNotes(_ input: URL, protecting library: URL, store: LocalStore) async throws {
+    /// The index has no target, or no row at all, for a link to nothing. The note's other links are rewritten still.
+    @Test func aLinkToNothingLeavesTheOthersRewritten() async throws {
+        try await withVault { selected, library, store in
+            let input = selected.deletingLastPathComponent().appending(path: "Input", directoryHint: .isDirectory)
+            for folder in ["Here", "Else"] {
+                try FileManager.default.createDirectory(
+                    at: input.appending(path: folder), withIntermediateDirectories: true)
+            }
+            let page = "- a\n    [b](../Else/Small.md) [[Nowhere]] [gone](Gone.md)\n"
+            try Data(page.utf8).write(to: input.appending(path: "Here/Page.md"))
+            try Data("small".utf8).write(to: input.appending(path: "Else/Small.md"))
+            try await importNotes(input, protecting: library, store: store, unresolved: 2)
+            let time = Date()
+            let trashed = try await store.createNote(title: "Trashed", at: time)
+            let deleted = try await store.createNote(title: "Deleted", at: time)
+            let body = "[[Small]] [[Ghost]] [[Trashed]] [[Deleted]] [w](https://example.com) [h](#h)\n"
+            _ = try await store.createNote(title: "Own", body: body, at: time)
+            _ = try await store.trashNote(id: trashed, at: time)
+            try await store.deleteNoteNow(id: deleted)
+
+            let linksLeft = Mutex(-1)
+            let vault = try await VaultExchange.export(
+                .obsidian(includeHistory: true), from: store, into: selected, protecting: [library], at: Date(),
+                reportLinksLeft: { count in linksLeft.withLock { $0 = count } }, waitForWork: {}, waitForHistory: {})
+            let history = vault.appending(path: "History.git")
+            for (path, text) in [
+                ("Here/Page.md", "- a\n    [b](../Else/Small) [[Nowhere]] [gone](Gone.md)\n"),
+                ("Own.md", body.replacing("[[Small]]", with: "[[Else/Small]]")),
+            ] {
+                let bytes = try Data(contentsOf: vault.appending(path: path))
+                #expect(String(decoding: bytes, as: UTF8.self).hasSuffix(text))
+                #expect(try git(history, ["show", "HEAD:\(path)"]) == bytes)
+            }
+            #expect(linksLeft.withLock { $0 } == 0)
+        }
+    }
+
+    /// A note that 0.0.2 indexed, with its ranges: each link is recorded where the one before it is, and the first one
+    /// has an empty range. Its links stay as written, in the snapshot and in the history, until the note is saved.
+    @Test func aNoteWithOldRangesIsExportedAsWritten() async throws {
+        struct OldRanges: NoteIndexing {
+            func index(title: String, body: String) -> NoteIndexInput {
+                var input = NoteIndexInput()
+                input.links = [("day 1", 8, 8), ("day 2", 8, 27), ("day 3", 28, 47)].map {
+                    IndexedLink(kind: .link, targetText: $0.0, targetKey: $0.0, start: $0.1, end: $0.2)
+                }
+                return input
+            }
+        }
+        try await withVault { selected, library, store in
+            let time = Date(timeIntervalSince1970: 1_800_000_000)
+            for day in 1...3 { _ = try await store.createNote(title: "Day \(day)", at: time) }
+            await store.setNoteIndexer(OldRanges())
+            let body = "Links:\\\n[Day 1](Day%201.md)\n[Day 2](Day%202.md)\n[Day 3](Day%203.md)\n"
+            let id = try await store.createNote(title: "Days", body: body, at: time)
+            await store.setNoteIndexer(NoteIndexAdapter())
+
+            let linksLeft = Mutex(0)
+            func export() async throws -> URL {
+                try await VaultExchange.export(
+                    .obsidian(includeHistory: true), from: store, into: selected, protecting: [library], at: Date(),
+                    reportLinksLeft: { count in linksLeft.withLock { $0 = count } }, waitForWork: {},
+                    waitForHistory: {})
+            }
+            var vault = try await export()
+            let old = try Data(contentsOf: vault.appending(path: "Days.md"))
+            #expect(String(decoding: old, as: UTF8.self).hasSuffix(body))
+            #expect(linksLeft.withLock { $0 } == 3)
+
+            _ = try await store.commitNote(
+                id: id, title: "Days", body: body + "end\n", author: .owner, at: time.addingTimeInterval(5))
+            vault = try await export()
+            let new = try String(contentsOf: vault.appending(path: "Days.md"), encoding: .utf8)
+            #expect(new.hasSuffix(body.replacing(".md)", with: ")") + "end\n"))
+            #expect(linksLeft.withLock { $0 } == 0)
+            let history = vault.appending(path: "History.git")
+            let commits = String(
+                decoding: try git(history, ["log", "--format=%H", "--", "Days.md"]), as: UTF8.self
+            ).split(separator: "\n")
+            let first = try #require(commits.last)
+            #expect(try git(history, ["show", "\(first):Days.md"]) == old)
+        }
+    }
+
+    @MainActor private func importNotes(
+        _ input: URL, protecting library: URL, store: LocalStore, unresolved: Int = 0
+    ) async throws {
         let coordinator = VaultImportCoordinator(store: store, gate: NotesWorkGate())
         await (try #require(coordinator.prepare(picked: input, protecting: [library]))).value
-        #expect(coordinator.preview?.unresolvedLinks == 0)
+        #expect(coordinator.preview?.unresolvedLinks == unresolved)
         await (try #require(coordinator.start(trustingText: false, verifyRecovery: { true }))).value
         try #require(coordinator.phase == .completed)
     }

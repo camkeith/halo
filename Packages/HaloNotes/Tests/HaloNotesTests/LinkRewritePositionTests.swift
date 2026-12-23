@@ -156,27 +156,63 @@ import Testing
         #expect(file.linksLeftAsWritten == 2)
     }
 
-    /// A library that 0.0.2 indexed holds the misplaced ranges of the old parser until the note is saved again.
-    @Test func rangesOfAnOlderParserRewriteNoMarkdownLink() throws {
-        let note = "- - - a\n[b](A.md)[c](B.md) [[A]]\n"
-        let notes = [
-            VaultExportNote(id: "from", title: "From", folder: "Here", body: note),
-            VaultExportNote(id: "a", title: "A", folder: "", body: "x"),
-            VaultExportNote(id: "b", title: "B", folder: "", body: "x"),
-        ]
-        let plan = try VaultMarkdownExport.plan(notes) { _, proposed, _ in proposed }
-        let links = HaloMarkdown.parse(note).links
-        #expect(links.map(\.target) == ["A.md", "B.md", "A"])
-        // The old range of the first link is where the second one is.
+    // MARK: Recorded ranges
+
+    /// Renders `note` with the recorded links, each a range and the note it was resolved to.
+    private func render(
+        _ note: String, _ recorded: [(start: Int, end: Int, target: String?)], reviewed: Set<NSRange> = []
+    ) throws -> (text: String, linksLeft: Int) {
+        let titles = ["A", "B", "Note", "Day 1", "Day 2", "Day 3"]
+        let others = titles.map { VaultExportNote(id: $0, title: $0, folder: "Else", body: "x") }
+        let plan = try VaultMarkdownExport.plan(
+            [VaultExportNote(id: "from", title: "From", folder: "Here", body: note)] + others
+        ) { _, proposed, _ in proposed }
         let file = try plan.render(
             noteID: "from", body: note,
-            occurrences: [
-                .init(range: links[1].range, target: .note("a")),
-                .init(range: NSRange(location: links[1].range.location + 9, length: 9), target: .note("b")),
-                .init(range: links[2].range, target: .note("a")),
-            ])
-        #expect(String(decoding: file.bytes, as: UTF8.self).hasSuffix("- - - a\n[b](A.md)[c](B.md) [[../A]]\n"))
-        #expect(file.linksLeftAsWritten == 2)
+            occurrences: recorded.map { .init(range: NSRange($0.start, $0.end), target: $0.target.map { .note($0) }) },
+            reviewed: reviewed)
+        let front = FrontMatterEditor.setValue(.scalar("from"), for: "halo-id", in: "")
+        let text = String(decoding: file.bytes, as: UTF8.self)
+        #expect(text.hasPrefix(front))
+        return (String(text.dropFirst(front.count)), file.linksLeftAsWritten)
+    }
+
+    /// The ranges that 0.0.2 recorded, which stay in the library until the note is saved again. Another link can be
+    /// where a misplaced one was recorded, so no target of such a note is known.
+    @Test func rangesOfAnOlderParserRewriteNothing() throws {
+        // Every range is a link's own, and only the missing one shows that they are old.
+        let project = "Links:\\\n[[Project one]]\n[Note](Note.md)\n"
+        var file = try render(project, [(8, 23, "Note")])
+        #expect(file.text == project && file.linksLeft == 1)
+        // The first link was recorded as empty, at the start of its line.
+        let days = "Links:\\\n[Day 1](Day%201.md)\n[Day 2](Day%202.md)\n[Day 3](Day%203.md)\n"
+        file = try render(days, [(8, 8, "Day 1"), (8, 27, "Day 2"), (28, 47, "Day 3")])
+        #expect(file.text == days && file.linksLeft == 3)
+        // The last range is where no link is, or only the target of one that is not exported shows it.
+        let lazy = "- - - a\n[b](A.md)[c](B.md) [[A]]\n"
+        file = try render(lazy, [(17, 26, "A"), (26, 35, "B"), (27, 32, "A")])
+        #expect(file.text == lazy && file.linksLeft == 3)
+        file = try render(lazy, [(17, 26, "A"), (26, 35, nil), (27, 32, "A")])
+        #expect(file.text == lazy && file.linksLeft == 2)
+        // Two targets at one place.
+        file = try render(lazy, [(8, 17, "A"), (17, 26, "B"), (17, 26, "A"), (27, 32, "A")])
+        #expect(file.text == lazy && file.linksLeft == 3)
+        // Text in code was recorded as a link, and is none.
+        file = try render("- a\n    `[[A]]`\n", [(9, 14, "A")])
+        #expect(file.text == "- a\n    `[[A]]`\n" && file.linksLeft == 0)
+    }
+
+    /// A link that the library knows no target for does not make the other links' ranges old.
+    @Test func aLinkToNothingExportedIsNoOldRange() throws {
+        let note = "[b](A.md) [[Gone]] [w](https://x.test) [h](#h)\n"
+        var file = try render(note, [(0, 9, "A"), (10, 18, nil)])
+        #expect(file.text == note.replacing("A.md", with: "../Else/A") && file.linksLeft == 0)
+        // The index leaves out a link that an import's review found no target for. A later edit can put its text in
+        // code, where it is no link.
+        file = try render(note, [(0, 9, "A")], reviewed: [NSRange(10, 18), NSRange(30, 38)])
+        #expect(file.text == note.replacing("A.md", with: "../Else/A") && file.linksLeft == 0)
+        file = try render(note, [(0, 9, "A")], reviewed: [NSRange(30, 38)])
+        #expect(file.text == note && file.linksLeft == 1)
     }
 
     /// It was read as part of a wikilink, so its file was not imported and its path stayed.

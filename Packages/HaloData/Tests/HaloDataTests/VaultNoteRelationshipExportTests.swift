@@ -83,6 +83,53 @@ import Testing
         }
     }
 
+    /// 0.0.2 recorded some links with an empty range or at another link. Only the full set of rows shows that.
+    @Test func everyRecordedLinkOfAVersionIsRead() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let time = Date()
+        let target = try await store.createNote(title: "Target", at: time)
+        let trash = try await store.createNote(title: "Trash", at: time)
+        let deleted = try await store.createNote(title: "Deleted", at: time)
+        await store.setNoteIndexer(
+            FixedLinks(places: [
+                ("target", 7, 7), ("target", 7, 26), ("missing", 27, 40), ("trash", 41, 50), ("deleted", 51, 60),
+            ]))
+        let source = try await store.createNote(title: "Source", body: "first", at: time)
+        let version = try #require(try await store.noteVersionID(id: source))
+        _ = try await store.trashNote(id: trash, at: time)
+        try await store.deleteNoteNow(id: deleted)
+        _ = try await store.commitNote(id: source, title: "Source", body: "second", author: .owner, at: time)
+
+        let recorded = try await store.vaultRecordedLinks(versionID: version)
+        #expect(
+            recorded.links.map(\.range) == [
+                NSRange(location: 7, length: 0), NSRange(location: 7, length: 19), NSRange(location: 27, length: 13),
+                NSRange(location: 41, length: 9), NSRange(location: 51, length: 9),
+            ])
+        #expect(recorded.links.map(\.targetNoteID) == [target, target, nil, nil, nil])
+        #expect(recorded.reviewed.isEmpty)
+        #expect(try await store.vaultRecordedLinks(versionID: "none") == VaultRecordedLinks(links: [], reviewed: []))
+        // Export Everything still lists only the links that have a place and a target.
+        let listed = try await store.vaultNoteLinkExportPage().filter { $0.versionID == version }
+        #expect(listed.map(\.start) == [7] && listed.map(\.end) == [26])
+    }
+
+    private struct FixedLinks: NoteIndexing {
+        let places: [(key: String, start: Int, end: Int)]
+
+        func index(title: String, body: String) -> NoteIndexInput {
+            var input = NoteIndexInput()
+            input.links = places.map {
+                IndexedLink(kind: .link, targetText: $0.key, targetKey: $0.key, start: $0.start, end: $0.end)
+            }
+            return input
+        }
+    }
+
     @Test func includesOnlyReviewedSidecarsOfLiveNotesWhenOwnershipTableExists() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
