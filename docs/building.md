@@ -68,7 +68,7 @@ To download Parakeet v2, the optional English fallback (464 MB), in a Debug buil
 open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloInstallModel parakeet-tdt-v2-coreml
 ```
 
-The same argument installs the meeting models, `silero-vad-coreml` (the voice detector, 1.1 MB) and `localvqe-coreml` (the echo remover, 19.6 MB).
+The same argument installs the meeting models, `silero-vad-coreml` (the voice detector, 1.1 MB), `localvqe-coreml` (the echo remover, 19.6 MB) and `speaker-diarization-coreml` (the speaker model, 22 MB).
 
 To try the language model service in a Debug build (Release builds have none of these arguments), install a tier default through Halo's store, then send it a prompt. Each run logs ids, milliseconds, rates and byte counts only (category `llm`); the prompt and the reply go only to the output file:
 
