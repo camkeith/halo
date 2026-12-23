@@ -122,18 +122,25 @@
         /// the load only keeps the GPU busy the way Ask does.
         static func askTwoStreams(client: LLMServiceClient) async {
             func stream(_ index: Int) async -> Bool {
-                let request = LLMRequest(
-                    role: .agent,
-                    messages: [
-                        LLMMessage(role: .user, content: "Write a short paragraph about meeting \(index) of the week.")
-                    ], maxTokens: 256)
-                return (try? await client.generateStreaming(request) { _ in }) != nil
+                (try? await client.generateStreaming(askStreamRequest(index)) { _ in }) != nil
             }
             while !Task.isCancelled {
                 async let first = stream(1)
                 async let second = stream(2)
                 guard await first, await second else { return fail("generateStreaming") }
             }
+        }
+
+        /// One stream of the load, with the whole tool list as an answer with tools has it (add-agent-tools 3.7). A
+        /// call that the model writes is not run.
+        static func askStreamRequest(_ index: Int) -> LLMRequest {
+            var request = LLMRequest(
+                role: .agent,
+                messages: [
+                    LLMMessage(role: .user, content: "Write a short paragraph about meeting \(index) of the week.")
+                ], maxTokens: 256)
+            request.tools = AgentTools.offered(changes: true)
+            return request
         }
 
         private static func backgroundRequest() -> LLMRequest {

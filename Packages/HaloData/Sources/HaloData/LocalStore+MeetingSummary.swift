@@ -146,6 +146,15 @@ extension LocalStore {
     /// Changes one line through the journal. Nil when nothing changed. Any change to a suggestion adds it.
     @discardableResult
     public func editMeetingSummaryLine(id: String, _ edit: MeetingSummaryEdit, at time: Date) async throws -> String? {
+        try await editMeetingSummaryLine(id: id, edit, words: .firstParty, at: time)
+    }
+
+    /// The same for Ask, with the label of the words it writes (add-agent-tools D7). The line takes it when it is higher
+    /// than its own, and keeps it after an Undo, as it keeps the label of its meeting.
+    @discardableResult
+    public func editMeetingSummaryLine(
+        id: String, _ edit: MeetingSummaryEdit, words: TaintLabel, at time: Date
+    ) async throws -> String? {
         let key: String
         let changes: [(field: String, value: String?)]
         switch edit {
@@ -169,7 +178,8 @@ extension LocalStore {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
-                try MeetingSummaryJournal.edit(db, line: id, changes: changes, key: key, createdAt: stamp)
+                try MeetingSummaryJournal.edit(
+                    db, line: id, changes: changes, words: words, key: key, createdAt: stamp)
             }
         }
     }
@@ -184,10 +194,11 @@ extension LocalStore {
         try observeLibrary { db in try Self.storedSummary(db, meeting: meetingID) }
     }
 
-    /// Every added action item of a current summary, newest meeting first. Meetings in Trash are left out.
-    public func actionItems() async throws -> [ActionItemRecord] {
+    /// Every added action item of a current summary, newest meeting first. Meetings in Trash are left out. Ask also
+    /// reads the suggested ones, which nobody added or dismissed yet.
+    public func actionItems(includingSuggested: Bool = false) async throws -> [ActionItemRecord] {
         try await exclusive {
-            try await self.read { db in try Self.storedActionItems(db) }
+            try await self.read { db in try Self.storedActionItems(db, includingSuggested: includingSuggested) }
         }
     }
 
@@ -234,10 +245,12 @@ extension LocalStore {
             lines: try lines(db, matching: "l.summary_id=?", arguments: [id]).map(\.line))
     }
 
-    private static func storedActionItems(_ db: Database) throws -> [ActionItemRecord] {
+    private static func storedActionItems(_ db: Database, includingSuggested: Bool = false) throws
+        -> [ActionItemRecord]
+    {
+        let status = includingSuggested ? "" : " AND l.status<>'suggested'"
         let lines = try lines(
-            db, matching: "l.kind='action' AND l.status<>'suggested' AND s.is_current=1 AND m.trashed_at IS NULL",
-            arguments: [])
+            db, matching: "l.kind='action'\(status) AND s.is_current=1 AND m.trashed_at IS NULL", arguments: [])
         var speakers: [String: [MeetingSpeakerRecord]] = [:]
         return try lines.map { entry in
             let meeting: String = entry.row["meeting_id"]

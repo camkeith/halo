@@ -2461,6 +2461,7 @@ public actor LocalStore {
         let askSteps = try migrationSQL(name: "v47-ask-steps")
         let connectedServers = try migrationSQL(name: "v49-mcp-servers")
         let itemTitles = try migrationSQL(name: "v50-item-titles")
+        let askCards = try migrationSQL(name: "v51-ask-cards")
         let meetingMarks = try migrationSQL(name: "v52-meeting-marks")
         let writingSigns = try migrationSQL(name: "v53-writing-signs")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
@@ -2747,6 +2748,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v50-item-titles") { db in
                 try db.execute(sql: itemTitles)
+            }
+            migrator.registerMigration("v51-ask-cards") { db in
+                try db.execute(sql: askCards)
             }
             migrator.registerMigration("v52-meeting-marks") { db in
                 try db.execute(sql: meetingMarks)

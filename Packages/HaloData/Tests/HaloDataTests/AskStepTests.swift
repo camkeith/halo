@@ -216,8 +216,10 @@ import Testing
         }
     }
 
-    /// Halo's step cannot record a note set as the owner's: the text would keep first-party labels (audit note 3).
-    @Test func anAgentStepRefusesANoteWriteMadeAsTheOwner() async throws {
+    /// Halo's step cannot record a note set as the owner's: the text would keep first-party labels (audit note 3). The
+    /// same holds for a title alone, which a rename writes.
+    @Test(arguments: [("Plan", "One\nTwo"), ("Moving plan", "One")])
+    func anAgentStepRefusesANoteWriteMadeAsTheOwner(title: String, body: String) async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
             let reply = try await runningReply(store).reply
@@ -227,10 +229,11 @@ import Testing
             await #expect(throws: StoreError.invalidJournal) {
                 try await LocalStore.recordingStep(step) {
                     try await store.commitNote(
-                        id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 1)
+                        id: note, title: title, body: body, author: .owner, at: askEpoch + 1)
                 }
             }
             #expect(try await store.noteBody(id: note) == "One")
+            #expect(try await store.noteRecord(id: note)?.title == "Plan")
             #expect(try await changeSets(store).count == before)
             #expect(try await store.endStep(id: step.id) == nil)
         }
@@ -261,6 +264,34 @@ import Testing
             let mine = sets.filter { $0.turn == step.id }
             #expect(mine.count == 2 && mine.allSatisfy { Set($0.objects) == [created] })
             #expect(sets.filter { $0.objects.contains(owners) }.allSatisfy { $0.author == "owner" && $0.turn == nil })
+        }
+    }
+
+    /// A property's object id is a name of the owner's, not a row, so it never becomes the step's item (task 2.12).
+    @Test func aPropertyIsNeverTheStepsItem() async throws {
+        try await withAskStore { store, _ in
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "edit_note")
+            try await store.beginStep(step, at: askEpoch)
+            try await LocalStore.recordingStep(step) {
+                _ = try await store.setPropertyType(name: "zanzibarkey", type: .number, at: askEpoch + 1)
+            }
+            #expect(try await store.endStep(id: step.id) == .applied)
+            let saved = try #require(try await store.steps(replyID: reply).first)
+            #expect(saved.itemKind == nil && saved.itemID == nil)
+        }
+    }
+
+    /// Moving and trashing write no text, and their writers know only the owner: Halo's step takes them (slice 2).
+    @Test func anAgentStepTakesAMoveAndTrash() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "move_to_trash")
+            try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+            try await LocalStore.recordingStep(step) { try await store.trashNote(id: note, at: askEpoch + 1) }
+            #expect(try await store.endStep(id: step.id) == .applied)
+            #expect(try await changeSets(store).last?.author == "agent")
         }
     }
 

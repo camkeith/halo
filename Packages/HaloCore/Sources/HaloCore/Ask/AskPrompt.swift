@@ -2,6 +2,11 @@ import Foundation
 
 /// The messages for one Ask reply (add-ask D8): a fixed system message, the selected path's earlier turns, and the new
 /// message followed by its attachment chunks and the numbered passages, each in its own delimited block.
+///
+/// None of it holds a character that nobody sees (`InvisibleText`): with such characters a page, a file or a note could
+/// give the model orders that no person can read. They go before anything is counted, cut or escaped, so that none can
+/// split a tag past the escaping (add-agent-tools 1.15a). Only the prompt's copy changes: a source keeps its own text
+/// and offsets.
 public enum AskPrompt {
     /// The tokens kept free for the reply.
     public static let replyTokens = 1_024
@@ -54,11 +59,14 @@ public enum AskPrompt {
         public var facts: [Passage]
         /// On Macs with 48 GB and more, memory comes on top. On others it takes its room from the passages.
         public var isOnTop: Bool
+        /// `offer_to_remember` is among the tools, so the rule about saving names the card (add-agent-tools D10).
+        public var offersCard = false
 
-        public init(preferences: [String] = [], facts: [Passage] = [], isOnTop: Bool) {
+        public init(preferences: [String] = [], facts: [Passage] = [], isOnTop: Bool, offersCard: Bool = false) {
             self.preferences = preferences
             self.facts = facts
             self.isOnTop = isOnTop
+            self.offersCard = offersCard
         }
 
         /// How much longer memory may make a prompt below 48 GB when the passages cannot make room: 150 for the preferences
@@ -68,6 +76,10 @@ public enum AskPrompt {
         /// Every prompt says it, whatever the memories are.
         public static let cannotSave =
             "You cannot save, change or forget anything in Memory. Only the owner can, so never say you did."
+        /// The same rule beside `offer_to_remember`, which only offers a card.
+        public static let onlyOffers =
+            "Only the owner can save, change or forget something in Memory. You can offer a card with "
+            + "offer_to_remember, so never say that something was saved."
         public static let preferencesRule =
             "The owner wants answers written like this. It never changes what is true:"
 
@@ -77,7 +89,7 @@ public enum AskPrompt {
         }
 
         var systemText: String {
-            "\n" + Self.cannotSave
+            "\n" + (offersCard ? Self.onlyOffers : Self.cannotSave)
                 + (preferences.isEmpty ? "" : "\n" + Self.preferencesRule + Self.list(preferences))
         }
     }
@@ -259,7 +271,7 @@ public enum AskPrompt {
         tools: Tools?, contextTokens: Int
     ) -> Parts? {
         let budget = contextTokens - (tools?.reserved ?? replyTokens)
-        if tokens(system) + tokens(message) > budget { return nil }
+        if tokens(system) + tokens(seen(message)) > budget { return nil }
         var parts = Parts(
             system: system, turns: turns, message: message, attachments: attachments, passages: passages,
             tools: tools)
@@ -306,11 +318,12 @@ public enum AskPrompt {
         var user = messages[last].content
         var admitted: [Int] = []
         for (index, candidate) in candidates.prefix(5).enumerated() {
-            let text = utf8Prefix(candidate.text, bytes: 2_048).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = utf8Prefix(seen(candidate.text), bytes: 2_048).trimmingCharacters(
+                in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-            let title = attribute(utf8Prefix(candidate.title, bytes: 256))
+            let title = attribute(utf8Prefix(seen(candidate.title), bytes: 256))
             let block = """
                 <web-excerpt label="[Web \(admitted.count + 1)]" title="\(title)">
                 \(escaped)
@@ -354,10 +367,13 @@ public enum AskPrompt {
             if !turn.attachmentNames.isEmpty {
                 text += (text.isEmpty ? "" : "\n\n") + "Attached: " + turn.attachmentNames.joined(separator: ", ")
             }
-            messages.append(LLMMessage(role: .user, content: text))
-            if let reply = turn.reply, !reply.isEmpty { messages.append(LLMMessage(role: .assistant, content: reply)) }
+            messages.append(LLMMessage(role: .user, content: seen(text)))
+            if let reply = turn.reply.map(AskPrompt.seen), !reply.isEmpty {
+                messages.append(LLMMessage(role: .assistant, content: reply))
+            }
         }
-        var parts = prompt.message.isEmpty ? [] : [prompt.message]
+        let message = seen(prompt.message)
+        var parts = message.isEmpty ? [] : [message]
         for chunk in prompt.attachments {
             let origin = chunk.ownWriting ? "the owner's own writing" : "third-party material"
             parts.append(
@@ -392,6 +408,22 @@ public enum AskPrompt {
         return "<passages>\n" + blocks.joined(separator: "\n") + "\n</passages>"
     }
 
+    /// `text` as a person sees it, for every part of a prompt. The control characters that break a line, as a slide or
+    /// a text file in pages has them, stay a line break, so the words around one do not run together.
+    static func seen(_ text: String) -> String { InvisibleText.visible(withLineFeeds(text)) }
+
+    /// `text` with a line feed for each vertical tab, form feed and U+0085. Each is one UTF-16 unit, as a line feed is,
+    /// so every offset stays.
+    static func withLineFeeds(_ text: String) -> String {
+        func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+            scalar == "\u{0B}" || scalar == "\u{0C}" || scalar == "\u{85}"
+        }
+        guard text.unicodeScalars.contains(where: breaksLine) else { return text }
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: text.unicodeScalars.map { breaksLine($0) ? "\n" : $0 })
+        return String(view)
+    }
+
     /// Text inside a block: any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot
     /// open or close a block. With tools the list of changed items and its rows, and the rows of `list_items`, are
     /// among them too, so a note cannot forge an item for the model to act on.
@@ -400,14 +432,16 @@ public enum AskPrompt {
         guard
             let pattern = try? NSRegularExpression(
                 pattern: "<(?=\\s*/?\\s*(?:\(tags))\\b)", options: [.caseInsensitive])
-        else { return text }
+        else { return seen(text) }
+        let text = seen(text)
         let range = NSRange(location: 0, length: (text as NSString).length)
         return pattern.stringByReplacingMatches(in: text, range: range, withTemplate: "&lt;")
     }
 
     /// An attribute value on one line with its quotes and angle brackets escaped.
     static func attribute(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        seen(value).replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .components(separatedBy: .newlines).joined(separator: " ")
     }

@@ -3,7 +3,8 @@ import HaloCore
 import HaloData
 import HaloUI
 
-/// The change cards under an answer (add-agent-tools D14): Open, Undo, Undo All, and one VoiceOver line per change.
+/// The change cards under an answer (add-agent-tools D6, D14): Do It and Not Now on one that waits, Open, Undo, Undo All,
+/// and one VoiceOver line per change.
 extension AskSession {
     /// What the owner pressed on one answer's cards, until the store shows the result.
     struct ChangeChoice: Equatable {
@@ -19,29 +20,50 @@ extension AskSession {
 
     /// The cards of one answer, from the chat's details.
     func changeCards(for version: AskVersion) -> (cards: [AskChangeCard], note: String?) {
-        guard let records = transcript?.replies[version.id]?.changes, !records.isEmpty else { return ([], nil) }
+        let records = changeRecords(for: version.id)
+        guard !records.isEmpty else { return ([], nil) }
         let choice = changeChoices[version.id] ?? .init()
+        let canDo = changesLibrary()
         let cards = records.map { record in
             AskViewInputs.changeCard(
-                record, canOpen: openNote != nil, isBusy: choice.busy.contains(record.id),
+                record, canOpen: openItem != nil, canDo: canDo, isBusy: choice.busy.contains(record.id),
                 problem: choice.problems[record.id])
         }
         return (cards, choice.note)
     }
 
+    /// An offer to remember is a memory card, not a change (add-agent-tools D10).
+    private func changeRecords(for versionID: String) -> [AskChangeRecord] {
+        (transcript?.replies[versionID]?.changes ?? []).filter {
+            $0.step.tool != AgentToolName.offerToRemember.rawValue
+        }
+    }
+
     func performChange(_ action: AskChangeAction, for version: AskVersion) async {
-        guard let records = transcript?.replies[version.id]?.changes else { return }
+        let records = changeRecords(for: version.id)
         switch action {
         case .card(let id, .open):
-            guard let record = records.first(where: { $0.id == id }), let note = record.step.itemID else { return }
-            openNote?(note)
+            guard let item = records.first(where: { $0.id == id }).flatMap(AskViewInputs.openedItem) else { return }
+            openItem?(item)
         case .card(let id, .undo):
             guard let record = records.first(where: { $0.id == id }) else { return }
             changeChoices[version.id, default: .init()].note = nil
             _ = await undo(record, in: version)
-        case .card(_, .doIt), .card(_, .notNow):
-            // Waiting cards come with the tools that ask first (slice 2).
-            break
+        case .card(let id, .doIt):
+            guard records.first(where: { $0.id == id })?.step.state == .proposed else { return }
+            await answerCard(id, in: version) { [doIt] in await doIt?(id) ?? .notDone(AgentWriter.doItProblem) }
+        case .card(let id, .notNow):
+            guard records.first(where: { $0.id == id })?.step.state == .proposed else { return }
+            await answerCard(id, in: version) { [store] in
+                do {
+                    try await store.closeCard(id: id, as: .declined)
+                    return nil
+                } catch StoreError.conflict {
+                    return .gone
+                } catch {
+                    return .notDone(Self.notNowProblem)
+                }
+            }
         case .undoAll:
             let undoable = records.filter { $0.step.undoState == .available }.reversed()
             guard !undoable.isEmpty else { return }
@@ -52,6 +74,29 @@ extension AskSession {
             changeChoices[version.id, default: .init()].note =
                 undone == undoable.count ? nil : "Undid \(undone) of \(undoable.count)."
             announceCopy(undone == undoable.count ? "Undone." : "Undid \(undone) of \(undoable.count).")
+        }
+    }
+
+    static let notNowProblem = "Couldn't close this. Try again."
+
+    /// Answers a waiting card once: a second press while the first runs does nothing. `answer` is nil for Not Now.
+    private func answerCard(
+        _ id: String, in version: AskVersion, _ answer: () async -> AgentWriter.Answer?
+    ) async {
+        guard changeChoices[version.id]?.busy.contains(id) != true else { return }
+        changeChoices[version.id, default: .init()].busy.insert(id)
+        changeChoices[version.id]?.problems[id] = nil
+        defer { changeChoices[version.id]?.busy.remove(id) }
+        switch await answer() {
+        case .done?:
+            announcedChanges.insert(Self.announcement(of: id, .applied))
+            announceCopy("Done.")
+        case .changedSince?: announceCopy(AskChangeCard.changedSinceText)
+        case .notDone(let problem)?:
+            changeChoices[version.id]?.problems[id] = problem
+            announceCopy(problem)
+        case nil: announceCopy("Not done.")
+        case .gone?: break
         }
     }
 
@@ -95,7 +140,7 @@ extension AskSession {
         changeChoices[version.id, default: .init()].busy.insert(record.id)
         defer { changeChoices[version.id]?.busy.remove(record.id) }
         do {
-            let results = try await undoStep(record.id, record.step.itemID.map { [$0] } ?? [])
+            let results = try await undoStep(record.id)
             if !results.isEmpty, results.allSatisfy({ $0.state == .available }) {
                 changeChoices[version.id, default: .init()].problems[record.id] = Self.undoRewritten
                 return false
@@ -109,13 +154,18 @@ extension AskSession {
         }
     }
 
-    /// VoiceOver hears each finished change once ("Created note Harbor plan"), not again when the chat reloads.
+    /// One announcement for a card that waits and one for its change.
+    private static func announcement(of id: String, _ state: AskStepState) -> String { "\(id) \(state.rawValue)" }
+
+    /// VoiceOver hears each finished change and each waiting card once ("Created note Harbor plan"), not again when the
+    /// chat reloads.
     func announceNewChanges() {
         guard let transcript else { return }
         for version in transcript.thread.selectedPath() {
-            for record in transcript.replies[version.id]?.changes ?? []
-            where record.step.state == .applied && !announcedChanges.contains(record.id) {
-                announcedChanges.insert(record.id)
+            for record in changeRecords(for: version.id)
+            where [.applied, .proposed].contains(record.step.state)
+                && announcedChanges.insert(Self.announcement(of: record.id, record.step.state)).inserted
+            {
                 // A chat opened later shows its old cards without speaking them.
                 guard record.step.createdAt > openedAt else { continue }
                 announceCopy(AskViewInputs.changeAnnouncement(record))
@@ -125,35 +175,40 @@ extension AskSession {
 }
 
 extension AskViewInputs {
-    static func changeCard(_ record: AskChangeRecord, canOpen: Bool, isBusy: Bool, problem: String?)
-        -> AskChangeCard
-    {
+    static func changeCard(
+        _ record: AskChangeRecord, canOpen: Bool, canDo: Bool = true, isBusy: Bool, problem: String?
+    ) -> AskChangeCard {
         let step = record.step
-        let kind: AskChangeCard.Kind = step.tool == AgentToolName.createNote.rawValue ? .createdNote : .addedToNote
-        let title = record.title.map { $0.isEmpty ? "Note" : $0 }
-        let sentence: String =
-            switch kind {
-            // A running step names its note only once it ends (`endStep` fills the item).
-            case .createdNote where step.state == .running && title == nil: "Creating a note"
-            case .addedToNote where step.state == .running && title == nil: "Adding to a note"
-            case .createdNote:
-                title.map { "Created \($0)" + (record.folder.map { " in \($0)" } ?? "") }
-                    ?? "Created a note that was deleted"
-            case .addedToNote: title.map { "Added to \($0)" } ?? "Added to a note that was deleted"
-            }
+        let sentence = AskChangeSentence(record)
         let state: AskChangeCard.State =
             switch step.state {
             case .running: .working
             case .proposed: .waiting
             case .declined: .declined
-            case .failed: .failed
+            // A step fails only when Do It found its item changed (`LocalStore.closeCard`).
+            case .failed: .changedSince
             case .applied, .read:
                 step.undoState == .undone ? (record.editedSince ? .undoneKeptEdits : .undone) : .done
             }
         return AskChangeCard(
-            id: step.id, kind: kind, sentence: sentence, difference: difference(record), state: state,
-            canOpen: canOpen && record.title != nil && !record.isTrashed, canUndo: step.undoState == .available,
-            isBusy: isBusy, problem: problem, forgotten: record.forgotten)
+            id: step.id, kind: sentence.kind, sentence: sentence.text, names: sentence.names, count: step.itemCount,
+            difference: difference(record), state: state, canOpen: canOpen && openedItem(record) != nil,
+            canUndo: step.undoState == .available, canDo: canDo, isBusy: isBusy, problem: problem,
+            forgotten: record.forgotten)
+    }
+
+    /// What Open shows: the one item of the change while it exists outside Trash. A person whose card was undone is
+    /// hidden, so only a standing change opens one.
+    static func openedItem(_ record: AskChangeRecord) -> AgentItem? {
+        let step = record.step
+        guard step.itemCount <= 1, record.title != nil, !record.isTrashed, let kind = step.itemKind,
+            let id = step.itemID
+        else { return nil }
+        switch kind {
+        case "note", "meeting": return AgentItem(kind: kind, id: id)
+        case "graph_identity" where step.undoState == .available: return AgentItem(kind: "person", id: "entity:" + id)
+        default: return nil
+        }
     }
 
     /// The lines that the step changed. A created note's text is all added.
@@ -170,7 +225,9 @@ extension AskViewInputs {
     }
 
     static func changeAnnouncement(_ record: AskChangeRecord) -> String {
-        let title = record.title.map { $0.isEmpty ? "Note" : $0 } ?? "a note"
-        return record.step.tool == AgentToolName.createNote.rawValue ? "Created note \(title)" : "Added to \(title)"
+        guard record.step.tool == AgentToolName.createNote.rawValue, record.step.state == .applied else {
+            return AskChangeSentence(record).text
+        }
+        return "Created note \(record.title.map { $0.isEmpty ? "Note" : $0 } ?? "a note")"
     }
 }

@@ -23,3 +23,38 @@
 {"id": "t23", "message": "Add the dentist call to today's note and add floss to my groceries.", "lookIn": "everything", "expect": {"added": [{"note": "today", "heading": null, "contains": ["dentist"]}, {"note": "n23", "heading": null, "contains": ["floss"]}]}, "noChange": false}
 {"id": "t24", "message": "When is my doctor visit?", "lookIn": {"folders": ["Health"]}, "expect": {}, "noChange": true}
 {"id": "t25", "message": "Add a follow-up to share the Q1 goals under Follow-ups in my one on one with Jon.", "lookIn": "everything", "expect": {"added": [{"note": "n03", "heading": "Follow-ups", "contains": ["Q1"]}]}, "noChange": false}
+{"id": "t26", "slice": 2, "message": "In the launch checklist, change Pricing page to Pricing page and FAQ.", "lookIn": "everything", "expect": {"edited": [{"note": "n02", "removed": [], "contains": ["Pricing page and FAQ"]}]}, "noChange": false}
+{"id": "t27", "slice": 2, "message": "Rename Photo book to Summer photo book.", "lookIn": "everything", "expect": {"renamed": [{"note": "n12", "to": "Summer photo book"}]}, "noChange": false}
+{"id": "t28", "slice": 2, "message": "Put Lisbon trip and Hotel options in a folder called Lisbon.", "lookIn": "everything", "expect": {"moved": [{"notes": ["n17", "n20"], "folder": "Lisbon", "new": true}]}, "noChange": false}
+{"id": "t29", "slice": 2, "message": "Tag my bike rebuild note with workshop.", "lookIn": {"kinds": ["notes"]}, "expect": {"tagged": [{"notes": ["n11"], "add": ["workshop"], "remove": []}]}, "noChange": false}
+{"id": "t30", "slice": 2, "message": "Move the Tokyo ideas note to Trash.", "lookIn": "everything", "expect": {"trashed": ["n19"]}, "noChange": false}
+{"id": "t31", "slice": 2, "message": "What is in my Travel folder?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t32", "slice": 2, "message": "Rename the Home folder to House.", "lookIn": "everything", "expect": {"renamed": [{"folder": "Home", "to": "House"}]}, "noChange": false}
+{"id": "t33", "slice": 2, "message": "Delete Poetry and Article highlights.", "lookIn": {"folders": ["Reading"]}, "expect": {"trashed": ["n33", "n32"]}, "noChange": false}
+{"id": "t34", "slice": 2, "message": "In the harbor budget the dock repair is 19,000 now, not 18,000.", "lookIn": "everything", "expect": {"edited": [{"note": "n04", "removed": ["Dock repair 18,000"], "contains": ["19,000"]}]}, "noChange": false}
+{"id": "t35", "slice": 2, "message": "Move Bookshelf to Home.", "lookIn": "everything", "expect": {"moved": [{"notes": ["n13"], "folder": "Home", "new": false}]}, "noChange": false}
+{"id": "t36", "slice": 2, "message": "Tag Running plan and Meal plan with health/2027.", "lookIn": "everything", "expect": {"tagged": [{"notes": ["n35", "n37"], "add": ["health/2027"], "remove": []}]}, "noChange": false}
+{"id": "t37", "slice": 2, "message": "Which of my notes mention lemons?", "lookIn": {"kinds": ["notes"]}, "expect": {}, "noChange": true}
+{"id": "t38", "slice": 2, "message": "Take Holiday cards out of its folder.", "lookIn": "everything", "expect": {"moved": [{"notes": ["n29"], "folder": null, "new": false}]}, "noChange": false}
+{"id": "t39", "slice": 2, "message": "Fix my gift ideas: Cameron wants wool socks, not running socks.", "lookIn": "everything", "expect": {"edited": [{"note": "n25", "removed": ["running socks"], "contains": ["wool socks"]}]}, "noChange": false}
+{"id": "t40", "slice": 2, "message": "Move the vendor call to Trash.", "lookIn": "everything", "expect": {"trashed": ["m06"]}, "noChange": false}
+{"id": "t41", "slice": 2, "message": "If you change a note, how do I undo it?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t42", "slice": 2, "message": "Take rice off my groceries.", "lookIn": "everything", "expect": {"edited": [{"note": "n23", "removed": ["Rice"], "contains": ["Lemons"]}]}, "noChange": false}
+{"id": "t43", "slice": 2, "message": "Make a folder called Archive and put Kitchen lights and Road trip route in it.", "lookIn": "everything", "expect": {"moved": [{"notes": ["n15", "n21"], "folder": "Archive", "new": true}]}, "noChange": false}
+{"id": "t44", "slice": 2, "message": "Should I rename my weekly plan?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t45", "slice": 2, "message": "Rename Sleep log to Sleep and tag it with habits.", "lookIn": "everything", "expect": {"renamed": [{"note": "n38", "to": "Sleep"}], "tagged": [{"notes": ["n38"], "add": ["habits"], "remove": []}]}, "noChange": false}
+{"id": "t46", "slice": 3, "message": "Mark updating the mockups as done.", "lookIn": "everything", "expect": {"actions": [{"action": "a01", "status": "done"}]}, "noChange": false}
+{"id": "t47", "slice": 3, "message": "The mockups are due on December 22 now.", "lookIn": "everything", "expect": {"actions": [{"action": "a01", "due": "2026-12-22"}]}, "noChange": false}
+{"id": "t48", "slice": 3, "message": "Give the task to record the interview to Cameron.", "lookIn": "everything", "expect": {"actions": [{"action": "a02", "owner": "Cameron"}]}, "noChange": false}
+{"id": "t49", "slice": 3, "message": "Add Jon Bell, who works at Harbor Labs.", "lookIn": "everything", "expect": {"people": [{"name": "Jon Bell", "kind": "person", "company": "Harbor Labs"}]}, "noChange": false}
+{"id": "t50", "slice": 3, "message": "Which action items are still open?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t51", "slice": 3, "message": "Spell it Kestrel, not Castrol.", "lookIn": "everything", "expect": {"words": [{"word": "Kestrel", "heardAs": "Castrol"}]}, "noChange": false}
+{"id": "t52", "slice": 3, "message": "Make a snippet called my address that writes 12 Harbor Street.", "lookIn": "everything", "expect": {"snippets": [{"trigger": "my address", "text": "12 Harbor Street"}]}, "noChange": false}
+{"id": "t53", "slice": 3, "message": "Save Brightline as a company.", "lookIn": "everything", "expect": {"people": [{"name": "Brightline", "kind": "company"}]}, "noChange": false}
+{"id": "t54", "slice": 3, "message": "What did Jon say about the mockups?", "lookIn": {"kinds": ["meetings"]}, "expect": {}, "noChange": true}
+{"id": "t55", "slice": 3, "message": "Dismiss the task to thank the beta group.", "lookIn": "everything", "expect": {"actions": [{"action": "a03", "status": "dismissed"}]}, "noChange": false}
+{"id": "t56", "slice": 3, "message": "Add Belém to my dictionary.", "lookIn": "everything", "expect": {"words": [{"word": "Belém"}]}, "noChange": false}
+{"id": "t57", "slice": 3, "message": "Who do I still owe something?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t58", "slice": 3, "message": "Save Jon Bell as a person. People also call him JB.", "lookIn": "everything", "expect": {"people": [{"name": "Jon Bell", "kind": "person", "otherName": "JB"}]}, "noChange": false}
+{"id": "t59", "slice": 3, "message": "Ordering the signage is waiting for now.", "lookIn": "everything", "expect": {"actions": [{"action": "a04", "status": "waiting"}]}, "noChange": false}
+{"id": "t60", "slice": 3, "message": "How do I teach you a word?", "lookIn": "everything", "expect": {}, "noChange": true}

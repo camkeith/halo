@@ -176,6 +176,7 @@ import Testing
         #expect(AgentTools.promptTokens([]) == 0)
         let all = AgentTools.offered(changes: true)
         #expect(AgentTools.promptTokens(all) > AgentTools.promptTokens(AgentTools.offered(changes: false)))
-        #expect(AgentTools.promptTokens(all) <= 200 + 700)
+        // Slices 1 to 3; `AgentToolTests` holds each slice to its own bar.
+        #expect(AgentTools.promptTokens(all) <= 200 + 1_600)
     }
 }

@@ -5,7 +5,8 @@ import Foundation
 public enum AgentLogLine {
     /// Why a call did not run.
     public enum Refusal: String, Sendable, CaseIterable {
-        case unreadable, unknownTool, invalidArguments, unknownItem, changesOff, erased, titleTaken, recovery, other
+        case unreadable, unknownTool, invalidArguments, unknownItem, changesOff, erased, titleTaken, recovery
+        case tooManyItems, tooManyCards, notFound, severalMatches, memoryOff, other
     }
 
     /// `tool` is nil for a connected tool.

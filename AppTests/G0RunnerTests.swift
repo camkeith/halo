@@ -214,6 +214,12 @@
             #expect(notes.load == "notes")
         }
 
+        /// Dictation is measured beside the prompts that answers with tools have (add-agent-tools 3.7).
+        @Test func theAskStreamsCarryTheTools() {
+            let request = LLMDebugTrigger.askStreamRequest(1)
+            #expect(request.role == .agent && request.tools == AgentTools.offered(changes: true))
+        }
+
         /// Ask's chat load (add-ask task 13.7) is a G0 load name that resolves to the language model load.
         @Test func askTwoStreamsResolvesToLLMLoad() throws {
             let load = try #require(G0Plan.makeLoad("ask-two-streams"))

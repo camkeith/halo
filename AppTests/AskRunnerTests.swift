@@ -163,6 +163,37 @@ import Testing
         #expect(citation.source.itemID == note && citation.source.excerpt == "Juniper launched.")
     }
 
+    /// add-agent-tools 1.15a: the model reads the passage without the characters nobody sees, and its source keeps the
+    /// note's own words and offsets, so the citation selects the right ones.
+    @Test func hiddenCharactersStayOutOfThePromptAndInTheSource() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let body = "In\u{AD}tro \u{202E}first.\n\n# Move\nThe Juniper movers come on Mon\u{200B}day\u{E0049} at nine."
+        let note = try await store.createNote(title: "Pl\u{200B}an", body: body, at: date)
+        try await indexNotes(for: store)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "When do the Juniper mov\u{2060}ers come?", sentAt: date,
+            lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        await runner.waitForReply(in: chat)
+        let messages = try #require(await service.requests.first).messages
+        #expect(messages.last?.content.hasPrefix("When do the Juniper movers come?") == true)
+        #expect(messages.last?.content.contains("The Juniper movers come on Monday at nine.") == true)
+        #expect(!messages.contains { InvisibleText.contains($0.content) })
+        let sources = try #require(try await store.replyDetails(conversationID: chat)[version.id]).sources
+        let source = try #require(sources.first)
+        #expect(sources.count == 1 && source.itemID == note)
+        let start = try #require(source.spanStart)
+        let end = try #require(source.spanEnd)
+        let cited = (body as NSString).substring(with: NSRange(start..<end))
+        #expect(cited.contains("The Juniper movers come on Mon\u{200B}day\u{E0049} at nine."))
+        #expect(source.excerpt == cited)
+    }
+
     @Test func historicalAskLabelsSavedEarlierVersionsAndKeepsThemOutOfCurrentSearch() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

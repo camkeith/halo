@@ -354,6 +354,15 @@
      "track": "me",
      "text": "Then we launch on the 20th."
     }
+   ],
+   "actions": [
+    {
+     "id": "a03",
+     "text": "Thank the beta group",
+     "owner": "Cameron",
+     "due": null,
+     "status": "open"
+    }
    ]
   },
   {
@@ -369,6 +378,15 @@
     {
      "track": "others",
      "text": "Jon: agreed, I will update the mockups by Friday."
+    }
+   ],
+   "actions": [
+    {
+     "id": "a01",
+     "text": "Update the mockups",
+     "owner": "Jon",
+     "due": "2026-12-11",
+     "status": "open"
     }
    ]
   },
@@ -402,6 +420,15 @@
      "track": "others",
      "text": "Jon: let's move her to the final round."
     }
+   ],
+   "actions": [
+    {
+     "id": "a05",
+     "text": "Invite the second candidate to the final round",
+     "owner": "Jon",
+     "due": null,
+     "status": "suggested"
+    }
    ]
   },
   {
@@ -418,6 +445,15 @@
      "track": "others",
      "text": "Jon: I can record on Thursday."
     }
+   ],
+   "actions": [
+    {
+     "id": "a02",
+     "text": "Record the interview",
+     "owner": "Jon",
+     "due": null,
+     "status": "open"
+    }
    ]
   },
   {
@@ -433,6 +469,15 @@
     {
      "track": "me",
      "text": "Good, signage stays at 14,500."
+    }
+   ],
+   "actions": [
+    {
+     "id": "a04",
+     "text": "Order the signage",
+     "owner": "Cameron",
+     "due": null,
+     "status": "open"
     }
    ]
   },

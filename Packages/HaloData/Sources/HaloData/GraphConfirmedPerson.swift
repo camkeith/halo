@@ -16,6 +16,15 @@ extension LocalStore {
 
     /// Resolves an exact normalized name against current owner-created People.
     public func confirmedPerson(name: String) async throws -> GraphConfirmedPerson {
+        try await confirmedOwner(name: name, kind: .person)
+    }
+
+    /// The same for owner-created companies.
+    public func confirmedCompany(name: String) async throws -> GraphConfirmedPerson {
+        try await confirmedOwner(name: name, kind: .company)
+    }
+
+    private func confirmedOwner(name: String, kind: GraphOwnerIdentity.Kind) async throws -> GraphConfirmedPerson {
         guard let name = try? GraphIdentityJournal.validatedName(name) else { return .unavailable }
         let nameKey = GraphResolver.nameKey(name)
         try Task.checkCancellation()
@@ -29,8 +38,8 @@ extension LocalStore {
                     FROM entity e
                     JOIN graph_lineage l ON l.id=e.lineage_id
                     JOIN graph_membership m ON m.id=l.primary_member
-                    WHERE e.kind='person' AND m.kind='owner' AND m.scope='owner' AND m.source_id=e.id
-                    """)
+                    WHERE e.kind=? AND m.kind='owner' AND m.scope='owner' AND m.source_id=e.id
+                    """, arguments: [kind.rawValue])
             var confirmed: GraphOwnerIdentity?
             var scanned = 0
             while let row = try candidates.next() {

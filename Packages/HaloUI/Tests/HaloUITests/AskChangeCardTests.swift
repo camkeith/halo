@@ -40,6 +40,72 @@ import Testing
         #expect(card(.waiting, canOpen: false, canUndo: false).actions == [.doIt, .notNow])
     }
 
+    /// While Let Ask change your library is off, a waiting card can be closed but not run, and says why (D6).
+    @Test func aWaitingCardCannotRunWhileChangesAreOff() {
+        var waiting = card(.waiting)
+        waiting.canDo = false
+        #expect(waiting.actions == [.notNow] && waiting.status == "Changes are off in Settings › Ask.")
+        // The switch says nothing about a change that is already there.
+        var done = card(.done)
+        done.canDo = false
+        #expect(done.actions == [.open, .undo] && done.status == nil)
+    }
+
+    /// A change to several items is one card with the count and the names.
+    @Test func severalItemsAreNamedAndCounted() {
+        func names(_ names: [String], count: Int, _ state: AskChangeCard.State = .done) -> String? {
+            AskChangeCard(
+                id: "step", kind: .moved, sentence: "Moved notes", names: names, count: count, state: state,
+                canOpen: false, canUndo: true
+            ).nameList
+        }
+        #expect(names([], count: 1) == nil)
+        #expect(names(["Harbor plan", "Groceries"], count: 2) == "Harbor plan, Groceries")
+        #expect(names(["A", "B", "C", "D", "E", "F"], count: 6) == "A, B, C, D, E and 1 more")
+        // Do It would change every one of them, so a card that waits hides none.
+        #expect(names(["A", "B", "C", "D", "E", "F"], count: 6, .waiting) == "A, B, C, D, E, F")
+        #expect(names(["A", "B", "C", "D", "E", "F"], count: 8, .waiting) == "A, B, C, D, E, F and 2 more")
+        // Two of the four are gone for good and have no name.
+        #expect(names(["Harbor plan", "Groceries"], count: 4) == "Harbor plan, Groceries and 2 more")
+        let moved = AskChangeCard(
+            id: "step", kind: .moved, sentence: "Moved 2 notes to Projects", names: ["Harbor plan", "Groceries"],
+            count: 2, state: .undone, canOpen: false, canUndo: false)
+        #expect(moved.accessibilityLabel == "Moved 2 notes to Projects. Harbor plan, Groceries. Undone.")
+    }
+
+    /// Every kind has a symbol that this macOS can draw.
+    @Test(arguments: [
+        AskChangeCard.Kind.createdNote, .addedToNote, .editedNote, .renamed, .moved, .tagged, .trashed, .actionItem,
+        .person, .company, .word, .snippet,
+    ])
+    func everyKindHasASymbol(_ kind: AskChangeCard.Kind) {
+        #expect(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil) != nil, "\(kind.symbol)")
+    }
+
+    /// Return in the window presses no button of a waiting card: a change needs a deliberate press (task 2.5).
+    @Test func returnDoesNotPressDoIt() throws {
+        var performed: [AskChangeAction] = []
+        let hosting = NSHostingView(
+            rootView: AskChangeList(cards: [card(.waiting)], appearance: .init(reduceMotion: true)) {
+                performed.append($0)
+            })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        let key = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        #expect(window.defaultButtonCell == nil)
+        #expect(!window.performKeyEquivalent(with: key))
+        #expect(performed.isEmpty)
+        #expect(Self.labels(in: hosting).contains("Do It"))
+    }
+
     /// After Forget the card says its words were forgotten and offers no Changes.
     @Test func aForgottenChangeShowsNoChanges() throws {
         var forgotten = card(.done, difference: [DiffLine(.added, "Secret")])

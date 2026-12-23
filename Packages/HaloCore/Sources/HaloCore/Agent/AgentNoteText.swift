@@ -1,6 +1,7 @@
 import Foundation
 
-/// Where `add_to_note` puts its text (add-agent-tools D5): at the end of the note, or at the end of one section.
+/// Where `add_to_note` puts its text (add-agent-tools D5): at the end of the note, or at the end of one section. And
+/// which passage `edit_note` replaces.
 public enum AgentNoteText {
     /// The note after the addition, the UTF-16 range of the added text in it, and the range of everything inserted,
     /// which takes the step's taint run so no unit of the addition is left to the store's default label: the added
@@ -62,6 +63,68 @@ public enum AgentNoteText {
             inserted: at < utf16.count && utf16[at] == 0x0A ? added..<(addedEnd + 1) : at..<addedEnd)
     }
 
+    /// The note after one passage was replaced, and where the new words stand in it.
+    public struct Replacement: Equatable, Sendable {
+        public var body: String
+        public var written: Range<Int>
+    }
+
+    /// Replaces `find`, which must stand in the note exactly once, as an editor's find and replace. It never rewrites
+    /// more than that passage, so a small model cannot drop the rest of a note. The comparison is of UTF-16 units, and a
+    /// match inside one character ("e" in a decomposed "é") does not count. Characters that nobody sees do not count
+    /// either, because the model may have read the note without them (`InvisibleText`): those around the passage stay,
+    /// and those inside it stay where its start and end are unchanged. A vertical tab, a form feed and U+0085 are the
+    /// line feed that the model read for them (`AskPrompt.seen`), and stay in the same way.
+    public static func replacing(_ find: String, with text: String, in body: String) throws(AgentCallError)
+        -> Replacement
+    {
+        let read = AskPrompt.withLineFeeds(body)
+        let (units, offsets) = InvisibleText.visibleUnits(of: read)
+        let wanted = Array(AskPrompt.seen(find).utf16)
+        guard !wanted.isEmpty else { throw AgentCallError("find is empty") }
+        let whole = String(decoding: units, as: UTF16.self) as NSString
+        var found: [Range<Int>] = []
+        if units.count >= wanted.count {
+            for start in 0...(units.count - wanted.count) where units[start] == wanted[0] {
+                let range = start..<(start + wanted.count)
+                guard units[range].elementsEqual(wanted),
+                    whole.rangeOfComposedCharacterSequences(for: NSRange(range)) == NSRange(range)
+                else { continue }
+                found.append(range)
+            }
+        }
+        guard let range = found.first else {
+            throw AgentCallError(
+                "the note does not have those words. Copy them exactly as the note has them, or open it again")
+        }
+        guard found.count == 1 else {
+            throw AgentCallError(
+                "those words stand in the note \(found.count) times. Give a longer passage that stands there once")
+        }
+        let given = AskPrompt.seen(text)
+        guard !given.utf16.elementsEqual(wanted) else { throw AgentCallError("find and replace are the same") }
+        let original = Array(body.utf16)
+        let passage = offsets[range.lowerBound]..<(offsets[range.upperBound - 1] + 1)
+        let before = Array(read.utf16)[passage]
+        var new = Array(InvisibleText.restoring(String(decoding: before, as: UTF16.self), in: given).utf16)
+        // The unchanged start and end keep the note's own line breaks.
+        let shortest = min(before.count, new.count)
+        var start = 0
+        while start < shortest, before[passage.lowerBound + start] == new[start] {
+            new[start] = original[passage.lowerBound + start]
+            start += 1
+        }
+        var end = 1
+        while end <= shortest - start, before[passage.upperBound - end] == new[new.count - end] {
+            new[new.count - end] = original[passage.upperBound - end]
+            end += 1
+        }
+        return Replacement(
+            body: String(
+                decoding: original[..<passage.lowerBound] + new + original[passage.upperBound...], as: UTF16.self),
+            written: passage.lowerBound..<(passage.lowerBound + new.count))
+    }
+
     public static func headings(in body: String) -> [Heading] {
         var found: [Heading] = []
         var fence: Character?
@@ -100,9 +163,10 @@ public enum AgentNoteText {
         var end: Int
     }
 
-    /// Split on UTF-16 line feeds: in `Character`s a carriage return and line feed are one character.
+    /// Split on UTF-16 line feeds: in `Character`s a carriage return and line feed are one character. A line also ends
+    /// where the model read a line feed for another break, so a heading before one is found.
     private static func lines(_ body: String) -> [Line] {
-        let units = Array(body.utf16)
+        let units = Array(AskPrompt.withLineFeeds(body).utf16)
         var lines: [Line] = []
         var start = 0
         for index in 0...units.count where index == units.count || units[index] == 0x0A {
@@ -114,7 +178,7 @@ public enum AgentNoteText {
     }
 
     private static func fold(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespaces).folding(
+        InvisibleText.visible(text).trimmingCharacters(in: .whitespaces).folding(
             options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }

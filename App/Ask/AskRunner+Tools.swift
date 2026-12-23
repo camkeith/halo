@@ -9,12 +9,10 @@ extension AskRunner {
     struct Agent: Sendable {
         /// Let Ask change your library.
         var changesLibrary: @Sendable () -> Bool
-        /// Runs `create_note` or `add_to_note` on the main actor (`AgentWriter`). Nil offers only the read tools.
+        /// Runs a tool that changes the library on the main actor (`AgentWriter`). Nil offers only the read tools.
         var write:
             (
-                @Sendable (AgentToolName, AgentArguments, _ replyID: String, AgentRun) async -> (
-                    AgentWriter.Outcome, AgentRun
-                )
+                @Sendable (AgentToolName, AgentArguments, AgentTurn, AgentRun) async -> (AgentWriter.Outcome, AgentRun)
             )?
         /// `AgentOffer`'s switch and writers; tests turn them on.
         var enabled = AgentOffer.isEnabled
@@ -27,16 +25,16 @@ extension AskRunner {
         var sources: [AskSourceRecord] = []
         /// The highest label of what the tools read.
         var label: TaintLabel = .firstParty
-        /// Whether the answer called a tool.
-        var usedTools = false
+        /// Whether the answer changed the library, so a source of it may have moved.
+        var changedLibrary = false
     }
 
     /// The tools of an answer with this model, or nil for none.
     func agentTools(for modelID: ModelSpec.ID) -> [LLMTool]? {
         guard let agent else { return nil }
         return AgentOffer.tools(
-            for: modelID, changesLibrary: agent.write != nil && agent.changesLibrary(), enabled: agent.enabled,
-            writers: agent.writers)
+            for: modelID, changesLibrary: agent.write != nil && agent.changesLibrary(),
+            memory: memory.isRead(by: modelID), enabled: agent.enabled, writers: agent.writers)
     }
 
     /// What Halo created or changed in earlier answers of this chat, oldest first, still in the library (D4).
@@ -58,6 +56,42 @@ extension AskRunner {
         return Array(changed.suffix(AgentRun.maximumChangedItems))
     }
 
+    /// Everything Halo created or changed in earlier answers of this chat, which counts as named by the owner (D6). A
+    /// rename names the note it was asked for, not those whose links followed. A note that an answer with outside text
+    /// only added to is not named: an order in that text could add a line first and trash the note in the next answer.
+    /// `labels` are the answers' labels by version; none counts as outside text.
+    func namedByEarlierChanges(in earlier: [AskVersion], labels: [String: TaintLabel?]) async throws -> Set<AgentItem> {
+        var items: Set<AgentItem> = []
+        for version in earlier {
+            guard let reply = version.reply else { continue }
+            let hadOutsideText = labels[version.id] != .some(.firstParty)
+            for step in try await store.steps(replyID: reply.id) where step.state == .applied {
+                if hadOutsideText, step.tool == AgentToolName.addToNote.rawValue { continue }
+                if step.tool == AgentToolName.rename.rawValue {
+                    if let kind = step.itemKind, let id = step.itemID { items.insert(AgentItem(kind: kind, id: id)) }
+                } else {
+                    items.formUnion(try await store.askStepItems(id: step.id))
+                }
+            }
+        }
+        return items
+    }
+
+    /// Whether the messages in the prompt or the earlier answers beside them hold text that is not the owner's: a part
+    /// marked outside or not marked, or an answer whose label is not first-party. An answer without one counts (D6).
+    static func hasOutsideText(_ version: AskVersion, earlier: [AskVersion], labels: [String: TaintLabel?]) -> Bool {
+        func isOwn(_ version: AskVersion) -> Bool {
+            let count = version.text.utf16.count
+            return count == 0 || version.origins.areOwn(in: 0..<count)
+        }
+        return !isOwn(version)
+            || earlier.contains { version in
+                guard isOwn(version) else { return true }
+                guard let reply = version.reply, reply.state.isFinal, !reply.text.isEmpty else { return false }
+                return labels[version.id] != .some(.firstParty)
+            }
+    }
+
     static func agentSource(_ source: AskSourceRecord) -> AgentRun.Source {
         let span = source.spanStart.flatMap { start in source.spanEnd.map { start..<max(start, $0) } }
         return AgentRun.Source(kind: source.kind, id: source.itemID, span: span)
@@ -66,7 +100,7 @@ extension AskRunner {
     /// Runs the rounds. `plain` is the same prompt without tools, for a model whose template has none.
     func streamWithTools(
         _ request: LLMRequest, plain: LLMRequest, tools: [LLMTool], run: AgentRun, reader: AgentReader,
-        chatID: String, replyID: String
+        turn: AgentTurn, chatID: String, replyID: String
     ) async throws -> ToolRun {
         var agentRun = run
         var ran = ToolRun(output: LLMResult(text: "", finish: .cancelled, stats: LLMStats(modelID: "")))
@@ -100,7 +134,6 @@ extension AskRunner {
             guard output.finish != .cancelled, offersTools, !output.calls.isEmpty || output.malformedCalls > 0 else {
                 return ran
             }
-            ran.usedTools = true
             agentRun.add(output)
             for call in output.calls {
                 try Task.checkCancellation()
@@ -124,7 +157,12 @@ extension AskRunner {
                     continue
                 }
                 steps += 1
-                if name.changes {
+                if name == .offerToRemember {
+                    let outcome = await offerToRemember(
+                        arguments, turn: turn, model: request.expectedModelID ?? "", run: &agentRun)
+                    if outcome.stepID != nil { cards += 1 }
+                    agentRun.answer(call, outcome.result)
+                } else if name.changes {
                     // Let Ask change your library is read again at each write: turned off during a turn, it stops
                     // the next change of that turn too.
                     guard let write = agent?.write, agent?.changesLibrary() == true else {
@@ -132,9 +170,12 @@ extension AskRunner {
                         agentRun.answer(call, .failure(AgentCallError(AgentRules.changesOffText)))
                         continue
                     }
-                    let (outcome, updated) = await write(name, arguments, replyID, agentRun)
+                    let (outcome, updated) = await write(name, arguments, turn, agentRun)
                     agentRun = updated
-                    if outcome.stepID != nil { cards += 1 }
+                    if outcome.stepID != nil {
+                        cards += 1
+                        ran.changedLibrary = ran.changedLibrary || !outcome.waits
+                    }
                     agentRun.answer(call, outcome.result)
                 } else {
                     let clock = ContinuousClock()

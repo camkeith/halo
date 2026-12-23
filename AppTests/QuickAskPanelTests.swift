@@ -150,6 +150,7 @@ import Testing
             "v47-ask-steps",
             "v49-mcp-servers",
             "v50-item-titles",
+            "v51-ask-cards",
             "v52-meeting-marks",
             "v53-writing-signs",
         ]
@@ -1507,7 +1508,7 @@ import Testing
         try #require(condition(), sourceLocation: sourceLocation)
     }
 
-    actor NewChatHeldReply: AskStreamingService {
+    actor NewChatHeldReply {
         let release: AsyncStream<Void>
         private(set) var cancellations: [UUID] = []
 
@@ -1581,3 +1582,6 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 }
+
+/// Apart from the actor, for the reason `AskRememberTests.Model` gives.
+extension QuickAskPanelTests.NewChatHeldReply: AskStreamingService {}
