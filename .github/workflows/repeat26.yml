@@ -1,0 +1,41 @@
+# Temporary: repeats one suite on macOS 26 with the products of run 51227345526. Never merged.
+name: Repeat on macOS 26
+on:
+  push:
+    branches: [integration/batch-4]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repeat:
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS: 1
+      TEST_RUNNER_HALO_TIMING_SLACK: 1000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo xcode-select -s "$DEVELOPER_DIR"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/testing-runtime
+          key: testing-runtime-51227345526
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: products
+          run-id: 51227345526
+          github-token: ${{ github.token }}
+      - run: tar -xzf products.tgz
+      - name: Repeat
+        run: |
+          D=build/DerivedData/Build/Products; cp -R build/testing-runtime/ $D/Debug/
+          xcodebuild test-without-building -xctestrun "$(ls $D/Halo_*.xctestrun)" -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath build/Test.xcresult -test-iterations 40 -run-tests-until-failure -only-testing:HaloAppTests/NotesLibraryFlowTests
