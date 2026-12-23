@@ -118,7 +118,7 @@ The date suites in `Tests/HaloCoreTests/Dates/` are `DateResolverTests`, `DateRe
 
 ## Short titles (add-item-titles)
 
-`Sources/HaloCore/ItemTitles/`, all pure: `ItemTitlePrompt` (one request from the item's own words, cut at a sentence end and marked as data), `ItemTitleCheck` (two to seven words, 48 characters, plain prose, not generic, no list mark or hidden direction mark, every word in the item or one of `connecting`, and no sentence of the item that holds all its content words and says the opposite; `Problem` raw values are log codes), `ItemTitler` (builds the request, cleans and checks the reply) and `ItemTitleKind`/`ItemTitleRecord`. Never log a title or an item's words.
+`Sources/HaloCore/ItemTitles/`, all pure: `ItemTitlePrompt` (one request from the item's own words, cut at a sentence end and marked as data), `ItemTitleCheck` (two to seven words, 48 characters, plain prose, not generic, no list mark or hidden direction mark, every word in the item or one of `connecting`, and no sentence of the item that holds all its content words and differs from the title in `isOpposed`, which knows "not", "no", "never" and "cancel" but not "nobody", "none" or "without"; `Problem` raw values are log codes), `ItemTitler` (builds the request, cleans and checks the reply) and `ItemTitleKind`/`ItemTitleRecord`. Never log a title or an item's words.
 
 ## Ask (add-ask)
 

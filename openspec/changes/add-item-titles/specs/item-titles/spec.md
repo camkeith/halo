@@ -12,7 +12,7 @@ When Write short titles is on and the main language model is already loaded, Hal
 - **THEN** its row shows those words and Halo writes no title
 
 ### Requirement: Titles use the item's own words
-A title SHALL have at least one content word, and every word in it SHALL be in the dictation, except a short list of connecting words such as "the" and "for". A title SHALL be refused when a sentence of the dictation holds all its content words and says the opposite. A refused title SHALL NOT be shown or asked for again. Titles SHALL NOT be used by Ask, the graph, search by meaning or exports.
+A title SHALL have at least one content word, and every word in it SHALL be in the dictation, except a short list of connecting words such as "the" and "for". A title SHALL be refused when a sentence of the dictation holds all its content words and only one of the two denies them with a word the check knows, such as "not", "no", "never" or "cancel". A refused title SHALL NOT be shown or asked for again. Titles SHALL NOT be used by Ask, the graph, search by meaning or exports.
 
 #### Scenario: A name that was not said
 - **WHEN** the model's title holds a name that is not in the dictation
