@@ -953,6 +953,8 @@ struct AskSettingsHost: View {
         /// Keep chats deleted these chats, so the main window and Quick Ask let go of them.
         let chatsExpired: @MainActor ([String]) async -> Void
         var webSearch: AskWebProviderSettings? = nil
+        /// Nil while this build does not offer connected tools.
+        var connectedTools: ConnectedTools? = nil
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -987,8 +989,14 @@ struct AskSettingsHost: View {
         return choices
     }
 
+    /// Web search, then connected tools: the two ways that Ask can reach outside this Mac.
     private var webSearchSection: AnyView? {
-        sources.webSearch.map { AnyView(AskWebProviderSettingsSection(settings: $0)) }
+        guard sources.webSearch != nil || sources.connectedTools != nil else { return nil }
+        return AnyView(
+            Group {
+                if let webSearch = sources.webSearch { AskWebProviderSettingsSection(settings: webSearch) }
+                if let tools = sources.connectedTools { ConnectedToolsHost(tools: tools) }
+            })
     }
 
     /// Ask from any app: the Quick Ask chord's checkbox and recorder, with the refused sentence when macOS did not
