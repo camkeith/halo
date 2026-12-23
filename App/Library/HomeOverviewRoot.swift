@@ -18,6 +18,7 @@ struct HomeOverviewRoot: View {
 
     /// Nil until the store first answers, so the page goes back to its place only once its rows are there.
     @State private var actions: [ActionItemsViewState.Row]?
+    @State private var mount = UUID()
 
     var body: some View {
         HomeOverviewView(
@@ -45,11 +46,10 @@ struct HomeOverviewRoot: View {
             calendarLine: calendarNowNext
         )
         .modifier(HomeOverviewScroll(library: library, ready: actions != nil))
-        .task {
-            calendar?.setHomeShown(true)
-            await stream()
-        }
-        .onDisappear { calendar?.setHomeShown(false) }
+        .onAppear { calendar?.homeAppeared(mount) }
+        .onDisappear { calendar?.homeDisappeared(mount) }
+        // The library draws before the App opens meetings, so the store can arrive after the page did.
+        .task(id: store.map(ObjectIdentifier.init)) { await stream() }
     }
 
     /// Only while Overview is on screen: the stream ends with the view (D4).

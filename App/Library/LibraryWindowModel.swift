@@ -87,8 +87,9 @@ final class LibraryWindowModel {
     var columnVisibility: NavigationSplitViewVisibility = .automatic
     @ObservationIgnored var host = Host()
     /// What a meeting's page needs (add-meeting-capture D16); set once the library opens meetings, nil before and in
-    /// a test host, so a meeting item keeps the built-in view.
-    @ObservationIgnored var meetingPages: MeetingPageContext?
+    /// a test host, so a meeting item keeps the built-in view. Observed, because the window is drawn before that:
+    /// Home's Overview, Action items and a meeting's page are drawn again when it arrives.
+    var meetingPages: MeetingPageContext?
     /// The moment Action items opens a meeting at; its page takes it when it appears (add-meeting-notes). `plays`
     /// is true where the recording should play from there, as Action items asks; Home's Overview opens the line
     /// silently, because a click on Home must not start a recording aloud (add-home-dashboard D4).

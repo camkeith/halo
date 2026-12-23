@@ -17,19 +17,10 @@ import Testing
         let temporary = try await TemporaryStore()
         defer { try? FileManager.default.removeItem(at: temporary.support) }
         let store = temporary.store
-        let meeting = try await store.finishedMeeting(at: Self.date, turns: [(.me, "I will send the budget")])
-        let input = try #require(try await store.meetingSummaryInput(id: meeting))
-        try await store.saveMeetingSummary(
-            .init(
-                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
-                lines: [.init(kind: .action, text: "Send the budget", segmentIDs: [input.segments[0].id])]),
-            for: input, at: Self.date)
         let manager = UndoManager()
         manager.groupsByEvent = false
         let editor = MeetingSummaryEditor(store: store, undoManager: { manager })
-        let line = try #require(try await store.meetingSummary(meetingID: meeting)?.lines.first { $0.kind == .action })
-        await editor.apply(.add(ids: [line.id]))
-        await editor.apply(.setDueDay(id: line.id, "2020-01-02"))
+        try await addDueItem(to: store, editor: editor)
 
         let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         let window = host(
@@ -47,6 +38,32 @@ import Testing
         #expect(await eventuallyAsync { (try? await status()) == .done })
         manager.undo()
         #expect(await eventuallyAsync { (try? await status()) == .open })
+    }
+
+    /// The App draws the library before it opens meetings, so the store reaches Home's Overview after its first
+    /// draw. Due comes then, whether or not the library changes again.
+    @Test(arguments: [false, true]) func dueArrivesWhenMeetingsOpenAfterHomeWasDrawn(reloads: Bool) async throws {
+        let temporary = try await TemporaryStore()
+        defer { try? FileManager.default.removeItem(at: temporary.support) }
+        let store = temporary.store
+        try await addDueItem(to: store, editor: MeetingSummaryEditor(store: store, undoManager: { nil }))
+        let library = LibraryWindowModel(store: store, defaults: LibraryTestStore.defaults())
+        let calendar = CalendarSectionHarness().section
+        let controller = MainWindowController(model: library, calendar: calendar)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        controller.show()
+        await library.storeOpened()
+        try await wait("Home's Overview") { calendar.homeShown }
+        try await withAccessibility {
+            #expect(find(.checkBox, "Done, Send the budget", in: window) == nil)
+            library.meetingPages = MeetingPageContext(
+                store: store, coordinator: nil, languageSupport: { _ in .live }, echoModel: { .notDownloaded },
+                downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
+            if reloads { await library.reload() }
+            try await wait("the due row") { find(.checkBox, "Done, Send the budget", in: window) != nil }
+        }
     }
 
     /// Showing Home loads the calendar as the Calendar section does, and never asks for access.
@@ -184,6 +201,20 @@ import Testing
         let second = page()
         defer { second.close() }
         try await wait("the page at its place") { clip(second).map { abs($0.bounds.minY - place) <= 1 } ?? false }
+    }
+
+    /// A finished meeting with one action item, "Send the budget", due on 2020-01-02.
+    private func addDueItem(to store: LocalStore, editor: MeetingSummaryEditor) async throws {
+        let meeting = try await store.finishedMeeting(at: Self.date, turns: [(.me, "I will send the budget")])
+        let input = try #require(try await store.meetingSummaryInput(id: meeting))
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: [.init(kind: .action, text: "Send the budget", segmentIDs: [input.segments[0].id])]),
+            for: input, at: Self.date)
+        let line = try #require(try await store.meetingSummary(meetingID: meeting)?.lines.first { $0.kind == .action })
+        await editor.apply(.add(ids: [line.id]))
+        await editor.apply(.setDueDay(id: line.id, "2020-01-02"))
     }
 
     private func host(_ view: some View, height: CGFloat = 900) -> NSWindow {

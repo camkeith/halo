@@ -60,6 +60,19 @@ import Testing
         section.setHomeShown(false)
         section.setVisible(true)
         defer { section.setVisible(false) }
+    /// SwiftUI can show a new Overview before the old one leaves; the late disappearance never lets the calendar go.
+    @Test func aReplacedOverviewLeavingLateKeepsTheCalendar() {
+        let section = CalendarSectionHarness().section
+        let old = UUID()
+        let replacement = UUID()
+        section.homeAppeared(old)
+        section.homeAppeared(replacement)
+        section.homeDisappeared(old)
+        #expect(section.homeShown)
+        section.homeDisappeared(replacement)
+        #expect(!section.homeShown)
+    }
+
         #expect(section.scrollRequest.minute == 15 * 60 + 30)
         #expect(section.model.scrollAnchor.minute == 15 * 60 + 30)
     }

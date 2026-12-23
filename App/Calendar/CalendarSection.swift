@@ -47,6 +47,7 @@ import SwiftUI
     /// Home's Overview is on screen, which also needs today's events and the ticking clock (add-home-dashboard D4).
     @ObservationIgnored private(set) var homeShown = false
     @ObservationIgnored private var mountedView: UUID?
+    @ObservationIgnored private var mountedHome: UUID?
     /// The header on screen, whose title and hidden button the menus act through.
     @ObservationIgnored var mountedHeader: UUID?
     private var dismissedAccessPrompt = false
@@ -156,6 +157,18 @@ import SwiftUI
         guard shown != homeShown else { return }
         homeShown = shown
         updateSurfaceVisibility()
+    }
+
+    /// As `viewAppeared` for the section: only the latest Overview on screen takes Home's part with it.
+    func homeAppeared(_ mount: UUID) {
+        mountedHome = mount
+        setHomeShown(true)
+    }
+
+    func homeDisappeared(_ mount: UUID) {
+        guard mountedHome == mount else { return }
+        mountedHome = nil
+        setHomeShown(false)
     }
 
     func dismissGridPopovers() {
