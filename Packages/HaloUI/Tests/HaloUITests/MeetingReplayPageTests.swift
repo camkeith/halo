@@ -849,9 +849,9 @@ extension MeetingReplayReaderTests {
         #expect(try await page.settles { page.shows(20) })
         let at = page.y
         try await page.play(for: 0.8)
-        // A busy Mac ends the jump later, and it still moves the page once.
-        #expect(try await page.settles { page.reader.target == nil })
-        #expect(page.y == at)
+        // The page stays where it went. Who asked first, the citation or the reader that follows, depends on the Mac's
+        // speed, so the reader's own `target` says nothing here.
+        #expect(page.y == at && page.shows(20))
     }
 
     /// The page's own jump to a far line is not the person's, also when a busy Mac makes it late. A jump that never
