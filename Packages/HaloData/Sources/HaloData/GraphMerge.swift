@@ -96,7 +96,7 @@ enum GraphBundleJournal {
             try GraphIdentityJournal.visibleOwner(db, nodeKey: survivor.id, asOf: nil) == survivor,
             try !GraphRules.keepsApart(db, other.id, survivor.id)
         else { throw StoreError.conflict }
-        let workplaces = try GraphRelationshipJournal.relationships(db, of: other.id)
+        let workplaces = try GraphRelationshipJournal.assertions(db, of: other.id)
         let spellings =
             [other.displayName] + (try GraphAliasJournal.visible(db, id: other.id, time: .during(nil)).map(\.spelling))
         var sets = [try GraphIdentityJournal.merge(db, other, into: survivor, stamp: stamp)]
@@ -117,13 +117,16 @@ enum GraphBundleJournal {
             sets.append(try GraphAliasJournal.add(db, spelling, to: survivor, stamp: stamp))
         }
         for workplace in workplaces {
-            let otherEnd = survivor.kind == .person ? workplace.companyID : workplace.personID
+            let stated = workplace.relationship
+            let otherEnd = survivor.kind == .person ? stated.companyID : stated.personID
             guard let end = try GraphIdentityJournal.visibleOwner(db, nodeKey: otherEnd, asOf: nil) else { continue }
             let person = survivor.kind == .person ? survivor : end
             let company = survivor.kind == .person ? end : survivor
             do {
+                // A source's words do not become the owner's by being copied.
                 let copy = try GraphRelationshipJournal.create(
-                    db, person: person, company: company, start: workplace.start, end: workplace.end, stamp: stamp)
+                    db, person: person, company: company, start: stated.start, end: stated.end,
+                    superseded: workplace.superseded, taint: workplace.taint, stamp: stamp)
                 sets.append(copy.changeSetID)
             } catch StoreError.conflict {
                 // The survivor already works there in that time.

@@ -379,10 +379,11 @@ import Testing
                 else { continue }
                 sets.append(edit.changeSetID)
                 jobs = try await s.f.store.withDatabase { db in
-                    try GraphRelationshipJournal.relationships(db, of: s.person.id)
+                    try GraphRelationshipJournal.assertions(db, of: s.person.id)
                 }.map { job in
                     GraphWorkplaceTarget(
-                        relationship: job, person: s.person, company: companies.first { $0.id == job.companyID }!)
+                        relationship: job.relationship, person: s.person,
+                        company: companies.first { $0.id == job.relationship.companyID }!)
                 }
             }
             #expect(!sets.isEmpty)

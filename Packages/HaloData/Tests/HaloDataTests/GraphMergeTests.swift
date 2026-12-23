@@ -54,6 +54,59 @@ import Testing
         #expect(try await f.store.ownerGraphDirectory(kind: .person).entries.count == 2)
     }
 
+    /// A merge copies workplaces. A copy of what a meeting said is still what a meeting said, and one that was replaced
+    /// is still replaced, through Separate and Undo too.
+    @Test func aCopiedWorkplaceKeepsItsTaintAndItsStatus() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func identity(_ kind: GraphOwnerIdentity.Kind, _ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: kind, displayName: name, at: f.start).identity
+        }
+        let jon = try await identity(.person, "Jon Reed")
+        let twin = try await identity(.person, "Jonathan Reed")
+        let oak = try await identity(.company, "Oak")
+        let elm = try await identity(.company, "Elm")
+        let pine = try await identity(.company, "Pine")
+        // One the owner wrote, and one that a meeting replaced.
+        _ = try await f.store.createWorksAt(person: jon, company: pine, start: day(100), at: f.start)
+        let job = try await f.store.createWorksAt(person: jon, company: oak, start: day(100), at: f.start)
+        let meeting = try await f.meeting("Jon Reed moved to Elm.")
+        let block = try #require(try await f.store.snapshotGraphMeetingMentions(id: meeting))
+        _ = try await f.store.proposeWorkplaceReplacement(
+            GraphWorkplaceTarget(relationship: job.relationship, person: jon, company: oak), with: elm,
+            start: day(200),
+            from: .meeting(id: meeting, revision: block.revision, block: block.blockID, range: 0..<22), at: f.start)
+        let proposal = try #require(try await f.store.workplaceProposals(scope: f.scope).first)
+        _ = try await f.store.approveWorkplaceProposal(proposal, scope: f.scope, at: f.start)
+        func jobs(_ person: GraphOwnerIdentity) async throws -> [String] {
+            try await f.store.read { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.display_name||' '||e.status||' '||ev.taint||' '||m.taint FROM edge e
+                        JOIN edge_evidence ev ON ev.edge_id=e.id JOIN graph_edge_lineage g ON g.evidence_id=ev.id
+                        JOIN graph_lineage l ON l.id=g.lineage_id JOIN graph_membership m ON m.id=l.primary_member
+                        JOIN entity c ON c.node_key=e.dst_key
+                        WHERE e.src_key=? AND e.layer='E' AND e.expired_at IS NULL ORDER BY 1
+                        """, arguments: [person.id])
+            }
+        }
+        let expected = [
+            "Elm accepted mixed mixed", "Oak superseded mixed mixed", "Pine accepted first-party first-party",
+        ]
+        #expect(try await jobs(jon) == expected)
+        let merge = try await f.store.mergeGraphIdentity(jon, into: twin, at: f.start)
+        #expect(try await jobs(twin) == expected)
+        // The copies can be read, so each one matches its own journal.
+        let readable = try await f.store.read { db in try GraphRelationshipJournal.assertions(db, of: twin.id).count }
+        #expect(readable == 3)
+        let undone = try await f.store.undoChangeSet(id: merge, at: f.start)
+        #expect(try await jobs(twin).isEmpty)
+        #expect(try await jobs(jon) == expected)
+        _ = try await f.store.undoChangeSet(id: #require(undone.recordedChangeSetID), at: f.start)
+        #expect(try await jobs(twin) == expected)
+    }
+
     @Test func forgettingTheSurvivorErasesItsMergedRecords() async throws {
         let f = try await GraphNameFixture()
         defer { f.files.remove() }

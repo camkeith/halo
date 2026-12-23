@@ -232,16 +232,19 @@ enum GraphRelationshipJournal {
         }
     }
 
+    typealias Assertion = (relationship: GraphOwnerRelationship, taint: TaintLabel, superseded: Bool?)
+
     static func create(
         _ db: Database, person: GraphOwnerIdentity, company: GraphOwnerIdentity,
-        start: GraphRelationshipBound, end: GraphRelationshipBound? = nil, stamp: String
+        start: GraphRelationshipBound, end: GraphRelationshipBound? = nil, superseded: Bool? = nil,
+        taint: TaintLabel = .firstParty, stamp: String
     ) throws -> GraphRelationshipEdit {
         let members = try endpoints(db, person: person, company: company, stamp: stamp)
         let relation = GraphOwnerRelationship(
             id: LocalStore.newID(), revision: LocalStore.newID(), personID: person.id, companyID: company.id,
             start: start, end: end)
         try checkOverlap(db, relation)
-        let state = State(relationship: relation, hidden: false, taint: .firstParty)
+        let state = State(relationship: relation, hidden: false, superseded: superseded, taint: taint)
         let set = try record(db, changes: [(nil, state)], message: "graph.relationship.create", stamp: stamp)
         try insert(db, state, set: set, members: members, stamp: stamp)
         return GraphRelationshipEdit(relationship: relation, changeSetID: set)
@@ -561,26 +564,24 @@ enum GraphRelationshipJournal {
         }
     }
 
-    /// Every workplace the owner stated for one person or company, past ones too.
-    static func relationships(_ db: Database, of key: String) throws -> [GraphOwnerRelationship] {
+    /// Every accepted workplace of one person or company, past ones too.
+    static func assertions(_ db: Database, of key: String) throws -> [Assertion] {
         try String.fetchAll(
             db,
             sql: """
                 SELECT id FROM edge WHERE (src_key=?1 OR dst_key=?1) AND type='WORKS_AT' AND layer='E'
                   AND expired_at IS NULL ORDER BY valid_from,id
                 """, arguments: [key]
-        ).compactMap { try current(db, id: $0) }
+        ).compactMap { try assertion(db, id: $0) }
     }
 
     static func current(_ db: Database, id: String) throws -> GraphOwnerRelationship? {
         try assertion(db, id: id)?.relationship
     }
 
-    static func assertion(_ db: Database, id: String) throws -> (
-        relationship: GraphOwnerRelationship, taint: TaintLabel
-    )? {
+    static func assertion(_ db: Database, id: String) throws -> Assertion? {
         guard let entry = try load(db, id: id), !entry.state.hidden else { return nil }
-        return (entry.state.relationship, entry.state.taint)
+        return (entry.state.relationship, entry.state.taint, entry.state.superseded)
     }
 
     private static func load(
