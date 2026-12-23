@@ -156,7 +156,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
 final class LedgerTableCorner: NSView {
     override func draw(_ dirtyRect: NSRect) {
         HaloTokens.Color.ground.nsColor.setFill()
-        dirtyRect.fill()
+        // Not `dirtyRect`: it can reach past the view, over the whole table.
+        bounds.fill()
     }
 }
 

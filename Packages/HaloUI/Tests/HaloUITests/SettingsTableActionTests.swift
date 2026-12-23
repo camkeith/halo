@@ -14,6 +14,25 @@ import Testing
         #expect(table.cornerView is LedgerTableCorner)
     }
 
+    /// It paints its own few points only, never the rows beside it.
+    @Test func theHeadersCornerStaysInsideItself() throws {
+        final class Page: NSView {
+            override func draw(_ dirtyRect: NSRect) {
+                NSColor.white.setFill()
+                bounds.fill()
+            }
+        }
+        let page = Page(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        page.appearance = NSAppearance(named: .darkAqua)
+        page.addSubview(LedgerTableCorner(frame: NSRect(x: 80, y: 80, width: 20, height: 20)))
+        let rep = try #require(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+        page.cacheDisplay(in: page.bounds, to: rep)
+        let scale = rep.pixelsWide / 100
+        let rows = try #require(rep.colorAt(x: 40 * scale, y: 60 * scale)?.usingColorSpace(.sRGB))
+        let corner = try #require(rep.colorAt(x: 90 * scale, y: 10 * scale)?.usingColorSpace(.sRGB))
+        #expect(rows.brightnessComponent > 0.95 && corner.brightnessComponent < 0.2)
+    }
+
     @Test func dictionaryHeadersAndSuggestionsHaveNoEditAction() async throws {
         let state = DictionarySettingsViewState(
             rows: [.init(id: "word", word: "Szaphir", learned: .init(date: .now, path: nil))],
