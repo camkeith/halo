@@ -8,6 +8,9 @@ import Testing
 /// Throwaway: opens the palette while the main thread is held at different moments, and counts how often its field
 /// never gets the keyboard.
 @Suite(.serialized) @MainActor struct ZzPaletteProbe {
+    /// Keeps the main thread busy.
+    private func hold(_ milliseconds: Int) { usleep(UInt32(milliseconds) * 1000) }
+
     @Test func theFieldGetsTheKeyboard() async throws {
         let model = LibraryWindowModel(
             store: nil, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
@@ -32,7 +35,7 @@ import Testing
                     if stall > 0 {
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(delay))
-                            Thread.sleep(forTimeInterval: Double(stall) / 1000)
+                            hold(stall)
                         }
                     }
                     let start = ContinuousClock.now
