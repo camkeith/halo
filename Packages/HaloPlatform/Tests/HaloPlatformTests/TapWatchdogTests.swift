@@ -133,7 +133,8 @@ import Testing
             reads += 1
             return []
         }
-        #expect(SystemAudioTap.Scope.allApps.changedMembership(since: nil, in: processes()) == nil)
+        let update = SystemAudioTap.Scope.allApps.changedMembership(since: nil, in: processes())
+        #expect(update == nil)
         #expect(reads == 0)
     }
 
