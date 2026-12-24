@@ -68,11 +68,15 @@ import Testing
         fallbackRead.cancel()
         await fallbackRead.value
 
-        let controller = MainWindowController(model: model, ask: session)
+        let controller = MainWindowController(model: model, ask: session, present: { $0.orderBack(nil) })
         let window = controller.window
         window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        controller.show()
         defer { window.close() }
         let content = try #require(window.contentView)
+        let draft = "An unsent question"
+        session.updateDraft(draft)
         func openOnlyResult(kind: ItemKind, id: String, query: String) async throws {
             model.state.lens.query = query
             try await waitUntil {
@@ -120,15 +124,14 @@ import Testing
         try #require(writes == 1 && board.string(forType: .string) == historical.reply?.text)
         let afterCopy = board.changeCount
 
-        // Opening this same chat normally clears the reveal before the replacement watch can run.
-        func composerIsVisible() -> Bool {
-            allViews(in: content).contains { $0 is AskComposerTextView && !$0.isHiddenOrHasHiddenAncestor }
+        func composer() -> AskComposerTextView? {
+            allViews(in: content).compactMap { $0 as? AskComposerTextView }.first { !$0.isHiddenOrHasHiddenAncestor }
         }
-        try await waitUntil { AskSectionTests.button("Open Current Chat", in: content) != nil && !composerIsVisible() }
-        let openCurrent = try #require(AskSectionTests.button("Open Current Chat", in: content))
-        try #require(openCurrent.accessibilityPerformPress())
-        try #require(model.state.askSearchVersionID == nil && session.transcript?.requestedRevealID == older.id)
-        #expect(session.transcript(in: thread.id, revealing: model.state.askSearchVersionID) == nil)
+        #expect(composer() == nil)
+        #expect(session.composerField.window == nil)
+        #expect(!(window.firstResponder is AskComposerTextView))
+        try await press("Open Current Chat", in: content)
+        try await waitUntil { model.state.askSearchVersionID == nil }
         #expect(!session.copyReply(historical, in: thread.id, revealing: model.state.askSearchVersionID))
         chooseHistorical()
         #expect(writes == 1 && board.changeCount == afterCopy)
@@ -136,20 +139,39 @@ import Testing
             content.layoutSubtreeIfNeeded()
             return session.transcript(in: thread.id)?.thread.selectedPath().first?.id == current.id
                 && moreButton() == nil
-                && composerIsVisible()
+                && composer()?.string == draft
         }
         #expect(model.state.path == [.item(.chat, thread.id)])
-        let chrome = try #require(content.superview)
-        try await waitUntil { AskSectionTests.button("Back", in: chrome) != nil }
-        let back = try #require(AskSectionTests.button("Back", in: chrome))
-        try #require(back.accessibilityPerformPress())
-        #expect(model.state.path.isEmpty)
+        try await press("Back", in: window)
+        try await waitUntil { model.state.path.isEmpty }
         #expect(model.state.showsSearchResults)
         #expect(model.state.askSearchVersionID == nil)
         try await waitUntil { collectionTable(in: window)?.numberOfRows == 2 }
         model.state.select(.section(.home))
         try await openOnlyResult(kind: .dictation, id: dictation, query: "\"summer review\"")
         try await waitUntil { model.state.path.last == .item(.dictation, dictation) }
+    }
+
+    private func press(_ title: String, in root: NSObject, at location: SourceLocation = #_sourceLocation) async throws
+    {
+        let app = NSApplication.shared
+        // Mount the same accessibility nodes that an assistive client receives for the SwiftUI buttons.
+        app.setValue(true, forKey: "accessibilityEnabled")
+        let enableEnhancedInterface = NSSelectorFromString("setAccessibilityEnhancedUserInterface:")
+        app.perform(enableEnhancedInterface, with: NSNumber(value: true))
+        defer {
+            app.perform(enableEnhancedInterface, with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
+        var button: NSObject?
+        try await waitUntil(
+            {
+                (root as? NSView)?.layoutSubtreeIfNeeded()
+                button = AskTrashFlowTests.accessibilityButton(title, in: root)
+                return button != nil
+            }, at: location)
+        let control = try #require(button, sourceLocation: location)
+        _ = control.perform(NSSelectorFromString("accessibilityPerformPress"))
     }
 
     private func waitUntil(_ condition: () -> Bool, at location: SourceLocation = #_sourceLocation) async throws {

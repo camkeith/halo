@@ -180,3 +180,7 @@ Run each on the dev Mac with a `make build` Debug app at `build/DerivedData/Buil
 
 - [x] Keep the guide shadow outside its clickable window so adjacent System Settings controls remain reachable.
 - [x] Request microphone access from Ask and Privacy when onboarding was skipped, before opening the microphone pane.
+- [x] Request a single chosen application for typing on macOS 27.3, honor cancellation and recognize chosen-app access through completion. Verify manual paste in the App Store edition without a pre-existing grant.
+- [x] Keep relaunch downloads within the accepted selection. Show speech readiness in both exercises, and allow either exercise to be skipped offline.
+- [x] Keep Download on later steps and Get Started on Welcome. Check the native walkthrough with a speech-only download.
+- [ ] Verify the operating system's grant, denial and relaunch behavior on a clean Mac using the installed app.

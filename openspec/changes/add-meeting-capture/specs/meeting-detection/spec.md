@@ -14,7 +14,7 @@ Defines call detection (built here for 16b to reuse), the record offer, auto-sto
 - **THEN** `CallActivity` lists no process
 
 ### Requirement: Meeting candidates
-A meeting candidate SHALL be a process that has run input for 5 s and whose bundle id matches the known meeting list or prefix list in design.md D12, or any other non-Halo process that has run input for 5 s while `linkedEventInProgress()` reports a calendar event with a meeting link in progress. Helper bundle ids SHALL map to their app by prefix.
+A process using input for 5 s SHALL become a candidate if its exact bundle ID identifies a known call app or one of its known helpers. An unfamiliar process SHALL need an enabled Calendar lookup that finds a meeting link. A shared WebKit process without verified ownership SHALL produce neither an offer nor a Calendar lookup.
 
 #### Scenario: Zoom starts a call
 - **WHEN** the fake process list reports `us.zoom.xos` running input for 5 s
@@ -25,8 +25,12 @@ A meeting candidate SHALL be a process that has run input for 5 s and whose bund
 - **THEN** no candidate is published
 
 #### Scenario: Unknown app during a linked event
-- **WHEN** an app outside the known list runs input for 5 s and the fake calendar reports a linked event in progress
+- **WHEN** an unfamiliar app runs input for 5 s, both call-offer settings are on, and Calendar reports a linked event in progress
 - **THEN** one candidate for that app is published and the calendar was queried once
+
+#### Scenario: Shared WebKit service uses the microphone
+- **WHEN** shared WebKit uses input for 5 s and Halo cannot attribute it to one app
+- **THEN** Halo neither offers to record nor queries Calendar on its behalf
 
 ### Requirement: Offer, never auto-record
 For a candidate, while no meeting records and the Ask to record when a call starts setting is on, the app SHALL show a floating bar notice "<App> is using your mic." with Record and Not now for 20 s and a status menu item "Record <App> call" while the candidate lasts. Halo SHALL NOT start a meeting without an owner action. Not now SHALL suppress offers for that process until it stops running input.
@@ -174,14 +178,14 @@ The app SHALL carry `com.apple.security.personal-information.calendars` in its D
 - **THEN** the meeting check passes, naming both usage strings and the entitlement
 
 ### Requirement: First-use window
-The first time a meeting is started, the app SHALL show one window whose first part is the consent text; Continue SHALL start the meeting at once with the Me track, and the window SHALL then show the Meeting audio row, the Calendar row and, when missing, the Silero VAD and LocalVQE downloads while the meeting records. The Others track SHALL start when Meeting audio is confirmed granted.
+The first time a meeting is started, the app SHALL show one window whose first part is the consent text; Continue SHALL start the meeting at once with the Me track, and the window SHALL then show the Meeting audio row, the Calendar row and, when missing, the Silero VAD and LocalVQE downloads while the meeting records. The Others track SHALL start with confirmed Meeting audio permission and either an eligible call app or the explicit all-app audio opt-in.
 
 #### Scenario: First meeting
 - **WHEN** the owner presses Option-Cmd-R for the first time
 - **THEN** the window opens with the consent text, no audio is recorded before Continue, and after Continue the Me track records while the other rows are shown
 
 #### Scenario: Grant lands later
-- **WHEN** Meeting audio is confirmed granted 40 s after Continue
+- **WHEN** Meeting audio is confirmed granted 40 s after Continue and the meeting has an eligible tap scope
 - **THEN** the Others track starts and an `othersUnavailable` span covers its first 40 s
 
 ### Requirement: First-use window after the first use

@@ -265,3 +265,6 @@ With Halo's real retrieval, prompts and checks, 10 of the 34 orders that reached
 ## Flow review (2026-12-23)
 
 - [x] Hide the Ask hint as soon as native text changes, including draft restoration, and restore it after deletion.
+- [x] Verify that sending from the landing preserves a different chat opened while saving, and Send Now saves a restored attachment with its follow-up.
+- [x] Open the current chat from a historical search result and use Back to return to results. Exercise Quick Ask handoff and keyboard history in both hosts.
+- [x] Stage an oversized message as an editable attachment, preserving its prior version and requiring Send.

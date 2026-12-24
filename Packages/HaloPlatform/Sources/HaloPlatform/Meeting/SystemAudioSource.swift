@@ -7,6 +7,8 @@ public enum SystemAudioRebuildReason: String, Sendable, Equatable {
     case format
     /// `coreaudiod` restarted.
     case service
+    /// The call app's Core Audio process membership changed.
+    case processes
     /// No IO cycle for 3 s while another process played audio.
     case stalled
 }
@@ -49,7 +51,7 @@ public struct SystemAudioRecording: Sendable {
 
 /// The meeting's Others track (add-meeting-capture D3). The live source is `SystemAudioTap`.
 public protocol SystemAudioSource: AnyObject, Sendable {
-    /// Starts capturing every process's output except Halo's. Returns the existing recording if already running.
+    /// Starts capturing the configured audio source. Returns the existing recording if already running.
     func start() throws -> SystemAudioRecording
     /// Stops capture, sends its already-staged tail, and finishes both streams before returning.
     func stop()

@@ -214,3 +214,5 @@ Conventions for every task:
 ## Flow review (2026-12-23)
 
 - [x] Allow dragging the recording or paused bar by its body. Keep the position within the display for this meeting and preserve the separate Pause and Stop controls.
+- [x] Default call audio to the identified app, keep all-app recording opt-in, and limit background Calendar reads to people who enabled Calendar call detection and meeting suggestions.
+- [ ] Exercise call audio through a live browser helper restart and drag the meeting controls between physical displays.

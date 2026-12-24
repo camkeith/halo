@@ -819,7 +819,7 @@ import Vision
             var button: NSObject?
             try await waitUntil {
                 sheet.layoutSubtreeIfNeeded()
-                button = accessibilityButton(title, in: sheet)
+                button = Self.accessibilityButton(title, in: sheet)
                 return button != nil
             }
             _ = button?.perform(NSSelectorFromString("accessibilityPerformPress"))
@@ -866,7 +866,7 @@ import Vision
     }
 
     /// SwiftUI's accessibility nodes answer the selectors without conforming to `NSAccessibilityProtocol`.
-    private func accessibilityButton(_ title: String, in element: NSObject, depth: Int = 0) -> NSObject? {
+    static func accessibilityButton(_ title: String, in element: NSObject, depth: Int = 0) -> NSObject? {
         func attribute(_ name: String) -> Any? {
             let selector = NSSelectorFromString(name)
             return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil

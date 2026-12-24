@@ -25,7 +25,7 @@ public struct CallActivity: Sendable, Equatable {
 /// calendar event with a meeting link is in progress. The app id and name are never logged (D21).
 public struct CallCandidate: Sendable, Equatable {
     public var pid: pid_t
-    /// The app's bundle ID, with known helper IDs mapped to their owning app. Nil for shared WebKit processes.
+    /// The app's bundle ID, with known helper IDs mapped to their owning app.
     public var appID: String?
     /// The name the offer shows: "Zoom is using your mic."
     public var name: String
@@ -71,18 +71,17 @@ public actor CallDetector {
         ("company.thebrowser.Browser", "Arc"),
     ]
 
-    /// Only exact IDs can establish a capture scope. A shared WebKit process can identify an offer, but cannot
-    /// establish which app owns its audio.
-    public static func knownApp(for bundleID: String?) -> (id: String?, name: String)? {
+    /// Only an exact app or helper ID identifies a known app.
+    public static func knownApp(for bundleID: String?) -> (id: String, name: String)? {
         guard let bundleID else { return nil }
-        if sharedWebKitProcess(bundleID) { return (nil, "Safari") }
         let appID = helperOwners[bundleID] ?? bundleID
         guard let known = knownApps.first(where: { $0.id == appID }) else { return nil }
         return (known.id, known.name)
     }
 
-    static func sharedWebKitProcess(_ bundleID: String) -> Bool {
-        bundleID == "com.apple.WebKit" || bundleID.hasPrefix("com.apple.WebKit.")
+    static func sharedWebKitProcess(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return bundleID == "com.apple.WebKit" || bundleID.hasPrefix("com.apple.WebKit.")
     }
 
     private static let helperOwners: [String: String] = {
@@ -182,13 +181,16 @@ public actor CallDetector {
     public func refresh() async {
         let time = now()
         processes = source.processes().filter { $0.pid != ownPID }
-        let running = Set(processes.filter(\.runsInput).map(\.pid))
+        // Safari and other WKWebView clients can use the same WebKit executables. Keep their raw audio activity
+        // for meeting lifecycle decisions, but do not identify an app or query Calendar on their behalf.
+        let attributable = processes.filter { $0.runsInput && !Self.sharedWebKitProcess($0.bundleID) }
+        let running = Set(attributable.map(\.pid))
         inputSince = inputSince.filter { running.contains($0.key) }
         calendar = calendar.filter { running.contains($0.key) }
         for pid in running where inputSince[pid] == nil { inputSince[pid] = time }
 
-        let due = processes.filter { process in
-            process.runsInput && Self.knownApp(for: process.bundleID) == nil && calendar[process.pid] == nil
+        let due = attributable.filter { process in
+            Self.knownApp(for: process.bundleID) == nil && calendar[process.pid] == nil
                 && time - (inputSince[process.pid] ?? time) >= Self.candidateSeconds
         }
         publish(at: time)

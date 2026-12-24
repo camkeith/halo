@@ -8,7 +8,7 @@ import Synchronization
 
 /// Why the system audio tap could not be built.
 public enum SystemAudioTapError: Error, Equatable, Sendable {
-    /// Core Audio has no process object for Halo.
+    /// Core Audio has no process object required by the selected scope.
     case noProcessObject
     /// There is no default output device to host the tap.
     case noOutputDevice
@@ -24,7 +24,8 @@ public enum SystemAudioTapError: Error, Equatable, Sendable {
 /// The IO block only mixes the cycle to mono into a preallocated `StagingRing` with the IO's host time and signals
 /// the drain (the hub's realtime rules, add-capture-hub D3 and D14): no lock, allocation, logging or await. The
 /// `halo.system-audio` drain thread converts to 16 kHz, emits `TimedChunk`s of 100 ms, rebuilds the tap on a
-/// default output change, a tap format change and a `coreaudiod` restart, and runs `TapWatchdog`. This is the only
+/// default output change, a tap format change, a `coreaudiod` restart or a scoped process membership change,
+/// and runs `TapWatchdog`. This is the only
 /// file that may create a process tap or an aggregate device (lint guard `tapConfinement`).
 public final class SystemAudioTap: SystemAudioSource {
     public enum Scope: Sendable, Equatable {
@@ -40,6 +41,30 @@ public final class SystemAudioTap: SystemAudioSource {
                 return true
             }
         }
+
+        /// Nil is the global scope. An empty set is a call app with no eligible audio processes right now.
+        func membership(in processes: @autoclosure () -> [AudioProcess]) -> Set<ProcessMember>? {
+            guard case .callApp = self else { return nil }
+            return Set(processes().filter(includes).map(ProcessMember.init))
+        }
+
+        func changedMembership(
+            since previous: Set<ProcessMember>?, in processes: @autoclosure () -> [AudioProcess]
+        ) -> Set<ProcessMember>? {
+            guard let current = membership(in: processes()), current != (previous ?? []) else { return nil }
+            return current
+        }
+    }
+
+    /// Include the PID as well as the object ID so a reused Core Audio ID still causes a rebuild.
+    struct ProcessMember: Hashable, Sendable {
+        let objectID: AudioObjectID
+        let pid: pid_t
+
+        init(_ process: AudioProcess) {
+            objectID = process.objectID
+            pid = process.pid
+        }
     }
 
     private static let chunkSize = 1_600
@@ -53,6 +78,7 @@ public final class SystemAudioTap: SystemAudioSource {
         case output = 1
         case format = 2
         case service = 4
+        case processes = 8
     }
 
     private final class Recording: Sendable {
@@ -69,6 +95,7 @@ public final class SystemAudioTap: SystemAudioSource {
         var converter: AVAudioConverter
         var sampleRate: Double
         var formatListener: AudioObjectPropertyListenerBlock
+        var membership: Set<ProcessMember>?
     }
 
     /// A stretch of contiguous IO cycles: host time of its first frame, frames read and 16 kHz samples made since.
@@ -123,10 +150,9 @@ public final class SystemAudioTap: SystemAudioSource {
     }
 
     /// Capture only current process objects belonging to the call app, including its named helpers.
-    static func tapDescription(including processes: [AudioProcess], scope: Scope) -> CATapDescription? {
-        let ids = processes.filter(scope.includes).map(\.objectID)
-        guard !ids.isEmpty else { return nil }
-        return prepareDescription(CATapDescription(stereoMixdownOfProcesses: ids))
+    static func tapDescription(including membership: Set<ProcessMember>) -> CATapDescription? {
+        guard !membership.isEmpty else { return nil }
+        return prepareDescription(CATapDescription(stereoMixdownOfProcesses: membership.map(\.objectID).sorted()))
     }
 
     private static func prepareDescription(_ description: CATapDescription) -> CATapDescription {
@@ -143,7 +169,18 @@ public final class SystemAudioTap: SystemAudioSource {
         let recording = try state.withLock { state -> Recording in
             if let recording = state.recording { return recording }
             let recording = Recording()
-            state.parts = try build(recording)
+            // Subscribe before taking the first snapshot so a replacement during startup is reconciled too.
+            if case .callApp = scope {
+                try addSystemListener(
+                    &state, recording: recording, selector: kAudioHardwarePropertyProcessObjectList,
+                    change: .processes)
+            }
+            do {
+                state.parts = try build(recording, membership: scope.membership(in: processList.processes()))
+            } catch {
+                removeSystemListeners(&state)
+                throw error
+            }
             state.recording = recording
             addSystemListeners(&state, recording: recording)
             state.running = true
@@ -172,12 +209,12 @@ public final class SystemAudioTap: SystemAudioSource {
     // MARK: Build and tear down
 
     /// A tap, its aggregate device on the default output and a running IO proc.
-    private func build(_ recording: Recording) throws -> Parts {
+    private func build(_ recording: Recording, membership: Set<ProcessMember>?) throws -> Parts {
         guard let outputUID = Self.defaultOutputUID() else { throw SystemAudioTapError.noOutputDevice }
         let description: CATapDescription
         switch scope {
         case .callApp:
-            guard let scoped = Self.tapDescription(including: processList.processes(), scope: scope) else {
+            guard let membership, let scoped = Self.tapDescription(including: membership) else {
                 throw SystemAudioTapError.noProcessObject
             }
             description = scoped
@@ -220,7 +257,7 @@ public final class SystemAudioTap: SystemAudioSource {
         var parts = Parts(
             tapID: tapID, aggregateID: aggregateID, ioProcID: nil, ring: StagingRing(sampleRate: format.mSampleRate),
             converter: converter, sampleRate: format.mSampleRate,
-            formatListener: listener(for: .format, recording: recording))
+            formatListener: listener(for: .format, recording: recording), membership: membership)
         do {
             var address = Self.address(kAudioTapPropertyFormat)
             try Self.check(AudioObjectAddPropertyListenerBlock(tapID, &address, listenerQueue, parts.formatListener))
@@ -297,18 +334,21 @@ public final class SystemAudioTap: SystemAudioSource {
         }
     }
 
-    private func addSystemListeners(_ state: inout State, recording: Recording) {
+    private func addSystemListener(
+        _ state: inout State, recording: Recording, selector: AudioObjectPropertySelector, change: Change
+    ) throws {
+        let block = listener(for: change, recording: recording)
+        var address = Self.address(selector)
         let system = AudioObjectID(kAudioObjectSystemObject)
-        for (selector, change) in [
-            (kAudioHardwarePropertyDefaultOutputDevice, Change.output),
-            (kAudioHardwarePropertyServiceRestarted, Change.service),
-        ] {
-            let block = listener(for: change, recording: recording)
-            var address = Self.address(selector)
-            if AudioObjectAddPropertyListenerBlock(system, &address, listenerQueue, block) == noErr {
-                state.systemListeners.append((selector, block))
-            }
-        }
+        try Self.check(AudioObjectAddPropertyListenerBlock(system, &address, listenerQueue, block))
+        state.systemListeners.append((selector, block))
+    }
+
+    private func addSystemListeners(_ state: inout State, recording: Recording) {
+        try? addSystemListener(
+            &state, recording: recording, selector: kAudioHardwarePropertyDefaultOutputDevice, change: .output)
+        try? addSystemListener(
+            &state, recording: recording, selector: kAudioHardwarePropertyServiceRestarted, change: .service)
     }
 
     private func removeSystemListeners(_ state: inout State) {
@@ -366,8 +406,14 @@ public final class SystemAudioTap: SystemAudioSource {
                 rebuild(&state, recording: recording, reason: .output, events: &events, chunks: &chunks)
             } else if changed & Change.format.rawValue != 0 {
                 rebuild(&state, recording: recording, reason: .format, events: &events, chunks: &chunks)
+            } else if changed & Change.processes.rawValue != 0,
+                let membership = scope.changedMembership(since: state.parts?.membership, in: processList.processes())
+            {
+                rebuild(
+                    &state, recording: recording, reason: .processes, events: &events, chunks: &chunks,
+                    membership: membership)
             }
-            guard state.running else { return }
+            guard state.running, state.parts != nil else { return }
             if drain(&state, chunks: &chunks) > 0 { state.watchdog.cycle(at: now()) }
             switch state.watchdog.check(
                 at: now(), othersPlaying: processList.processes().contains { $0.runsOutput && scope.includes($0) })
@@ -446,12 +492,13 @@ public final class SystemAudioTap: SystemAudioSource {
         state.pending.removeAll(keepingCapacity: true)
     }
 
-    /// Tears the tap down and builds it again on the current default output; the next chunk is a discontinuity. A
-    /// failed build stops the source and reports it unavailable.
+    /// Rebuilds on the current output. When a call app loses every eligible process, keep its streams and listener
+    /// open with no tap. Returning processes rebuild within the same scope. Other failures stop only the Others track.
     private func rebuild(
         _ state: inout State, recording: Recording, reason: SystemAudioRebuildReason, events: inout [SystemAudioEvent],
-        chunks: inout [TimedChunk]
+        chunks: inout [TimedChunk], membership: Set<ProcessMember>? = nil
     ) {
+        let selected = membership ?? scope.membership(in: processList.processes())
         HaloLog.app.notice("meeting tap rebuild reason=\(reason.rawValue, privacy: .public)")
         _ = drain(&state, chunks: &chunks)
         flush(&state, chunks: &chunks)
@@ -460,11 +507,19 @@ public final class SystemAudioTap: SystemAudioSource {
         state.run = nil
         state.overrunsSeen = 0
         state.discontinuityNext = true
+        if selected?.isEmpty == true { return }
         do {
-            state.parts = try build(recording)
+            state.parts = try build(recording, membership: selected)
             state.watchdog.cycle(at: now())
             events.append(.rebuilt(reason))
         } catch {
+            // The process list can change between selection and AudioDeviceStart. Reconcile the new membership
+            // instead of stopping a scoped recording because a selected process just exited.
+            if selected != nil, scope.changedMembership(since: selected, in: processList.processes()) != nil {
+                recording.changes.bitwiseOr(Change.processes.rawValue, ordering: .sequentiallyConsistent)
+                signal.signal()
+                return
+            }
             HaloLog.app.notice("meeting tap failed code=\(Self.code(error), privacy: .public)")
             events.append(.unavailable)
             state.running = false
