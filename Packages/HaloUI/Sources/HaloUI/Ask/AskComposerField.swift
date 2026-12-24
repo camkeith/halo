@@ -705,9 +705,9 @@ public final class AskComposerTextView: NSTextView {
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
-        let crossed = (frame.width < Self.shortPlaceholderBelow) != (newSize.width < Self.shortPlaceholderBelow)
+        let previous = visiblePlaceholder
         super.setFrameSize(newSize)
-        if crossed { updatePlaceholder() }
+        if previous != visiblePlaceholder { updatePlaceholder() }
     }
 
     private func updatePlaceholder() {

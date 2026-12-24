@@ -40,10 +40,10 @@ import Testing
         #expect(state.stepIndexLabel == "5 of 6 steps done, Accessibility skipped")
     }
 
-    @Test func chosenAppsOnlyOffersAllApps() {
+    @Test func chosenAppsOnlyIsReady() {
         let state = OnboardingModel.makeState(F.typingChosenApps)
-        #expect(state.primaryTitle == "Allow All Apps")
-        #expect(state.secondaryButtons == [.keepChosenApps])
+        #expect(state.primaryTitle == "Continue")
+        #expect(state.secondaryButtons.isEmpty && state.permissionStatus == .ready)
     }
 
     @Test func microphoneDenied() {

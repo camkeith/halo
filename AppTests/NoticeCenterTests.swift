@@ -625,7 +625,10 @@ import Testing
             rig.notices.act(on: notice)
             #expect(log.calls == [expected], "row \(notice.row.rawValue)")
             // Only an action that says it activates Halo runs an effect that brings Halo forward.
-            let activates = log.calls.contains { EffectLog.activatesHalo.contains(String($0.split(separator: " ")[0])) }
+            let activates = log.calls.contains { call in
+                if #available(macOS 27.3, *), call == "openPane typing" { return true }
+                return EffectLog.activatesHalo.contains(String(call.split(separator: " ")[0]))
+            }
             #expect(activates == (notice.action?.activates == .halo), "row \(notice.row.rawValue)")
             if notice.action?.activates == .systemSettings {
                 #expect(log.calls.first?.hasPrefix("openPane") == true)
@@ -1153,13 +1156,16 @@ import Testing
         let notice = try #require(
             NoticeMapping.notice(for: .failed(.copiedInstead(.appNotAllowed, appName: "Figma"))))
         #expect(notice.title == "Halo can't type into Figma.")
-        #expect(notice.detail == "Copied. Allow it in System Settings.")
+        #expect(notice.detail == "Copied. Press ⌘V to paste.")
         #expect(notice.role == .warning)
         #expect(notice.role.badgeSymbol == "exclamationmark.triangle.fill")
         #expect(notice.trailing == .symbol("doc.on.clipboard"))
-        #expect(notice.action?.verb == "Open Privacy & Security")
         #expect(notice.action?.effect == .openPrivacy)
-        #expect(notice.action?.activates == .systemSettings)
+        if #available(macOS 27.3, *) {
+            #expect(notice.action?.verb == "Choose an App…" && notice.action?.activates == .halo)
+        } else {
+            #expect(notice.action?.verb == "Open Privacy & Security" && notice.action?.activates == .systemSettings)
+        }
         #expect(NoticeCenter.pane(for: notice.row) == .typing)
     }
 

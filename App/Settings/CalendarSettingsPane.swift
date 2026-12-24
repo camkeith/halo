@@ -76,7 +76,8 @@ struct CalendarSettingsPane: View {
         } else if section.offersCalendarAccessRecovery,
             case .shown(let help) = section.router.availability(.openCalendarAccessSettings)
         {
-            CalendarBannerButton(title: "Open System Settings", help: help) {
+            CalendarBannerButton(title: "Open System Settings", enabled: !section.requestingCalendarAccess, help: help)
+            {
                 Task { await section.openCalendarAccessSettings() }
             }
             .fixedSize()

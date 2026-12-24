@@ -490,6 +490,7 @@ final class GatedMeetingStore: MeetingStore {
     /// Microphones made from now on cannot start.
     var micFails = false
     private(set) var systems: [FakeSystemAudio] = []
+    private(set) var systemAudioScopes: [SystemAudioTap.Scope] = []
     private(set) var mics: [NullMic] = []
     /// Every notice the coordinator showed, each as a toast (#116, add-notch-meetings D10).
     private(set) var notices: [MeetingNotice] = []
@@ -542,7 +543,8 @@ final class GatedMeetingStore: MeetingStore {
                     mics.append(mic)
                     return mic
                 },
-                makeSystemAudio: { [unowned self] in
+                makeSystemAudio: { [unowned self] scope in
+                    systemAudioScopes.append(scope)
                     let system = FakeSystemAudio()
                     systems.append(system)
                     return system

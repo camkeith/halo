@@ -616,6 +616,11 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     public var canGoBack: Bool { !path.isEmpty }
 
+    /// Leave the read-only match without adding a duplicate chat to the path. Back still returns to the results.
+    public mutating func openCurrentChat() {
+        askSearchVersionID = nil
+    }
+
     /// The path the library's own navigation stack reads and writes. When the selection moves to Ask, the split view
     /// pops the stack it is replacing after the update; that write would erase the chat `open` just pushed, so it is
     /// dropped while Ask owns the section (Ask routes inside its owner).

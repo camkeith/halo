@@ -392,7 +392,7 @@ enum FloatingBarStateMap {
         guard showsMeeting, let panel, let id = meetings.coordinator?.currentMeetingID else { return }
         // SwiftUI measures the grab from the top left. Use screen coordinates as the window itself moves.
         let mouse = pointer()
-        guard let display = displays().first(where: { $0.frame.contains(mouse) }) else { return }
+        guard let display = displays().first(where: { $0.containsPointer(mouse) }) else { return }
         let origin = CGPoint(x: mouse.x - grab.x, y: mouse.y + grab.y - panel.barFrame.height)
         meetingPosition = (id, display.id, origin)
         refreshPlacement()
@@ -411,7 +411,7 @@ enum FloatingBarStateMap {
             return screen.usableFrame
         }
         let pointer = pointer()
-        guard let screen = displays.first(where: { $0.frame.contains(pointer) }) ?? displays.first else {
+        guard let screen = displays.first(where: { $0.containsPointer(pointer) }) ?? displays.first else {
             return CGRect(x: 0, y: 80, width: 800, height: 600)
         }
         if forNotice { noticeDisplay = screen.id } else { captureDisplay = screen.id }
@@ -496,6 +496,11 @@ enum RepeatClick {
         var id: UInt32
         var frame: CGRect
         var usableFrame: CGRect
+
+        /// Screen coordinates include the top pixel row and exclude the shared bottom edge.
+        func containsPointer(_ pointer: CGPoint) -> Bool {
+            NSMouseInRect(pointer, frame, false)
+        }
 
         @MainActor static func live() -> [Self] {
             var screens = NSScreen.screens

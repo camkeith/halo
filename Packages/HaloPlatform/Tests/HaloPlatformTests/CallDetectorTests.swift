@@ -183,13 +183,15 @@ import Testing
         harness.at(5)
         await detector.refresh()
         #expect(await detector.activity.candidates.map(\.name) == ["Safari"])
+        #expect(await detector.activity.candidates.first?.appID == nil)
         #expect(harness.queries.withLock { $0 } == 0)
     }
 
     @Test(arguments: [
         ("us.zoom.xos", "Zoom"),
         ("com.google.Chrome.helper", "Google Chrome"),
-        ("com.google.Chrome.canary", "Google Chrome"),
+        ("com.google.Chrome.canary", "Google Chrome Canary"),
+        ("com.google.Chrome.canary.helper", "Google Chrome Canary"),
         ("com.apple.WebKit.GPU", "Safari"),
         ("com.apple.Safari", "Safari"),
         ("com.microsoft.teams2.helper", "Microsoft Teams"),
@@ -200,11 +202,12 @@ import Testing
         ("com.hnc.Discord.helper", "Discord"),
         ("com.tinyspeck.slackmacgap.helper", "Slack"),
     ])
-    func helperBundleIDsMapToTheirAppByPrefix(bundleID: String, name: String) {
+    func knownHelperBundleIDsMapToTheirApp(bundleID: String, name: String) {
         #expect(CallDetector.knownApp(for: bundleID)?.name == name)
     }
 
-    @Test func prefixesNeedADotBoundary() {
+    @Test func appIDPrefixesDoNotIdentifyAnotherApp() {
+        #expect(CallDetector.knownApp(for: "com.google.Chrome.unknown") == nil)
         #expect(CallDetector.knownApp(for: "us.zoom.xosx") == nil)
         #expect(CallDetector.knownApp(for: "com.apple.SafariTechnologyPreview") == nil)
         #expect(CallDetector.knownApp(for: nil) == nil)

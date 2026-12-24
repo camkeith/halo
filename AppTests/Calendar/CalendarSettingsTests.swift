@@ -32,24 +32,54 @@ import Testing
         try #require(await eventually { fixture.service.access == .fullAccess })
         #expect(fixture.button(titled: "Open System Settings") == nil)
 
+        fixture.backend.database.state.withLock { $0.grant = .writeOnly }
         for state in [CalendarAccessState.denied, .writeOnly] {
             fixture.backend.database.setAuthorization(state)
             await fixture.service.checkAccess()
             try #require(await eventually { fixture.button(titled: "Open System Settings") != nil })
+            #expect(fixture.backend.counters.withLock { $0.accessRequests } == 0)
             let previous = fixture.workspace.opened.count
             try #require(fixture.button(titled: "Open System Settings")).performClick(nil)
             try #require(await eventually { fixture.workspace.opened.count == previous + 1 })
+            #expect(fixture.backend.counters.withLock { $0.accessRequests } == (state == .writeOnly ? 1 : 0))
         }
         #expect(
             fixture.workspace.opened.map(\.absoluteString)
                 == Array(
                     repeating: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars", count: 2))
-        #expect(fixture.backend.counters.withLock { $0.accessRequests } == 0)
-
         fixture.backend.database.setAuthorization(.restricted)
         await fixture.service.checkAccess()
         #expect(await eventually { fixture.button(titled: "Open System Settings") == nil })
         #expect(fixture.button(titled: "Show My Calendar") == nil)
+    }
+
+    @Test func writeOnlySettingsRecoveryRequestsFullAccessOnce() async throws {
+        let fixture = try AccessFixture(authorization: .writeOnly)
+        defer { fixture.close() }
+        let clock = TestClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        fixture.backend.counters.withLock {
+            $0.beforeNextAccessRequest = { try? await clock.sleep(until: deadline, tolerance: nil) }
+        }
+        defer { clock.advance(by: .seconds(1)) }
+        try #require(await eventually { fixture.button(titled: "Open System Settings") != nil })
+        #expect(fixture.backend.counters.withLock { $0.accessRequests } == 0)
+        try #require(fixture.button(titled: "Open System Settings")).performClick(nil)
+        try #require(await eventually { clock.sleepers == 1 })
+        #expect(await eventually { fixture.button(titled: "Open System Settings")?.isEnabled == false })
+        #expect(fixture.workspace.opened.isEmpty)
+
+        await fixture.section.openCalendarAccessSettings()
+        #expect(fixture.backend.counters.withLock { $0.accessRequests } == 1)
+        #expect(fixture.workspace.opened.isEmpty)
+        clock.advance(by: .seconds(1))
+
+        let key = CalendarModelHarness.key("review")
+        try #require(await eventually { fixture.section.model.occurrences[key] != nil })
+        #expect(fixture.service.access == .fullAccess)
+        #expect(fixture.backend.counters.withLock { $0.resets } == 1)
+        #expect(fixture.workspace.opened.isEmpty)
+        #expect(await eventually { fixture.button(titled: "Open System Settings") == nil })
     }
 
     /// "Day starts at" stands beside its time. A grouped form lines up the tops, and the field is taller than the words.

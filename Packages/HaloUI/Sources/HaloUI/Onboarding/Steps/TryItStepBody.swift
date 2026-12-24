@@ -18,7 +18,7 @@ struct TryItStepBody: View {
                     GuideLinesView(lines: state.guideLines)
                 }
             }
-        case .noInputDevice:
+        case .noInputDevice, .inputFailed:
             EmptyView()
         case .ready, .waitingForModel, .message:
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {

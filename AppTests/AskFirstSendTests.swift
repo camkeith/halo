@@ -38,28 +38,29 @@ import Testing
 
         try await AskFirstSendTests.waitForAsk { session.recent.map(\.id) == Array(ids.prefix(5)) }
         try await AskFirstSendTests.waitForAsk {
-            button("Show All", in: content) != nil && titles.prefix(5).allSatisfy { button($0, in: content) != nil }
+            Self.button("Show All", in: content) != nil
+                && titles.prefix(5).allSatisfy { Self.button($0, in: content) != nil }
         }
-        let showAll = try #require(button("Show All", in: content))
-        #expect(button(titles[5], in: content) == nil)
+        let showAll = try #require(Self.button("Show All", in: content))
+        #expect(Self.button(titles[5], in: content) == nil)
         #expect(showAll.accessibilityPerformPress())
-        try await AskFirstSendTests.waitForAsk { titles.allSatisfy { button($0, in: content) != nil } }
-        let sixth = try #require(button(titles[5], in: content))
+        try await AskFirstSendTests.waitForAsk { titles.allSatisfy { Self.button($0, in: content) != nil } }
+        let sixth = try #require(Self.button(titles[5], in: content))
         #expect(sixth.accessibilityPerformPress())
         try await AskFirstSendTests.waitForAsk {
             session.transcript?.thread.id == ids[5] && allViews(in: content).contains { $0 is AskThreadView }
         }
         #expect(session.transcript?.thread.selectedPath().first?.text == titles[5])
         library.perform(.back)
-        try await AskFirstSendTests.waitForAsk { button(titles[5], in: content) != nil }
+        try await AskFirstSendTests.waitForAsk { Self.button(titles[5], in: content) != nil }
         library.perform(.back)
-        try await AskFirstSendTests.waitForAsk { button("Show All", in: content) != nil }
+        try await AskFirstSendTests.waitForAsk { Self.button("Show All", in: content) != nil }
         #expect(library.state.path.isEmpty)
-        #expect(button(titles[5], in: content) == nil)
+        #expect(Self.button(titles[5], in: content) == nil)
         #expect(await service.requests == 0)
     }
 
-    private func button(_ label: String, in content: NSView) -> (any NSAccessibilityProtocol)? {
+    static func button(_ label: String, in content: NSView) -> (any NSAccessibilityProtocol)? {
         content.layoutSubtreeIfNeeded()
         var pending: [Any] = [content]
         var visited = Set<ObjectIdentifier>()
@@ -78,6 +79,34 @@ import Testing
 }
 
 @Suite(.serialized) @MainActor struct AskLandingStarterTests {
+    @Test(arguments: [
+        (true, false, "Ask reads your notes on this Mac."),
+        (false, true, "Ask reads your meetings on this Mac."),
+        (true, true, "Ask reads your meetings and notes on this Mac."),
+    ])
+    func landingNamesAvailableSourcesWithoutDictations(
+        hasNotes: Bool, hasMeetings: Bool, introduction: String
+    ) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        if hasNotes {
+            _ = try await store.insertNote(
+                title: "Cameron's orchard plan", body: "Jon will review it.", createdAt: .now)
+        }
+        if hasMeetings {
+            _ = try await store.insertMeeting(title: "Orchard check-in with Jon", createdAt: .now)
+        }
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        let service = AskFirstSendTests.RecordingService()
+        let session = AskSession(store: store, runner: AskRunner(store: store, service: service, tier: .essentials))
+        let owner = AskOwnerView(session: session, library: library, dictations: nil)
+        let state = owner.landingState(starters: [])
+        #expect(state.hasLibraryItems)
+        #expect(state.introduction == introduction)
+    }
+
     @Test(arguments: [false, true]) func landingStarterFillsTheComposerWithoutSending(hasDictations: Bool) async throws
     {
         let fixture = try await TemporaryStore()
@@ -941,7 +970,8 @@ import Testing
 }
 
 @Suite @MainActor struct AskComposerHistoryTests {
-    @Test func mainComposerRecallsSentMessagesAndRestoresItsDraft() async throws {
+    @Test(arguments: [false, true])
+    func composerRecallsSentMessagesAndRestoresItsDraft(quickAsk: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -962,10 +992,20 @@ import Testing
         let service = AskFirstSendTests.RecordingService()
         let runner = AskRunner(store: store, service: service, tier: .essentials)
         let session = AskSession(store: store, runner: runner)
-        let controller = MainWindowController(model: library, ask: session)
-        let window = controller.window
+        let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
+        let quick =
+            quickAsk
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        quick?.monitorsOutsideClicks = false
+        quick?.summon()
+        let window = try #require(main?.window ?? quick?.panel)
         window.setFrameAutosaveName("")
-        defer { window.close() }
+        defer {
+            quick?.hide()
+            main?.window.close()
+        }
         let content = try #require(window.contentView)
         func field() -> AskComposerTextView? {
             content.layoutSubtreeIfNeeded()
@@ -1006,6 +1046,7 @@ import Testing
         composer.keyDown(with: Key.escape.event(in: window))
         #expect(composer.string == draft)
         #expect(session.draft == draft)
+        if let quick { #expect(quick.isPresented) }
 
         composer.keyDown(with: Key.up.event(in: window))
         try #require(composer.string == recent)
@@ -1013,6 +1054,11 @@ import Testing
         composer.keyDown(with: Key.escape.event(in: window))
         #expect(composer.string == "Revised \(recent)")
         #expect(session.historyHint == nil)
+        if let quick {
+            #expect(!quick.isPresented)
+            quick.summon()
+            #expect(quick.isPresented)
+        }
 
         composer.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: insertion)
         try #require(composer.hasMarkedText())
@@ -1248,6 +1294,8 @@ import Testing
         try await waitForAsk { buttons("Retry Send").isEmpty && !session.isSending }
         if recovery != .restore { #expect(composer.string == independentDraft) }
         if recovery == .retry {
+            try await waitForStore { await service.heldRequestNumber == 2 }
+            await service.finish("The retried reply finished.")
             try await waitForAsk { session.transcript?.thread.version(id: queued.version.id)?.reply?.state == .done }
             let saved = try #require(try await store.conversation(id: chatID))
             #expect(saved.selectedPath().map(\.id) == [parent, queued.version.id])
@@ -1360,10 +1408,24 @@ import Testing
         }
     }
 
+    private actor FollowUpWriteFailure {
+        private(set) var reason: String?
+
+        func record(_ error: Error) {
+            if let error = error as? StoreError {
+                reason = error.description
+            } else {
+                let code = error as NSError
+                reason = "\(code.domain) (\(code.code))"
+            }
+        }
+    }
+
     @Test(arguments: [QueueSend.automatic, .shortcut, .button])
     func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites(action: QueueSend) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
+        let store = fixture.store
         let file = fixture.support.appending(path: "follow-up.txt")
         let bytes = Data("Synthetic follow-up notes".utf8)
         try bytes.write(to: file)
@@ -1373,7 +1435,19 @@ import Testing
         await library.storeOpened()
         library.state.select(.section(.ask))
         let service = HeldService()
-        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let appendFailure = FollowUpWriteFailure()
+        let runner = AskRunner(
+            store: store, service: service, tier: .essentials,
+            appendTurn: { chat, parent, version, drafts in
+                do {
+                    try await store.appendTurn(
+                        conversationID: chat, parentVersionID: parent, version: version, attachments: drafts,
+                        startsReply: true)
+                } catch {
+                    await appendFailure.record(error)
+                    throw error
+                }
+            })
         let session = AskSession(
             store: fixture.store, runner: runner, chooseFiles: { _ in [file] }, resolveModel: { HeldService.model })
         let controller = MainWindowController(model: library, ask: session)
@@ -1394,6 +1468,7 @@ import Testing
         }
         send("What did we promise Dev?")
         try await waitForStore { await service.isHeld }
+        let originalRequestID = try #require(await service.request?.id)
         await service.emit("Accepted partial")
         try await waitForAsk {
             session.preview?.text == "Accepted partial" && composer.string.isEmpty && !session.isSending
@@ -1447,13 +1522,20 @@ import Testing
             } else {
                 composer.keyDown(with: Key.commandReturn.event(in: window))
             }
-            let sentWhileHeld = try await askIsReady {
-                session.transcript?.thread.selectedPath().last?.id == queued.version.id
-            }
-            #expect(sentWhileHeld, "Send Now must dispatch without waiting for the first answer")
             #expect(composer.string == newDraft)
+        } else {
+            await service.finish("The first reply finished.")
         }
-        await service.finish("A finished reply")
+        try await waitForStore {
+            let failed = await appendFailure.reason != nil
+            return failed || session.transcript?.thread.selectedPath().last?.id == queued.version.id
+        }
+        let failure = await appendFailure.reason
+        try #require(failure == nil, "Queued follow-up append failed: \(failure ?? "unknown")")
+        try #require(session.transcript?.thread.selectedPath().last?.id == queued.version.id)
+        try await waitForStore { await service.heldRequestNumber == 2 }
+        let answer = "The follow-up reply finished."
+        await service.finish(answer)
         try await waitForAsk {
             session.transcript?.thread.selectedPath().last?.id == queued.version.id
                 && session.transcript?.thread.selectedPath().last?.reply?.state == .done
@@ -1470,10 +1552,11 @@ import Testing
         #expect(saved.turns.first { $0.id == queued.version.turnID }?.parentVersionID == parent)
         #expect(saved.selectedPath().last?.text == combined)
         #expect(saved.selectedPath().last?.attachments == [ref])
+        #expect(saved.selectedPath().last?.reply?.text == answer)
         if action != .automatic {
             #expect(saved.selectedPath().first?.reply?.state == .stopped)
             #expect(saved.selectedPath().first?.reply?.text == "Accepted partial")
-            #expect(await service.cancellations.count == 1)
+            try await waitForStore { await service.cancellations == [originalRequestID] }
         }
         #expect(try await reopened.blobData(hash: ref.blobHash) == bytes)
         await reopened.close()
@@ -1805,11 +1888,15 @@ import Testing
         var role: ModelRole?
         private(set) var request: LLMRequest?
         private var handler: (@Sendable (LLMStreamEvent) -> Void)?
-        private var final: String?
+        private var held: [UUID: CheckedContinuation<LLMResult, Error>] = [:]
         private let ignoresCancellation: Bool
         private(set) var requestCount = 0
         private(set) var cancellations: [UUID] = []
-        var isHeld: Bool { handler != nil && final == nil }
+        var isHeld: Bool { heldRequestNumber != nil }
+        var heldRequestNumber: Int? {
+            guard let request, held[request.id] != nil else { return nil }
+            return requestCount
+        }
 
         init(ignoresCancellation: Bool = false) { self.ignoresCancellation = ignoresCancellation }
 
@@ -1820,10 +1907,14 @@ import Testing
             role = generation.role
             request = generation
             handler = onEvent
-            let deadline = ContinuousClock.now + waitLimit(.seconds(10))
-            while final == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            guard let final else { throw LLMServiceError.cancelled }
-            return LLMResult(text: final, finish: .length, stats: LLMStats(modelID: Self.model.id))
+            let requestID = generation.id
+            if !ignoresCancellation, cancellations.contains(requestID) { throw LLMServiceError.cancelled }
+            let timeout = Task {
+                try await Task.sleep(for: waitLimit(.seconds(10)))
+                held.removeValue(forKey: requestID)?.resume(throwing: LLMServiceError.cancelled)
+            }
+            defer { timeout.cancel() }
+            return try await withCheckedThrowingContinuation { held[requestID] = $0 }
         }
 
         func emit(_ text: String) {
@@ -1831,10 +1922,17 @@ import Testing
             handler?(LLMStreamEvent(requestID: request.id, sequence: 1, kind: .text(text)))
         }
 
-        func finish(_ text: String) { final = text }
+        func finish(_ text: String) {
+            guard let request else { return }
+            held.removeValue(forKey: request.id)?.resume(
+                returning: LLMResult(text: text, finish: .length, stats: LLMStats(modelID: Self.model.id)))
+        }
+
         func cancel(requestID: UUID) async {
             cancellations.append(requestID)
-            if !ignoresCancellation { final = "" }
+            if !ignoresCancellation {
+                held.removeValue(forKey: requestID)?.resume(throwing: LLMServiceError.cancelled)
+            }
         }
     }
 

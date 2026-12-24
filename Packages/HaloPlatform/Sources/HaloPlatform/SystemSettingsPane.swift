@@ -3,6 +3,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import HaloCore
+import UniformTypeIdentifiers
 
 /// The System Settings panes Halo deep-links to (design.md D5). The anchors are undocumented, so every pane
 /// also has a written path for the Settings guide (D7, K5).
@@ -43,8 +44,9 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
                 ["Privacy & Security › Microphone", "Turn on \(appName)"]
             case .typing where regime == .protectionOverride:
                 [
-                    "Click + below the list", "Choose \(appName) under Recently Requested or in Applications",
-                    "Choose the option that lets \(appName) control all apps", "Click Allow and enter your password",
+                    "Privacy & Security › \(regime.typingListName)",
+                    "Select \(appName) or click + to add it",
+                    "Use Choose Apps and select only the app you want. If unavailable, cancel and paste with ⌘V.",
                 ]
             case .typing:
                 [
@@ -71,14 +73,6 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         return lines.isEmpty ? [] : lines + [Self.endLine]
     }
 
-    /// The typing guide for Allow All Apps when macOS 27.3 granted only chosen apps (design.md D13).
-    public static func allAppsGuideLines(appName: String) -> [String] {
-        [
-            "Click (i) next to \(appName), then choose the option that lets it control all apps.",
-            "If you don't see it, remove \(appName) with − and add it again with +.", endLine,
-        ]
-    }
-
     /// Paste from Other Apps, whose Allow lets Halo read the clipboard from macOS 27 (add-voice-commands round 3). The
     /// anchor is unverified until the owner's run (task 2.7); `openPasteFromOtherApps()` falls back to `root`.
     public static let pasteFromOtherApps = URL(
@@ -92,24 +86,27 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
     }
 
     /// User-initiated repairs outside onboarding, which manages its own prompt and guide sequence.
-    @MainActor public func requestAndOpen() {
+    /// Returns false when no Settings pane should be shown, including after a targeted native prompt.
+    @discardableResult @MainActor public func requestAndOpen() -> Bool {
         switch self {
         case .microphone where PermissionProbes.live.microphone() == .notDetermined:
             Task {
                 _ = await PermissionRequests.microphone()
                 open()
             }
-            return
-        case .typing where ControlPermission.liveScope() == .notGranted:
-            #if !HALO_APP_STORE
-                if PermissionRegime.current == .protectionOverride { PermissionRequests.requestPostEvent() }
-            #endif
-            PermissionRequests.promptTyping()
+            return true
+        case .typing where ControlPermission.liveScope() != .full:
+            switch PermissionRequests.promptTyping() {
+            case .cancelled: return false
+            case .prompted where PermissionRegime.current == .protectionOverride: return false
+            case .prompted, .settings: break
+            }
         case .inputMonitoring where !CGPreflightListenEventAccess():
             PermissionRequests.requestListen()
         default: break
         }
         open()
+        return true
     }
 
     /// Opens the pane, or the Privacy & Security root when no handler takes the pane's URL.
@@ -128,23 +125,59 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         await AVCaptureDevice.requestAccess(for: .audio)
     }
 
-    /// Shows the system alert that adds Halo to the typing list (Accessibility before 27.3).
-    public static func promptTyping() {
+    public enum TypingRequest: Sendable {
+        case cancelled, prompted, settings
+    }
+
+    /// A targetless request is only valid before per-app access exists. Never combine the two prompts.
+    public static func promptTyping() -> TypingRequest {
         #if HALO_APP_STORE
-            requestPostEvent()
+            guard PermissionRegime.current != .protectionOverride else { return .cancelled }
+            _ = CGRequestPostEventAccess()
+            return .prompted
         #else
-            var options: [String: Any] = ["AXTrustedCheckOptionPrompt": true]
-            if let key = ControlPermission.targetKey, let all = ControlPermission.allApplications {
-                options[key] = all
+            if PermissionRegime.current == .protectionOverride {
+                return requestScopedTyping(
+                    chooseApp: chooseTypingApp,
+                    prompt: { options in
+                        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                    })
             }
-            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            return .prompted
         #endif
     }
 
-    /// Asks for event posting; on 27.3 it may list Halo under "Recently Requested".
-    public static func requestPostEvent() {
-        _ = CGRequestPostEventAccess()
-    }
+    #if !HALO_APP_STORE
+        private static func chooseTypingApp() -> String? {
+            let picker = NSOpenPanel()
+            picker.allowedContentTypes = [.applicationBundle]
+            picker.allowsMultipleSelection = false
+            picker.canChooseDirectories = false
+            picker.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+            picker.message = "Choose one app where Halo can type and read text near the cursor."
+            picker.prompt = "Choose App"
+            guard picker.runModal() == .OK, let url = picker.url, let app = Bundle(url: url),
+                app.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL",
+                let executable = app.executableURL, FileManager.default.isExecutableFile(atPath: executable.path)
+            else { return nil }
+            return app.bundleIdentifier
+        }
+
+        /// Treat the selected app's Info.plist as untrusted. Never pass a wildcard or Halo's own identifier.
+        static func requestScopedTyping(
+            key: String? = ControlPermission.targetKey, all: String? = ControlPermission.allApplications,
+            ownID: String? = Bundle.main.bundleIdentifier, chooseApp: () -> String?, prompt: ([String: Any]) -> Void
+        ) -> TypingRequest {
+            guard let key, let all else { return .settings }
+            guard let bundleID = chooseApp(), let ownID, bundleID.caseInsensitiveCompare(ownID) != .orderedSame,
+                bundleID.caseInsensitiveCompare(all) != .orderedSame,
+                bundleID.wholeMatch(of: /[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*/) != nil
+            else { return .cancelled }
+            prompt(["AXTrustedCheckOptionPrompt": true, key: bundleID])
+            return .prompted
+        }
+    #endif
 
     /// Asks for Input Monitoring (listen-only events).
     public static func requestListen() {

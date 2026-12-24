@@ -14,6 +14,13 @@ public enum NoticeCatalog {
     private static let openPrivacy = Action(
         symbol: "arrow.up.forward.app", verb: "Open Privacy & Security", effect: .openPrivacy,
         activates: .systemSettings)
+    private static var typingAccess: Action {
+        if #available(macOS 27.3, *) {
+            return Action(
+                symbol: "character.cursor.ibeam", verb: "Choose an App…", effect: .openPrivacy, activates: .halo)
+        }
+        return openPrivacy
+    }
     private static let openModels = Action(
         symbol: "arrow.down.circle", verb: "Open Models in Settings", effect: .openModels, activates: .halo)
     private static let chooseMicrophone = Action(
@@ -271,7 +278,7 @@ public enum NoticeCatalog {
         }
         return make(
             .d4, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type yet.",
-            "Copied. Turn on typing to insert.", openPrivacy, home: .attention)
+            "Copied. Press ⌘V to paste.", typingAccess, home: .attention)
     }
 
     /// D5: `copiedInstead(.appNotAllowed, app)`.
@@ -279,7 +286,7 @@ public enum NoticeCatalog {
         let name = fittedName(app, width: appNameWidth, font: .systemFont(ofSize: 13, weight: .medium))
         return make(
             .d5, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type into \(name).",
-            "Copied. Allow it in System Settings.", openPrivacy, home: .diagnostics,
+            "Copied. Press ⌘V to paste.", typingAccess, home: .diagnostics,
             fullTitle: name == app ? nil : "Halo can't type into \(app).")
     }
 
@@ -377,7 +384,7 @@ public enum NoticeCatalog {
     public static func h3() -> HaloNotice {
         make(
             .h3, key: "health.typing", .p2, .warning, .symbol("character.cursor.ibeam"), "Halo can't type into apps.",
-            "Dictations will be copied.", openPrivacy, home: .attention)
+            "Dictations will be copied.", typingAccess, home: .attention)
     }
 
     /// H4: a stale grant needs Quit and Reopen.

@@ -270,8 +270,8 @@ struct SelfTestService: Sendable {
     }
 
     /// The same read, which onboarding awaits while Try it waits for an engine to load.
-    func readStatus() async {
-        _ = try? await service.status()
+    @discardableResult func readStatus() async -> Bool {
+        (try? await service.status()) != nil
     }
 
     /// The fallback button for a failed speech model: checks the offered engine first (D9).

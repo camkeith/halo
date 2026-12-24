@@ -37,6 +37,8 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
 @MainActor @Observable public final class MeetingSettings {
     public enum Key {
         public static let askWhenCallStarts = "meetings.askWhenCallStarts"
+        public static let recognizeCallsFromCalendar = "meetings.recognizeCallsFromCalendar"
+        public static let captureAllAppAudio = "meetings.captureAllAppAudio"
         public static let autoStopSilence = "meetings.autoStopSilence"
         public static let consentReminder = "meetings.consentReminder"
         public static let consentShown = "meetings.consentShown"
@@ -59,6 +61,18 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     /// Ask to record when a call starts (D12). Default on.
     public var askWhenCallStarts: Bool {
         didSet { defaults.set(askWhenCallStarts, forKey: Key.askWhenCallStarts) }
+    }
+
+    /// Calendar permission obtained elsewhere does not opt Meetings into background event reads.
+    public var recognizeCallsFromCalendar: Bool {
+        didSet { defaults.set(recognizeCallsFromCalendar, forKey: Key.recognizeCallsFromCalendar) }
+    }
+
+    public var calendarCallDetectionEnabled: Bool { askWhenCallStarts && recognizeCallsFromCalendar }
+
+    /// A separate, explicit choice for new online meetings. A macOS grant alone does not enable it.
+    public var captureAllAppAudio: Bool {
+        didSet { defaults.set(captureAllAppAudio, forKey: Key.captureAllAppAudio) }
     }
 
     /// Stop after 15 minutes without speech (D12). Default on.
@@ -150,6 +164,8 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     public init(defaults: UserDefaults) {
         self.defaults = defaults
         askWhenCallStarts = defaults.object(forKey: Key.askWhenCallStarts) as? Bool ?? true
+        recognizeCallsFromCalendar = defaults.bool(forKey: Key.recognizeCallsFromCalendar)
+        captureAllAppAudio = defaults.bool(forKey: Key.captureAllAppAudio)
         autoStopSilence = defaults.object(forKey: Key.autoStopSilence) as? Bool ?? true
         consentReminder = defaults.object(forKey: Key.consentReminder) as? Bool ?? true
         separateSpeakers = defaults.object(forKey: Key.separateSpeakers) as? Bool ?? true

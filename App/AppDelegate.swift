@@ -1168,16 +1168,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session: session,
             display: {
                 let point = NSEvent.mouseLocation
-                let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+                let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
                 return screen.map { QuickAskController.Display(screen: $0) }
             },
             dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName },
             idleTimeout: { settings?.idleTimeout ?? AskSettings.defaultIdleTimeout },
             openInHalo: { [weak self] chatID, draft in
-                guard let self, self.askSession?.adoptDraft(draft) == true else { return false }
-                libraryModel.state.select(.section(.ask))
-                libraryModel.state.lens.query = ""
-                if let chatID { libraryModel.state.open(.item(.chat, chatID)) }
+                guard let self, let askSession, mainWindowController?.window.attachedSheet == nil,
+                    AskOwnerView.acceptQuickAsk(chatID, draft: draft, session: askSession, library: libraryModel)
+                else { return false }
                 showMainWindow()
                 return true
             })
@@ -1274,8 +1273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openTypingGuide() {
         let guide = commandGuide ?? SettingsGuidePanel(anchorWindow: nil)
         commandGuide = guide
+        guard SystemSettingsPane.typing.requestAndOpen() else { return }
         guide.show(pane: .typing, regime: healthMonitor?.report.regime ?? .current)
-        SystemSettingsPane.typing.requestAndOpen()
     }
 
     /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
@@ -1296,7 +1295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = MeetingCoordinator(
             MeetingCoordinator.Dependencies(
                 store: store, speech: speechClient, makeMic: { hub.client(role: .standard) },
-                makeSystemAudio: { SystemAudioTap() }, probe: SystemAudioTap.Probe(), calendar: calendar,
+                makeSystemAudio: { SystemAudioTap(scope: $0) }, probe: SystemAudioTap.Probe(), calendar: calendar,
                 settings: meetingSettings, language: { dictationSettings.mainLanguage }, power: SystemPowerAssertion(),
                 sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
                 hideState: { controller.hideState }, presentingChord: { nil },
@@ -1401,7 +1400,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetingRetention.store = store
         let retention = meetingRetention
         Task { await retention.apply() }
-        let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
+        let detector = CallDetector(linkedEventInProgress: { [meetingSettings] in
+            await MainActor.run {
+                calendar.linkedEventInProgress(
+                    whenCalendarDetectionEnabled: meetingSettings.calendarCallDetectionEnabled)
+            }
+        })
         callDetector = detector
         let recovery = MeetingRecovery(store: store, postPass: coordinator.postPass) { [weak coordinator] count, id in
             coordinator?.showRecovered(count: count, newestID: id)
@@ -2525,6 +2529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         termsSheet = nil
         dictation?.termsAcceptanceChanged()
+        onboardingModel?.termsAcceptanceChanged()
     }
 
     func showLegal(_ id: String) {

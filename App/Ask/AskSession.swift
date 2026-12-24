@@ -551,6 +551,7 @@ import Observation
 
     func updateDraft(_ text: String) {
         guard !draft.utf8.elementsEqual(text.utf8) else { return }
+        pasteRetryNotice = nil
         _ = history.escape()
         draft = text
     }
@@ -594,6 +595,7 @@ import Observation
         queuedMessage = nil
         removedQueue = nil
         notice = nil
+        pasteRetryNotice = nil
         refusedFollowUp = nil
     }
 
@@ -648,8 +650,14 @@ import Observation
         draftFiles.removeAll { drop.contains($0.id) }
     }
 
+    private(set) var pasteRetryNotice: String?
+
     func attachPastedText(_ text: String) -> DraftFile? {
-        guard canMoveDraft else { return nil }
+        guard canMoveDraft else {
+            pasteRetryNotice = "Text wasn’t attached. Paste again when the draft is ready."
+            return nil
+        }
+        pasteRetryNotice = nil
         let limit = AskAttachmentLimits.accept(count: 1, existing: draftFiles.count)
         guard limit.accepted == 1 else {
             notice = limit.message
@@ -1006,12 +1014,29 @@ import Observation
     }
 
     func beginEdit(_ version: AskVersion) {
-        guard !isChangingVersion, !isRevealingSearch, preview?.saveFailed != true,
+        guard edit == nil, !isChangingVersion, !isRevealingSearch, preview?.saveFailed != true,
             visibleVersion(version.id) != nil
         else { return }
         edit = MessageEdit(
             versionID: version.id, text: version.text, origins: version.origins, lookIn: version.lookIn,
             cards: Array(version.attachments.indices))
+    }
+
+    func canAttachMessageAsFile(_ version: AskVersion, in chatID: String) -> Bool {
+        version.reply?.state == .failed && canMoveDraft && !isRevealingSearch
+            && transcript?.replies[version.id]?.failure == AskLogLine.FailureReason.tooLong.rawValue
+            && preview?.saveFailed != true && currentReply(version, in: chatID, revealing: nil) == version
+            && version.attachments.count < AskAttachmentLimits.perMessage
+            && version.text.utf8.count <= AskAttachmentLimits.maxFileBytes && !version.text.allSatisfy(\.isWhitespace)
+    }
+
+    func attachMessageAsFile(_ version: AskVersion, in chatID: String) {
+        guard canAttachMessageAsFile(version, in: chatID),
+            let file = AskAttachmentReader.pastedText(version.text, ownWriting: false)
+        else { return }
+        edit = MessageEdit(
+            versionID: version.id, text: "", origins: [], lookIn: version.lookIn,
+            cards: Array(version.attachments.indices), addedFiles: [DraftFile(file: file)])
     }
 
     func changeEdit(_ id: UUID, _ change: (inout MessageEdit) -> Void) {
@@ -1252,6 +1277,7 @@ import Observation
         guard canSend else { return }
         if let webReview, !canReviewWeb(in: nil) || !matches(webReview, in: nil) || !webRouteIsCurrent() { return }
         if await refusesToSend(AskInput(draft, origins: draftOrigins)) { return }
+        let read = chatRead
         let text = draft
         _ = history.escape()
         let model = modelForNextReply()
@@ -1274,13 +1300,16 @@ import Observation
             let id = try await store.createConversation(
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
             if let webReview, !matches(webReview, in: nil) || !webRouteIsCurrent() { approval?.approval.cancel() }
-            if draft == text { draft = "" }
+            if draft.utf8.elementsEqual(text.utf8), draftOrigins == version.origins { draft = "" }
             removeDraftFiles(withIDs: draftFileIDs)
-            chatRead = UUID()
-            transcript = Transcript(thread: thread, replies: [:], blobs: [:])
-            preview = nil
-            sessionWebReplies = [:]
-            open(id)
+            // A chat opened during the save owns the transcript. The saved question still needs its reply.
+            if chatRead == read {
+                chatRead = UUID()
+                transcript = Transcript(thread: thread, replies: [:], blobs: [:])
+                preview = nil
+                sessionWebReplies = [:]
+                open(id)
+            }
             try await runner.enqueue(
                 chatID: id, versionID: version.id, model: model, excerpts: AskRunner.excerpts(files.map(\.draft)),
                 epoch: epoch,

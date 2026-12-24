@@ -1109,6 +1109,7 @@ actor AskRunner: AskQuitWork {
                 }
                 if model.waitUntilReady != nil, case .tooLong = prompt(result.passages) {
                     failure = .tooLong
+                    modelID = model.id
                 } else {
                     do {
                         let observation = try await store.observeAskSources(result.sources)
@@ -1170,9 +1171,13 @@ actor AskRunner: AskQuitWork {
                             state = .searchOnly
                             finalText = noSnapshotPassages
                         } else if case let built = remembering(passages, facts.map(\.1), recalled?.memory),
-                            case .ready(let messages, let passageNumbers, let droppedTurns) = built.result,
-                            result.snapshot == nil || !passageNumbers.isEmpty
+                            case .ready(let messages, let passageNumbers, let droppedTurns) = built.result
                         {
+                            guard result.snapshot == nil || !passageNumbers.isEmpty else {
+                                state = .searchOnly
+                                finalText = noSnapshotPassages
+                                break answering
+                            }
                             if !built.hasPreferences, recalled?.preferences.isEmpty == false {
                                 evidence.kinds.append(AskEvidenceRecord.preferencesLeftOut)
                                 refreshedEvidence = evidence
@@ -1277,6 +1282,7 @@ actor AskRunner: AskQuitWork {
                             }
                         } else {
                             failure = .tooLong
+                            modelID = model.id
                         }
                     } else {
                         state = .searchOnly

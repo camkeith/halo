@@ -33,6 +33,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     }
 
     public var askWhenCallStarts: Bool
+    public var recognizeCallsFromCalendar: Bool
+    public var captureAllAppAudio: Bool
     public var autoStopSilence: Bool
     public var consentReminder: Bool
     /// Tell speakers apart in new meetings (add-meeting-speakers D11).
@@ -53,13 +55,16 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
         showsLiveCaptions: Bool = false, summarizes: Bool = true,
         summaryNote: String? = nil,
         template: String = "general", templates: [MeetingSummaryViewState.Template] = [], meetingAudio: Permission,
-        calendar: Permission, models: [MeetingModelRow]
+        calendar: Permission, models: [MeetingModelRow], captureAllAppAudio: Bool = false,
+        recognizeCallsFromCalendar: Bool = false
     ) {
         self.summarizes = summarizes
         self.summaryNote = summaryNote
         self.template = template
         self.templates = templates
         self.askWhenCallStarts = askWhenCallStarts
+        self.recognizeCallsFromCalendar = recognizeCallsFromCalendar
+        self.captureAllAppAudio = captureAllAppAudio
         self.autoStopSilence = autoStopSilence
         self.consentReminder = consentReminder
         self.separateSpeakers = separateSpeakers
@@ -76,6 +81,9 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let askTitle = "Ask to record when a call starts"
     public static let askFooter =
         "Halo notices when a call app starts using the mic and asks first. It never records on its own."
+    public static let calendarDetectionTitle = "Use Calendar to recognize calls"
+    public static let calendarDetectionFooter =
+        "If an unfamiliar app uses the microphone, Halo can check your upcoming Calendar events for a call link."
     public static let silenceTitle = "Stop after 15 minutes without speech"
     public static let silenceNeedsModel = "Needs the voice detector (1 MB)."
     public static let reminderTitle = "Remind me to tell people I'm recording"
@@ -96,6 +104,10 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let templateTitle = "Template"
     public static let permissionsTitle = "Permissions"
     public static let meetingAudioTitle = "Meeting audio"
+    public static let allAppAudioTitle = "Include audio from all apps"
+    public static let allAppAudioFooter =
+        "New online meetings can include unrelated audio such as music and notifications. "
+        + "With this off, Halo captures audio from the identified call app, including other tabs in that browser."
     public static let calendarTitle = "Calendar"
     public static let setUpTitle = "Set Up Meetings…"
     public static let modelsTitle = "Meeting models"
@@ -121,6 +133,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
 
 public struct MeetingsSettingsActions: Sendable {
     public var setAskWhenCallStarts: @MainActor @Sendable (Bool) -> Void
+    public var setRecognizeCallsFromCalendar: @MainActor @Sendable (Bool) -> Void
+    public var setCaptureAllAppAudio: @MainActor @Sendable (Bool) -> Void
     public var setAutoStopSilence: @MainActor @Sendable (Bool) -> Void
     public var setConsentReminder: @MainActor @Sendable (Bool) -> Void
     public var setSeparateSpeakers: @MainActor @Sendable (Bool) -> Void
@@ -134,6 +148,8 @@ public struct MeetingsSettingsActions: Sendable {
 
     public init(
         setAskWhenCallStarts: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setRecognizeCallsFromCalendar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setCaptureAllAppAudio: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setAutoStopSilence: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setConsentReminder: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setSeparateSpeakers: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
@@ -146,6 +162,8 @@ public struct MeetingsSettingsActions: Sendable {
         download: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.setAskWhenCallStarts = setAskWhenCallStarts
+        self.setRecognizeCallsFromCalendar = setRecognizeCallsFromCalendar
+        self.setCaptureAllAppAudio = setCaptureAllAppAudio
         self.setAutoStopSilence = setAutoStopSilence
         self.setConsentReminder = setConsentReminder
         self.setSeparateSpeakers = setSeparateSpeakers
@@ -193,6 +211,11 @@ public struct MeetingsSettingsView: View {
                     Text(S.askTitle)
                     Text(S.askFooter).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
+                Toggle(isOn: binding(state.recognizeCallsFromCalendar, actions.setRecognizeCallsFromCalendar)) {
+                    Text(S.calendarDetectionTitle)
+                    Text(S.calendarDetectionFooter).foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+                .disabled(!state.askWhenCallStarts)
                 Toggle(S.silenceTitle, isOn: binding(state.autoStopSilence, actions.setAutoStopSilence))
                 // The footnote and its Download share one row, so the button never sits alone.
                 if let footnote = state.silenceFootnote {
@@ -236,6 +259,10 @@ public struct MeetingsSettingsView: View {
             }
             Section {
                 permission(S.meetingAudioTitle, state.meetingAudio, perform: actions.meetingAudio)
+                Toggle(isOn: binding(state.captureAllAppAudio, actions.setCaptureAllAppAudio)) {
+                    Text(S.allAppAudioTitle)
+                    Text(S.allAppAudioFooter).foregroundStyle(HaloTokens.Color.ink2.color)
+                }
                 permission(S.calendarTitle, state.calendar, perform: actions.calendar)
                 Button(S.setUpTitle) { actions.setUp() }
             } header: {

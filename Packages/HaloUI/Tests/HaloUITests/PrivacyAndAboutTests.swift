@@ -6,7 +6,8 @@ import Testing
         let state = PrivacySettingsViewState.make(
             PrivacySettingsInput(
                 microphoneWords: "Allowed", microphoneStatus: .ready, typingName: "Accessibility",
-                typingWords: "Allowed", typingStatus: .ready, inputMonitoringWords: "Not allowed",
+                typingWords: "Allowed", typingStatus: .ready, typingActionTitle: "Open Accessibility Settings",
+                inputMonitoringWords: "Not allowed",
                 inputMonitoringStatus: .attention,
                 hotkeyLine: "Halo can still notice the Fn key through typing permission."))
         #expect(state.permissions.map(\.name) == ["Microphone", "Accessibility", "Input Monitoring"])

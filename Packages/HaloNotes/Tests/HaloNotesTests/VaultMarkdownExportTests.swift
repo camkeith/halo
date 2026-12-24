@@ -3,6 +3,42 @@ import HaloNotes
 import Testing
 
 @Suite struct VaultMarkdownExportTests {
+    @Test func markdownUsesTheFileExtensionInBothExports() throws {
+        let body = "[day](Day%201.md#Time) [[Day 1#Time]] ![map](map.png)"
+        let notes = [
+            VaultExportNote(
+                id: "a", title: "Today", folder: "Work", body: body,
+                attachments: [.init(name: "map.png", bytes: Data(), id: "map")]),
+            VaultExportNote(id: "b", title: "Day 1", folder: "Home", body: ""),
+        ]
+        let files = try VaultMarkdownExport.files(notes, name: keepProposed)
+        let direct = try #require(files.first { $0.path == "Work/Today.md" })
+        let plan = try VaultMarkdownExport.plan(notes, name: keepProposed)
+        let links = HaloMarkdown.parse(body).links
+        let planned = try plan.render(
+            noteID: "a", body: body,
+            occurrences: links.map {
+                .init(range: $0.range, target: $0.target == "map.png" ? .attachment("map") : .note("b"))
+            })
+        for file in [direct, planned] {
+            let text = String(decoding: file.bytes, as: UTF8.self)
+            #expect(text.contains("[day](../Home/Day%201.md#Time) [[../Home/Day 1#Time]] ![map](Today/map.png)"))
+        }
+    }
+
+    @Test func emptyImageRangeLeavesTheBodyUntouched() throws {
+        let body = "![map](map.png)"
+        let note = VaultExportNote(
+            id: "a", title: "Today", folder: "", body: body,
+            attachments: [.init(name: "map.png", bytes: Data(), id: "map")])
+        let plan = try VaultMarkdownExport.plan([note], name: keepProposed)
+        let file = try plan.render(
+            noteID: "a", body: body,
+            occurrences: [.init(range: NSRange(location: 0, length: 0), target: .attachment("map"))])
+        #expect(String(decoding: file.bytes, as: UTF8.self).hasSuffix(body))
+        #expect(file.linksLeftAsWritten == 1)
+    }
+
     @Test func linksBecomeRelativePathsAndTheLibraryIdIsWritten() throws {
         let notes = [
             VaultExportNote(

@@ -48,7 +48,7 @@ import Testing
             VaultExportNote(id: "small", title: "Small", folder: "Else", body: "x"),
         ]
         let expected = FrontMatterEditor.setValue(
-            .scalar("from"), for: "halo-id", in: note.replacing("Small.md", with: "../Else/Small"))
+            .scalar("from"), for: "halo-id", in: note.replacing("Small.md", with: "../Else/Small.md"))
         let files = try VaultMarkdownExport.files(notes) { _, proposed, _ in proposed }
         let byTitle = try #require(files.first { $0.path == "Here/From.md" })
         #expect(String(decoding: byTitle.bytes, as: UTF8.self) == expected)
@@ -72,6 +72,16 @@ import Testing
         let expected = note.replacing("[[Old", with: "[[New name").replacing("`[[New name]]`", with: "`[[Old]]`")
         #expect(change.text == expected)
         expectOnlyChanged(note, change)
+    }
+
+    @Test func mixedFrontMatterLineEndingsKeepBodyLinksInPlace() {
+        let front = "---\rdescription: literal [[Old]]\ncategory: notes\r\n---\n"
+        let note = front + "[[Old]] and `[[Old]]`\n\n[^a]: [ref](Small.md)\n"
+        let change = LinkRewriter.renaming(from: "Old", to: "New", in: note)
+        #expect(change.text == front + "[[New]] and `[[Old]]`\n\n[^a]: [ref](Small.md)\n")
+        expectOnlyChanged(note, change)
+        let links = HaloMarkdown.parse(note).links
+        #expect(links.map { (note as NSString).substring(with: $0.targetRange) } == ["Old", "Small.md"])
     }
 
     // MARK: The guard
@@ -128,7 +138,8 @@ import Testing
             VaultExportNote(id: "small", title: "Small", folder: "", body: "x"),
         ]) { _, proposed, _ in proposed }
         let file = try #require(files.first { $0.path == "Here/From.md" })
-        #expect(String(decoding: file.bytes, as: UTF8.self).hasSuffix("- a\u{0} [b](Small.md) end\n  [b](../Small)\n"))
+        let text = String(decoding: file.bytes, as: UTF8.self)
+        #expect(text.hasSuffix("- a\u{0} [b](Small.md) end\n  [b](../Small.md)\n"))
         #expect(file.linksLeftAsWritten == 1)
     }
 
@@ -209,11 +220,11 @@ import Testing
     @Test func aLinkToNothingExportedIsNoOldRange() throws {
         let note = "[b](A.md) [[Gone]] [w](https://x.test) [h](#h)\n"
         var file = try render(note, [(0, 9, "A"), (10, 18, nil)])
-        #expect(file.text == note.replacing("A.md", with: "../Else/A") && file.linksLeft == 0)
+        #expect(file.text == note.replacing("A.md", with: "../Else/A.md") && file.linksLeft == 0)
         // The index leaves out a link that an import's review found no target for. A later edit can put its text in
         // code, where it is no link.
         file = try render(note, [(0, 9, "A")], reviewed: [NSRange(10, 18), NSRange(30, 38)])
-        #expect(file.text == note.replacing("A.md", with: "../Else/A") && file.linksLeft == 0)
+        #expect(file.text == note.replacing("A.md", with: "../Else/A.md") && file.linksLeft == 0)
         file = try render(note, [(0, 9, "A")], reviewed: [NSRange(30, 38)])
         #expect(file.text == note && file.linksLeft == 1)
     }

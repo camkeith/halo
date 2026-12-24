@@ -264,6 +264,50 @@ import Testing
         }
     }
 
+    @Test func asOfWithNoRoomForPassagesIsSearchOnly() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        _ = try await store.createNote(
+            title: "Plan", body: "Juniper by rail. " + String(repeating: "forest ", count: 80), at: date)
+        try await indexNotes(for: store)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Juniper as of \(StoreTime.retrievalStamp(from: date))",
+            sentAt: date, lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: .init(id: model.id, contextTokens: 1_280))
+        await runner.waitForReply(in: chat)
+        let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+        let details = try await store.replyDetails(conversationID: chat)[version.id]
+        #expect(details?.evidence?.passages == 1)
+        #expect(reply.state == .searchOnly && reply.modelID == nil && details?.failure == nil)
+        #expect(reply.text == "I couldn’t find indexed passages for that time in the selected notes and meetings.")
+        #expect(await service.requests.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func oversizedMessageKeepsAttemptedModel(waiting: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let text = String(repeating: "Juniper ", count: 500)
+        let (chat, version) = try await savedQuestion(in: fixture.store, text: text)
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let wait: @Sendable () async throws -> Bool = {
+            Issue.record("An oversized question should not wait for a model")
+            return true
+        }
+        let small = AskRunner.Model(id: model.id, contextTokens: 1_450, waitUntilReady: waiting ? wait : nil)
+        try await runner.enqueue(chatID: chat, versionID: version, model: small)
+        await runner.waitForReply(in: chat)
+        let reply = try #require(try await fixture.store.conversation(id: chat)?.version(id: version)?.reply)
+        let details = try await fixture.store.replyDetails(conversationID: chat)[version]
+        #expect(reply.state == .failed && reply.modelID == small.id)
+        #expect(details?.failure == AskLogLine.FailureReason.tooLong.rawValue)
+        #expect(await service.requests.isEmpty)
+    }
+
     @Test func unresolvedAsOfAsksForADateWithoutInvokingTheModel() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

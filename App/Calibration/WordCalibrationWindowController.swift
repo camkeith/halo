@@ -68,8 +68,9 @@ final class WordCalibrationWindowController: NSObject, NSWindowDelegate {
         let host = NSHostingController(rootView: WordCalibrationHost(session: session))
         host.sizingOptions = []
         if let window {
+            let frame = window.frame
             window.contentViewController = host
-            window.setContentSize(WordCalibrationView.size)
+            window.setFrame(frame, display: true)
             return
         }
         let window = Self.makeWindow(host)

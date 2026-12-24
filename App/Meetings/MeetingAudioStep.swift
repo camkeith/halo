@@ -35,6 +35,7 @@ import SwiftUI
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var probing: Task<Void, Never>?
     @ObservationIgnored private var continued = false
+    @ObservationIgnored private var requestingCalendarAccess = false
 
     init(mode: MeetingAudioStepState.Mode, dependencies: Dependencies) {
         self.mode = mode
@@ -71,7 +72,6 @@ import SwiftUI
         }
         phase = .rows
         continued = true
-        if audio == .notGranted { startProbing() }
         await dependencies.coordinator?.consentContinued()
     }
 
@@ -92,19 +92,30 @@ import SwiftUI
         case .openAudioSettings:
             dependencies.openPane(.systemAudio)
         case .allowCalendar:
-            let granted = await dependencies.calendar.requestAccess()
-            calendar = granted ? .granted : .notGranted
-            if granted { await dependencies.coordinator?.calendarGranted() }
+            await requestCalendarAccess()
         case .skipCalendar:
             calendar = .skipped
         case .openCalendarSettings:
-            dependencies.openPane(.calendars)
+            await requestCalendarAccess(openSettingsOnRefusal: true)
         }
     }
 
-    /// The window is on screen: a row still waiting for macOS keeps probing.
-    func shown() {
-        if audio == .notGranted, phase == .rows { startProbing() }
+    private func requestCalendarAccess(openSettingsOnRefusal: Bool = false) async {
+        guard !requestingCalendarAccess, calendar != .granted else { return }
+        requestingCalendarAccess = true
+        defer { requestingCalendarAccess = false }
+        let granted: Bool
+        if openSettingsOnRefusal, !dependencies.calendar.hasWriteOnlyAccess {
+            granted = dependencies.calendar.hasAccess
+        } else {
+            granted = await dependencies.calendar.requestAccess()
+        }
+        calendar = granted ? .granted : .notGranted
+        if granted {
+            await dependencies.coordinator?.calendarGranted()
+        } else if openSettingsOnRefusal {
+            dependencies.openPane(.calendars)
+        }
     }
 
     /// Halo became active again (back from System Settings): probe once now.
@@ -212,7 +223,6 @@ import SwiftUI
     }
 
     func show() {
-        model.shown()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }

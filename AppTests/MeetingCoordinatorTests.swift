@@ -161,6 +161,23 @@ import Testing
         let record = try #require(try await rig.meeting(id))
         #expect(!record.inPerson)
         #expect(record.sourceApp == "Zoom")
+        #expect(rig.systemAudioScopes == [.callApp(bundleID: "us.zoom.xos")])
+        await stopAndSettle(rig, id)
+    }
+
+    @Test(arguments: [false, true]) func ambiguousManualCallRequiresAllAppsOptIn(allApps: Bool) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        #expect(!rig.settings.captureAllAppAudio)
+        rig.settings.captureAllAppAudio = allApps
+        var activity = MeetingRig.zoom()
+        activity.candidates.append(.init(pid: 901, appID: "com.example.teams", name: "Teams", byCalendar: false))
+        rig.coordinator.callActivityChanged(activity)
+        let id = try await startManual(rig)
+        let record = try #require(try await rig.meeting(id))
+        #expect(!record.inPerson)
+        #expect(record.othersCaptured == (allApps ? .yes : .no))
+        #expect(rig.systemAudioScopes == (allApps ? [.allApps] : []))
         await stopAndSettle(rig, id)
     }
 
@@ -1502,6 +1519,7 @@ import Testing
         rig.coordinator.onCaptionsRestarted = { restarts += 1 }
         let id = try await startManual(rig)
         #expect(await tick(rig) { captions.confirmed[.me] == ["hello from the call"] }, "in the room")
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
         await rig.coordinator.setInPerson(false, meetingID: id)
         #expect(restarts == 1)
         let now = rig.coordinator.elapsedMilliseconds

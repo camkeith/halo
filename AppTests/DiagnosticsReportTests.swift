@@ -132,6 +132,46 @@ import Testing
         #expect(typing?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
     }
 
+    @Test func chosenAppsAreReadyAndOfferAnotherApp() {
+        let system = OnboardingModelTests.FakeSystem()
+        let monitor = HealthMonitor(
+            probes: system.probes,
+            facts: SystemFacts(
+                osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0),
+                signature: .certificate))
+        var inputs = Self.inputs
+        inputs.report = monitor.report
+        #expect(inputs.report.scope == .notGranted)
+        #expect(!DiagnosticsWindowController.isGranted(.typing, inputs.report))
+        #expect(DiagnosticsInputs.needsRelaunchCheck(.typing, inputs.report))
+
+        system.trusted = true
+        system.allApps = false
+        monitor.refresh()
+        inputs.report = monitor.report
+        inputs.stale = [.typing]
+        let chosen = Self.row("typing", inputs)
+        #expect(inputs.report.scope == .chosenAppsOnly)
+        #expect(chosen?.status == .ready)
+        #expect(chosen?.words == "Chosen apps only · System & App Protection Override")
+        #expect(
+            chosen?.consequence
+                == "Halo types into chosen apps. In other apps, Halo copies your words for you to paste.")
+        #expect(chosen?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .open(.typing))
+        #expect(chosen?.fix?.title == "Choose an App…")
+        #expect(DiagnosticsWindowController.isGranted(.typing, inputs.report))
+        #expect(!DiagnosticsInputs.needsRelaunchCheck(.typing, inputs.report))
+
+        system.allApps = true
+        monitor.refresh()
+        inputs.report = monitor.report
+        let full = Self.row("typing", inputs)
+        #expect(full?.status == .ready)
+        #expect(full?.fix == nil)
+        #expect(DiagnosticsWindowController.isGranted(.typing, inputs.report))
+        #expect(!DiagnosticsInputs.needsRelaunchCheck(.typing, inputs.report))
+    }
+
     /// A speech model that could not start, with or without a fallback, always has a way out.
     @Test func speechThatCouldNotStartOffersQuitAndReopen() {
         var inputs = Self.inputs

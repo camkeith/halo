@@ -67,7 +67,7 @@ import Testing
     }
 }
 
-/// The global tap's description (add-meeting-capture D3); building it touches no hardware.
+/// Tap descriptions are constructed without accessing audio hardware.
 @Suite struct TapDescriptionTests {
     @Test func theDescriptionExcludesExactlyHaloAndIsPrivateAndUnmuted() {
         let description = SystemAudioTap.tapDescription(excluding: 42)
@@ -76,6 +76,25 @@ import Testing
         #expect(description.isPrivate)
         #expect(description.muteBehavior == .unmuted)
         #expect(!description.isMono)
+    }
+
+    @Test func callTapIncludesOnlyTheCallAppAndItsHelpers() throws {
+        let bundleIDs: [String?] = [
+            "com.google.Chrome", "com.google.Chrome.helper.renderer", "com.google.Chrome.canary",
+            "com.google.Chrome.canary.helper", "com.apple.WebKit.GPU", "com.apple.Music", nil,
+        ]
+        let processes = bundleIDs.enumerated().map { index, bundleID in
+            AudioProcess(
+                objectID: UInt32(index + 1), pid: Int32(index + 1), bundleID: bundleID,
+                runsInput: true, runsOutput: true)
+        }
+        let scoped = try #require(
+            SystemAudioTap.tapDescription(including: processes, scope: .callApp(bundleID: "com.google.Chrome")))
+        #expect(scoped.processes == [1, 2])
+        #expect(!scoped.isExclusive)
+        #expect(scoped.isPrivate)
+        #expect(
+            SystemAudioTap.tapDescription(including: processes, scope: .callApp(bundleID: "com.apple.Safari")) == nil)
     }
 
     @Test func everyDescriptionHasItsOwnUUID() {

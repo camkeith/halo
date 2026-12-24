@@ -442,7 +442,7 @@ import SwiftUI
     static func notAllowedToast(_ app: String, open: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
         .init(
             key: noticeKey, title: notAllowedNotice(app),
-            primary: .init("Open Settings", hint: "Shows how to let Halo type in this app.", perform: open))
+            primary: .init("Set Up Typing…", hint: "Shows the typing access options for this Mac.", perform: open))
     }
 
     private static func copyOriginalAction(_ copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast.Action

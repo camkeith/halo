@@ -18,6 +18,20 @@ import Testing
         return rig
     }
 
+    @Test(arguments: [TemplatesSheetMode.manage, .insert, .newNote])
+    func templateSheetHasRoomBeforeTheStoreAnswers(_ mode: TemplatesSheetMode) async throws {
+        let rig = try await rig()
+        defer { rig.close() }
+        rig.controller.presentTemplates(mode)
+        let sheet = try #require(rig.controller.window.contentViewController?.presentedViewControllers?.first)
+        let presenter = try #require(sheet.representedObject as? TemplatesSheetPresenter)
+        defer { presenter.close() }
+        // Do not yield to the reload task before reading the live sheet.
+        let size = try #require(sheet.view.window?.frame.size)
+        #expect(size.width >= 440)
+        #expect(size.height >= 160)
+    }
+
     @Test func newNoteOpensUntitledInTheSelectedFolder() async throws {
         let rig = try await rig()
         defer { rig.close() }

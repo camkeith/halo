@@ -5,6 +5,31 @@ import Testing
 @testable import HaloData
 
 @Suite struct VaultNoteRelationshipExportTests {
+    @Test func emptyRangeKeepsOnlyTheReferencedPictureWhileVisible() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let time = Date()
+        let note = try await store.createNote(title: "Pictures", at: time)
+        for name in ["map.png", "unused.png"] {
+            _ = try await store.addAttachment(
+                noteID: note, name: name, contentType: "image/png", data: Data([1]), taint: .firstParty, at: time)
+        }
+        _ = try await store.commitNote(
+            id: note, title: "Pictures", body: "![[map.png]]", author: .owner, at: time.addingTimeInterval(1))
+        let version = try #require(try await store.noteVersionID(id: note))
+        try await store.write { db in
+            try db.execute(
+                sql: "UPDATE edge_evidence SET span_end = span_start WHERE episode_id = ?", arguments: [version])
+        }
+        #expect(try await store.vaultNoteLinkExportPage().isEmpty)
+        #expect(try await store.vaultNativeAttachmentExportPage(currentOnly: true).map(\.name) == ["map.png"])
+        _ = try await store.trashNote(id: note, at: time.addingTimeInterval(2))
+        #expect(try await store.vaultNativeAttachmentExportPage().isEmpty)
+    }
+
     @Test func exportReadsAnExistingAttachmentAboveTheImportLimit() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

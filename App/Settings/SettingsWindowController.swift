@@ -404,7 +404,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             panes.append(
                 Tab(
                     label: "Meetings", symbol: "video",
-                    view: AnyView(MeetingsHost(live: live, sources: meetings, openPane: sources.openPane))))
+                    view: AnyView(
+                        MeetingsHost(
+                            live: live, sources: meetings, calendarService: sources.calendar?.model.service,
+                            openPane: sources.openPane))))
         }
         panes += [
             Tab(label: "Notes", symbol: "note.text", view: AnyView(NotesHost(sources: sources))),
@@ -599,7 +602,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         switch action {
         case .openInputMonitoring: sources.openPane(.inputMonitoring)
         case .openMicrophone: sources.openPane(.microphone)
-        case .openTyping: sources.openPane(.typing)
+        case .openTyping, .chooseTypingApp: sources.openPane(.typing)
         case .showDiagnostics: sources.showDiagnostics()
         case .allowMicrophone:
             Task { [weak self] in
@@ -776,6 +779,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private struct MeetingsHost: View {
     let live: SettingsLive
     let sources: SettingsWindowController.MeetingsSources
+    let calendarService: CalendarService?
     let openPane: @MainActor (SystemSettingsPane) -> Void
 
     var body: some View {
@@ -786,6 +790,8 @@ private struct MeetingsHost: View {
                 summaryNote: sources.summaryNote()),
             actions: MeetingsSettingsActions(
                 setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
+                setRecognizeCallsFromCalendar: { settings.recognizeCallsFromCalendar = $0 },
+                setCaptureAllAppAudio: { settings.captureAllAppAudio = $0 },
                 setAutoStopSilence: { settings.autoStopSilence = $0 },
                 setConsentReminder: { settings.consentReminder = $0 },
                 setSeparateSpeakers: { settings.separateSpeakers = $0 },
@@ -800,7 +806,15 @@ private struct MeetingsHost: View {
                 },
                 calendar: { action in
                     switch action {
-                    case .openSettings: openPane(.calendars)
+                    case .openSettings:
+                        if let calendarService {
+                            Task {
+                                await calendarService.recoverAccess { openPane(.calendars) }
+                                live.calendar = sources.calendarAccess()
+                            }
+                        } else {
+                            openPane(.calendars)
+                        }
                     case .allow, .turnOn:
                         Task {
                             await sources.requestCalendar()

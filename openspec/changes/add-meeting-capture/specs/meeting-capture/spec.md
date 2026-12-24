@@ -39,12 +39,26 @@ The live Me source SHALL read the microphone only through `CaptureClient.beginTi
 - **WHEN** the hub rebuilds for a device change while a timed reader is open
 - **THEN** the reader stays open and the next chunk has `discontinuity` true
 
-### Requirement: Global process tap excluding Halo
-The Others track SHALL come from `SystemAudioTap`, which taps every process except Halo's own process object (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, `isPrivate`, `muteBehavior = .unmuted`) inside a private, non-stacked aggregate device whose main sub-device is the current default output, with drift compensation on. Its IO block SHALL only copy audio and the IO host time into a preallocated ring, with no lock, allocation, logging or await.
+### Requirement: Process tap scoped to the call app
+By default `SystemAudioTap` SHALL include only Core Audio process objects with the identified call app bundle identifier or an explicit helper identifier for that app. Shared WebKit helpers SHALL require attribution to one app before becoming eligible. If Halo cannot identify a single call app, the meeting SHALL still record the microphone.
 
-#### Scenario: Halo's own sound is excluded
-- **WHEN** `SystemAudioTap.tapDescription(excluding:)` is built for Halo's process object in a test
-- **THEN** the description excludes exactly that object, is private and is unmuted
+#### Scenario: App-specific capture excludes unrelated processes
+- **WHEN** a call app and its helper both have Core Audio process objects, alongside another app
+- **THEN** the default meeting tap includes only the call app and its helper
+
+### Requirement: Explicit all-app capture
+Settings › Meetings SHALL offer Include audio from all apps, off by default even if macOS previously granted Meeting audio. The setting SHALL disclose unrelated app sounds. Once enabled, it SHALL permit new online meetings to capture all apps except Halo.
+
+#### Scenario: Halo's own sound is excluded from an all-app capture
+- **WHEN** the owner has explicitly enabled Include audio from all apps and starts an online meeting
+- **THEN** the tap excludes exactly Halo's process object, is private and is unmuted
+
+### Requirement: Realtime tap processing
+The tap SHALL use a private, non-stacked aggregate device on the current default output, with drift compensation. The tap SHALL be private and unmuted. Its IO block SHALL only copy audio and IO host time into a preallocated ring, with no lock, allocation, logging or await.
+
+#### Scenario: The Core Audio IO block receives audio
+- **WHEN** macOS delivers a cycle to the process tap
+- **THEN** the IO block stages audio and its host time for the drain
 
 ### Requirement: Tap creation in one file
 Only `Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift` SHALL call `AudioHardwareCreateProcessTap` or `AudioHardwareCreateAggregateDevice`, and `make lint` SHALL enforce it with the guard `tapConfinement`.

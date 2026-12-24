@@ -56,11 +56,10 @@ final class SettingsGuidePanel: NSPanel {
         contentView = hosting
     }
 
-    /// Shows the written path for `pane` with "Waiting for macOS", or `lines` in its place (Allow All Apps on
-    /// 27.3). A pane without guide lines shows nothing.
-    func show(pane: SystemSettingsPane, regime: PermissionRegime, lines: [String]? = nil) {
+    /// Shows the written path for the pane. A pane without guide lines shows nothing.
+    func show(pane: SystemSettingsPane, regime: PermissionRegime) {
         let appName = FileManager.default.displayName(atPath: Bundle.main.bundlePath)
-        let lines = lines ?? pane.guideLines(regime: regime, appName: appName)
+        let lines = pane.guideLines(regime: regime, appName: appName)
         guard !lines.isEmpty else { return }
         self.pane = pane
         render(title: Self.title(pane, regime: regime), lines: lines, phase: .waiting)

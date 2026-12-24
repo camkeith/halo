@@ -103,7 +103,7 @@ import Testing
     @Test func typingScopes() {
         let chosen = state { $0.typing = .chosenApps }.statusRows
         #expect(chosen.map(\.text) == ["Halo types only into the apps you chose. In other apps it copies your words."])
-        #expect(chosen.first?.action == .openTyping)
+        #expect(chosen.first?.status == .ready && chosen.first?.action == .chooseTypingApp)
         let clipboard = state { $0.typing = .clipboardOnly }.statusRows
         #expect(clipboard.map(\.text) == ["Typing into apps is off, so Halo copies your words instead."])
         #expect(clipboard.first?.action?.title == "Open System Settings")

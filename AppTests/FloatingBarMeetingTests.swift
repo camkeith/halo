@@ -30,6 +30,17 @@ import Testing
 
     // MARK: Bar meeting mode
 
+    @Test func stackedDisplaysGiveTheSharedEdgeToTheLowerDisplay() {
+        let frame = CGRect(x: -1200, y: 0, width: 1200, height: 800)
+        let lower = FloatingBarPanel.Display(id: 1, frame: frame, usableFrame: frame)
+        let above = frame.offsetBy(dx: 0, dy: frame.height)
+        let upper = FloatingBarPanel.Display(id: 2, frame: above, usableFrame: above)
+        let edge = CGPoint(x: frame.midX, y: frame.maxY)
+        #expect(lower.containsPointer(edge))
+        #expect(!upper.containsPointer(edge))
+        #expect(upper.containsPointer(CGPoint(x: frame.midX, y: frame.maxY + 1)))
+    }
+
     @Test func draggedBarStaysInBoundsThroughPauseAndTimerUpdates() {
         let panel = FloatingBarPanel(level: { -24 }, pause: {}, hide: {}, open: {})
         defer { panel.close() }

@@ -25,7 +25,7 @@ public struct CallActivity: Sendable, Equatable {
 /// calendar event with a meeting link is in progress. The app id and name are never logged (D21).
 public struct CallCandidate: Sendable, Equatable {
     public var pid: pid_t
-    /// The app's bundle id, with a helper mapped to its app by prefix (`com.apple.WebKit.GPU` is Safari's).
+    /// The app's bundle ID, with known helper IDs mapped to their owning app. Nil for shared WebKit processes.
     public var appID: String?
     /// The name the offer shows: "Zoom is using your mic."
     public var name: String
@@ -54,7 +54,7 @@ public actor CallDetector {
     /// How long a process runs input before it is a candidate.
     public static let candidateSeconds = 5.0
 
-    /// The known meeting apps and browsers; a bundle id matches an entry exactly or as `<entry>.` prefix (helpers).
+    /// Known meeting apps and browsers, including separate release channels.
     static let knownApps: [(id: String, name: String)] = [
         ("us.zoom.xos", "Zoom"),
         ("com.microsoft.teams2", "Microsoft Teams"),
@@ -64,18 +64,45 @@ public actor CallDetector {
         ("com.apple.FaceTime", "FaceTime"),
         ("com.hnc.Discord", "Discord"),
         ("com.google.Chrome", "Google Chrome"),
+        ("com.google.Chrome.canary", "Google Chrome Canary"),
         ("com.apple.Safari", "Safari"),
-        ("com.apple.WebKit", "Safari"),
         ("com.microsoft.edgemac", "Microsoft Edge"),
         ("org.mozilla.firefox", "Firefox"),
         ("company.thebrowser.Browser", "Arc"),
     ]
 
-    /// The known app a bundle id belongs to, mapping helpers by prefix.
-    public static func knownApp(for bundleID: String?) -> (id: String, name: String)? {
+    /// Only exact IDs can establish a capture scope. A shared WebKit process can identify an offer, but cannot
+    /// establish which app owns its audio.
+    public static func knownApp(for bundleID: String?) -> (id: String?, name: String)? {
         guard let bundleID else { return nil }
-        return knownApps.first { bundleID == $0.id || bundleID.hasPrefix($0.id + ".") }
+        if sharedWebKitProcess(bundleID) { return (nil, "Safari") }
+        let appID = helperOwners[bundleID] ?? bundleID
+        guard let known = knownApps.first(where: { $0.id == appID }) else { return nil }
+        return (known.id, known.name)
     }
+
+    static func sharedWebKitProcess(_ bundleID: String) -> Bool {
+        bundleID == "com.apple.WebKit" || bundleID.hasPrefix("com.apple.WebKit.")
+    }
+
+    private static let helperOwners: [String: String] = {
+        let chromiumApps = [
+            "com.google.Chrome", "com.google.Chrome.canary", "com.microsoft.edgemac",
+            "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "com.hnc.Discord", "company.thebrowser.Browser",
+        ]
+        let chromiumHelpers = ["helper", "helper.gpu", "helper.plugin", "helper.renderer"]
+        var owners: [String: String] = [:]
+        for app in chromiumApps {
+            for helper in chromiumHelpers { owners["\(app).\(helper)"] = app }
+        }
+        for helper in [
+            "us.zoom.ZoomMeeting", "us.zoom.ZoomHybridConf", "us.zoom.ZoomCefHelper",
+            "us.zoom.ZoomCefHelper.gpu", "us.zoom.ZoomCefHelper.plugin", "us.zoom.ZoomCefHelper.renderer",
+        ] {
+            owners[helper] = "us.zoom.xos"
+        }
+        return owners
+    }()
 
     private enum CalendarCheck {
         case pending(UUID)

@@ -1,5 +1,7 @@
-import HaloPlatform
+import Foundation
 import Testing
+
+@testable import HaloPlatform
 
 struct SystemSettingsPaneTests {
     private let end = "If Settings shows another page, close any open sheet."
@@ -40,8 +42,8 @@ struct SystemSettingsPaneTests {
     @Test func typingLinesOn27Point3() {
         #expect(
             SystemSettingsPane.typing.guideLines(regime: .protectionOverride, appName: "Halo") == [
-                "Click + below the list", "Choose Halo under Recently Requested or in Applications",
-                "Choose the option that lets Halo control all apps", "Click Allow and enter your password", end,
+                "Privacy & Security › System & App Protection Override", "Select Halo or click + to add it",
+                "Use Choose Apps and select only the app you want. If unavailable, cancel and paste with ⌘V.", end,
             ])
     }
 
@@ -60,13 +62,38 @@ struct SystemSettingsPaneTests {
             ])
     }
 
-    @Test func allAppsLines() {
-        #expect(
-            SystemSettingsPane.allAppsGuideLines(appName: "Halo") == [
-                "Click (i) next to Halo, then choose the option that lets it control all apps.",
-                "If you don't see it, remove Halo with − and add it again with +.", end,
-            ])
-    }
+    #if !HALO_APP_STORE
+        @MainActor @Test func scopedTypingPromptsOnlyForTheChosenBundle() {
+            var prompts: [[String: Any]] = []
+            let result = PermissionRequests.requestScopedTyping(
+                key: "target", all: "all.apps", ownID: "com.example.Halo",
+                chooseApp: { "com.apple.TextEdit" }, prompt: { prompts.append($0) })
+            #expect(result == .prompted)
+            #expect(prompts.count == 1)
+            #expect(prompts.first?["target"] as? String == "com.apple.TextEdit")
+            #expect(prompts.first?["AXTrustedCheckOptionPrompt"] as? Bool == true)
+            #expect(prompts.first?.count == 2)
+        }
+
+        @MainActor @Test(arguments: [nil, "", "*", "ALL.Apps", "com.example.Halo", "com.example.*", "a..b"])
+        func invalidOrCancelledSelectionNeverPrompts(_ selected: String?) {
+            let response = PermissionRequests.requestScopedTyping(
+                key: "target", all: "all.apps", ownID: "com.example.halo", chooseApp: { selected },
+                prompt: { _ in Issue.record("Unexpected typing request") })
+            #expect(response == .cancelled)
+        }
+
+        @MainActor @Test func missingTargetOptionNeverOpensThePickerOrPrompts() {
+            let result = PermissionRequests.requestScopedTyping(
+                key: nil, all: "all",
+                chooseApp: {
+                    Issue.record("Unexpected picker")
+                    return nil
+                },
+                prompt: { _ in Issue.record("Unexpected typing request") })
+            #expect(result == .settings)
+        }
+    #endif
 
     @Test func meetingPaneURLs() {
         let security = "x-apple.systempreferences:com.apple.preference.security"

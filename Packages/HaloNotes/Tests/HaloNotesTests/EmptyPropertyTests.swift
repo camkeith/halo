@@ -6,6 +6,7 @@ import Testing
 @Suite struct EmptyPropertyTests {
     @Test(arguments: [
         ("description: \"\"", PropertyType.text), ("description: ''", .text), ("aliasOf: [\"\"]", .list),
+        ("see:\n  - \n  - \"[[Plan]]\"", .list),
         ("see:\n  - \"\"", .list), ("see:\n  - \"\"\n  - \"[[Plan]]\"", .list), ("see: \"[[Plan]]\"", .link),
     ])
     func anEmptyValueHasAType(property: String, type: PropertyType) {

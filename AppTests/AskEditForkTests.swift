@@ -7,6 +7,112 @@ import Testing
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct AskEditForkTests {
+    @Test func attachAsFileStagesMaterialUntilExplicitSend() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let text = "Read " + String(repeating: "these café notes. ", count: 30) + "\r\n"
+        let marks = [AskInputSpan(0..<5, .typed), AskInputSpan(5..<text.utf16.count, .outside)]
+        let kept = AskDraftAttachment(data: Data("Existing notes".utf8), kind: "text")
+        let ref = AskAttachmentRef(blobHash: kept.hash, name: "Notes.txt", ownWriting: true)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, origins: marks, sentAt: .now,
+            lookIn: .init(shipped: [.dictations]), attachments: [ref])
+        let chat = try await store.createConversation(firstVersion: version, attachments: [kept], at: .now)
+        let runner = AskRunner(store: store, service: NoGeneration(), tier: .essentials)
+        try await runner.enqueue(
+            chatID: chat, versionID: version.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 1_250))
+        await runner.waitForReply(in: chat)
+        let session = AskSession(store: store, runner: runner)
+        session.draft = "Separate draft"
+        session.draftOrigins = [AskInputSpan(0..<8, .typed)]
+        let separate = try #require(session.attachPastedText("Separate file"))
+        let watch = Task { await session.watchChat(chat) }
+        defer { watch.cancel() }
+        try await waitUntil { session.transcript != nil }
+        let transcript = try #require(session.transcript)
+        let failed = try #require(transcript.thread.selectedPath().first)
+        let details = transcript.replies[failed.id]
+        let quick = AskViewInputs.replyResult(
+            failed.reply, details: details, canRetry: false, canRetryFailedReply: true)
+        #expect(quick.notice?.message.contains("Open in Halo") == true && quick.notice?.recovery == nil)
+        #expect(AskViewInputs.replyResult(failed.reply, details: details, canRetry: false).notice?.recovery == nil)
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        func recoveryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap(\.menu).first { $0.item(withTitle: "Attach as File") != nil }
+        }
+        try await waitUntil { recoveryMenu() != nil }
+        let menu = try #require(recoveryMenu())
+        #expect(menu.item(withTitle: "Retry") == nil)
+        let attach = try #require(menu.item(withTitle: "Attach as File"))
+        let action = try #require(attach.action)
+        #expect(NSApp.sendAction(action, to: attach.target, from: attach))
+        let edit = try #require(session.edit)
+        let file = try #require(edit.addedFiles.first?.file)
+        #expect(edit.text.isEmpty && edit.origins.isEmpty && edit.lookIn == failed.lookIn)
+        #expect(edit.cards == [0] && edit.attachmentCount == 2)
+        #expect(file.draft.kind == "pasted" && !file.reference.ownWriting)
+        session.cancelEdit(edit.id)
+        #expect(try await store.blob(hash: file.draft.hash) == nil)
+        #expect(try await store.conversation(id: chat)?.turns.first?.versions == [failed])
+
+        session.attachMessageAsFile(failed, in: "another chat")
+        #expect(session.edit == nil)
+        session.attachMessageAsFile(failed, in: chat)
+        let next = try #require(session.edit)
+        session.changeEdit(next.id) { $0.text = "Summarize these notes" }
+        session.attachMessageAsFile(failed, in: chat)
+        #expect(session.edit?.id == next.id)
+        await session.sendEdit(next.id)
+        try await waitUntil { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let saved = try #require(try await store.conversation(id: chat))
+        let fork = try #require(saved.selectedPath().first)
+        #expect(saved.version(id: version.id) == failed && failed.origins == marks)
+        #expect(fork.text == "Summarize these notes" && fork.lookIn == failed.lookIn)
+        #expect(fork.attachments == [ref, file.reference])
+        #expect(try await store.blobData(hash: file.draft.hash) == Data(text.utf8))
+        #expect(session.draft == "Separate draft" && session.draftOrigins == [AskInputSpan(0..<8, .typed)])
+        #expect(session.draftFiles.map(\.id) == [separate.id])
+        session.attachMessageAsFile(failed, in: chat)
+        #expect(session.edit == nil)
+    }
+
+    @Test func attachAsFileRequiresSpaceForAnotherCard() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let file = AskDraftAttachment(data: Data("Existing notes".utf8), kind: "text")
+        let refs = (0..<AskAttachmentLimits.perMessage).map { AskAttachmentRef(blobHash: file.hash, name: "\($0).txt") }
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Long question", sentAt: .now,
+            lookIn: .init(shipped: [.dictations]), attachments: refs)
+        let chat = try await store.createConversation(firstVersion: version, attachments: [file], at: .now)
+        let id = try await store.beginReply(versionID: version.id, at: .now)
+        try await store.finishReply(
+            id: id, state: .failed, text: "", modelID: nil, durationMs: 1, sources: [],
+            failure: AskLogLine.FailureReason.tooLong.rawValue, at: .now)
+        let runner = AskRunner(store: store, service: NoGeneration(), tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chat) }
+        defer { watch.cancel() }
+        try await waitUntil { session.transcript != nil }
+        let failed = try #require(session.transcript?.thread.selectedPath().first)
+        #expect(!session.canAttachMessageAsFile(failed, in: chat))
+        session.attachMessageAsFile(failed, in: chat)
+        #expect(session.edit == nil)
+    }
+
     @Test func editRemovesOneCardAndPreviousVersionRestoresBothCardsAndOriginalAnswer() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

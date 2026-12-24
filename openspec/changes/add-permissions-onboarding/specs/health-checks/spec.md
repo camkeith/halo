@@ -76,8 +76,12 @@ After onboarding is complete, "Halo Needs Attention" SHALL lead the status item 
 The Help menu item "Halo Diagnostics" and the status item item "Diagnostics…" SHALL open a Diagnostics window whose single scroll view paints `ground` under the safe areas and lists every check with its state, a one-line consequence when it is not ready, and at most one fix. It SHALL refresh live while visible and show the time of the last check in Martian Mono.
 
 #### Scenario: Fix from Diagnostics
-- **WHEN** the typing row is "Clipboard only" and the user presses Open System Settings
+- **WHEN** the typing row is "Clipboard only" on a system before 27.3 and the user presses Open System Settings
 - **THEN** the typing pane opens with the Settings guide, and the row changes within 0.5 seconds of the grant
+
+#### Scenario: Chosen apps in Diagnostics
+- **WHEN** the direct edition has a chosen-apps grant on macOS 27.3 or later
+- **THEN** Diagnostics reports "Chosen apps only" as ready and offers a picker to add another app
 
 #### Scenario: Rows taller than the window
 - **WHEN** the rows do not fit the window at rest

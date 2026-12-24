@@ -70,7 +70,9 @@ private struct Parser {
         }
         let masked = NSMutableString(string: text)
         for removal in removals.reversed() where removal.length > 0 {
-            masked.deleteCharacters(in: removal)
+            // Keep a blank between a lone CR and the next line's LF so they cannot become one CRLF.
+            let inFrontMatter = removal.location < (frontMatter?.range.end ?? 0)
+            masked.replaceCharacters(in: removal, with: inFrontMatter ? " " : "")
         }
         self.units = units
         self.lines = lines

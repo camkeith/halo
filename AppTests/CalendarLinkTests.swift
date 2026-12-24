@@ -12,6 +12,8 @@ import Testing
     /// Events in memory with EventKit's overlap rule, a query counter and an access request counter.
     @MainActor final class FakeCalendar: CalendarSource {
         var hasFullAccess: Bool
+        var hasWriteOnlyAccess = false
+        var grantsFullAccess = false
         var events: [CalendarEvent]
         private(set) var queries = 0
         private(set) var requests = 0
@@ -23,6 +25,10 @@ import Testing
 
         func requestFullAccess() async -> Bool {
             requests += 1
+            if grantsFullAccess {
+                hasFullAccess = true
+                hasWriteOnlyAccess = false
+            }
             return hasFullAccess
         }
 
@@ -107,14 +113,14 @@ import Testing
         let later = Self.event("Planning", start: 15 * 60, notes: "Join at https://teams.microsoft.com/l/meetup")
         let link = CalendarLink(source: FakeCalendar(events: [allDay, later]), now: { Self.now })
         #expect(link.linkAtStart() == nil)
-        #expect(link.linkedEventInProgress() == false)
+        #expect(link.linkedEventInProgress(whenCalendarDetectionEnabled: true) == false)
     }
 
     @Test func anEventStartingWithinTenMinutesLinks() {
         let soon = Self.event("Standup", start: 9 * 60, url: URL(string: "https://zoom.us/j/123"))
         let link = CalendarLink(source: FakeCalendar(events: [soon]), now: { Self.now })
         #expect(link.linkAtStart()?.title == "Standup")
-        #expect(link.linkedEventInProgress())
+        #expect(link.linkedEventInProgress(whenCalendarDetectionEnabled: true))
     }
 
     @Test func anEndedEventDoesNotLink() {
@@ -132,7 +138,7 @@ import Testing
     @Test func anEventWithoutALinkIsNotACallForTheDetector() {
         let link = CalendarLink(source: FakeCalendar(events: [Self.event("Lunch", start: -60)]), now: { Self.now })
         #expect(link.linkAtStart()?.title == "Lunch")
-        #expect(link.linkedEventInProgress() == false)
+        #expect(link.linkedEventInProgress(whenCalendarDetectionEnabled: true) == false)
     }
 
     @Test func noAccess() {
@@ -140,9 +146,22 @@ import Testing
             access: false, events: [Self.event("Weekly sync", start: -60, url: URL(string: "https://zoom.us/j/1"))])
         let link = CalendarLink(source: calendar, now: { Self.now })
         #expect(link.linkAtStart() == nil)
-        #expect(link.linkedEventInProgress() == false)
+        #expect(link.linkedEventInProgress(whenCalendarDetectionEnabled: true) == false)
         #expect(calendar.queries == 0)
         #expect(calendar.requests == 0)
+    }
+
+    @Test func disablingCalendarDetectionPreservesManualLinks() {
+        let calendar = FakeCalendar(events: [
+            Self.event("Weekly sync", start: -60, url: URL(string: "https://zoom.us/j/1"))
+        ])
+        let link = CalendarLink(source: calendar, now: { Self.now })
+        #expect(!link.linkedEventInProgress(whenCalendarDetectionEnabled: false))
+        #expect(calendar.queries == 0)
+        #expect(link.linkAtStart()?.title == "Weekly sync")
+        #expect(calendar.queries == 1)
+        #expect(link.linkedEventInProgress(whenCalendarDetectionEnabled: true))
+        #expect(calendar.queries == 2)
     }
 
     @Test func noReadWhileIdle() async {
@@ -157,7 +176,8 @@ import Testing
         let time = Mutex(0.0)
         let detector = CallDetector(
             source: processes, ownPID: 1, headphones: { false },
-            linkedEventInProgress: { await link.linkedEventInProgress() }, appName: { _ in "App" },
+            linkedEventInProgress: { await link.linkedEventInProgress(whenCalendarDetectionEnabled: true) },
+            appName: { _ in "App" },
             now: { time.withLock { $0 } }, wait: { _ in try? await Task.sleep(for: .seconds(86_400)) })
         for second in stride(from: 0.0, through: 600, by: 15) {
             time.withLock { $0 = second }

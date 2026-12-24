@@ -1746,7 +1746,7 @@ struct CalendarEventPopoverView: View {
             CalendarDetailActionButton(title: "Open System Settings", help: help, isPrimary: true) {
                 Task { @MainActor in
                     guard model.service.access != .fullAccess, presentsAccessLoss else { return }
-                    await router.perform(action)
+                    await model.service.recoverAccess { await router.perform(action) }
                 }
             }
             .fixedSize()

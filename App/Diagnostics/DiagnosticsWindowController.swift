@@ -49,6 +49,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private var copiedTask: Task<Void, Never>?
     /// Typing and hotkey panes opened from a fix; checked again after Halo comes back (D5 "Known caches").
     private var openedPanes: Set<SystemSettingsPane> = []
+    private var staleTask: Task<Void, Never>?
     private var activationObserver: (any NSObjectProtocol)?
 
     /// How long a check may stay off after Halo comes back before Quit and Reopen is offered (D5 `staleDelay`).
@@ -77,12 +78,17 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         speechTask?.cancel()
         copiedTask?.cancel()
+        staleTask?.cancel()
     }
 
     func show() {
         let window = window ?? makeLiveWindow()
         monitor.refresh()
-        if liveToken == nil { liveToken = monitor.beginLive() }
+        if liveToken == nil {
+            let token = monitor.beginLive()
+            liveToken = token
+            watchPermissionRepairs(token)
+        }
         refreshSpeech()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -92,6 +98,9 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         guide?.close()
         liveToken?.end()
         liveToken = nil
+        staleTask?.cancel()
+        openedPanes.removeAll()
+        live.stale.removeAll()
         speechTask?.cancel()
         speechTask = nil
     }
@@ -138,11 +147,12 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
                 self?.monitor.refresh()
             }
         case .open(let pane):
+            guard pane.requestAndOpen() else { return }
             if pane == .typing || pane == .inputMonitoring { openedPanes.insert(pane) }
             let guide = guide ?? SettingsGuidePanel(anchorWindow: window)
             self.guide = guide
-            guide.show(pane: pane, regime: monitor.report.regime)
-            pane.requestAndOpen()
+            let report = monitor.report
+            guide.show(pane: pane, regime: report.regime)
             watchGrant(pane)
         case .quitAndReopen:
             Relaunch.quitAndReopen()
@@ -156,7 +166,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     /// Marks the guide Allowed when the check for its pane turns on; the window keeps the monitor polling.
     private func watchGrant(_ pane: SystemSettingsPane) {
         guard let guide, guide.pane == pane else { return }
-        if Self.isGranted(pane, monitor.report) {
+        let report = monitor.report
+        if Self.isGranted(pane, report) {
             guide.markAllowed()
             return
         }
@@ -167,7 +178,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private static func isGranted(_ pane: SystemSettingsPane, _ report: HealthReport) -> Bool {
+    static func isGranted(_ pane: SystemSettingsPane, _ report: HealthReport) -> Bool {
         switch pane {
         case .microphone: report.microphone == .granted
         case .typing: report.scope != .notGranted
@@ -202,17 +213,32 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     /// Copy Report's confirmation is showing (tests read it).
     var reportCopied: Bool { live.copied }
 
+    private func watchPermissionRepairs(_ token: HealthMonitor.LiveToken) {
+        guard liveToken === token else { return }
+        let report = monitor.report
+        openedPanes = openedPanes.filter { DiagnosticsInputs.needsRelaunchCheck($0, report) }
+        live.stale = live.stale.intersection(openedPanes)
+        withObservationTracking {
+            _ = monitor.report
+        } onChange: { [weak self, weak token] in
+            Task { @MainActor in
+                if let token { self?.watchPermissionRepairs(token) }
+            }
+        }
+    }
+
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
     private func checkStaleAfterReturn() {
         let panes = openedPanes.subtracting(live.stale)
         guard !panes.isEmpty else { return }
-        Task { [weak self] in
+        staleTask?.cancel()
+        staleTask = Task { [weak self] in
             try? await Task.sleep(for: Self.staleDelay)
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             monitor.refresh()
             let report = monitor.report
-            for pane in panes {
-                if !Self.isGranted(pane, report) { live.stale.insert(pane) }
+            for pane in panes.intersection(openedPanes) where DiagnosticsInputs.needsRelaunchCheck(pane, report) {
+                live.stale.insert(pane)
             }
         }
     }

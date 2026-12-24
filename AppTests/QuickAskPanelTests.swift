@@ -632,8 +632,13 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
+        var duringChoice: () -> Void = {}
         let session = AskSession(
-            store: store, runner: AskRunner(store: store, service: SearchOnlyService(), tier: .essentials))
+            store: store, runner: AskRunner(store: store, service: SearchOnlyService(), tier: .essentials),
+            chooseFiles: { _ in
+                duringChoice()
+                return []
+            })
         let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
         await library.storeOpened()
         library.state.select(.section(.ask))
@@ -643,6 +648,7 @@ import Testing
             ? QuickAskController(
                 session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
                 dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        panel?.monitorsOutsideClicks = false
         panel?.summon()
         let window = try #require(panel?.panel as NSWindow? ?? main?.window)
         window.setFrameAutosaveName("")
@@ -668,18 +674,31 @@ import Testing
         #expect(composer.string == short)
         #expect(session.draftFiles.isEmpty)
         #expect(window.attachedSheet == nil)
+        duringChoice = { composer.paste(nil) }
+        board.clearContents()
+        try #require(board.setString(long, forType: .string))
+        await session.attachFiles(in: window)
+        duringChoice = {}
+        #expect(session.pasteRetryNotice?.contains("Paste again") == true)
+        #expect(composer.string == short)
+        #expect(session.draftFiles.isEmpty)
+        #expect(window.attachedSheet == nil)
         try paste(long)
+        #expect(session.pasteRetryNotice == nil)
         try #require(composer.string == short, "Long paste must leave the mounted field unchanged")
         let originalCard = try #require(session.draftFiles.first)
         let originalHash = originalCard.file.reference.blobHash
         #expect(originalCard.file.reference.name == "Pasted text")
-        try await wait(in: window) { window.attachedSheet != nil }
+        try await wait(in: window) { window.attachedSheet?.isVisible == true }
         let sheet = try #require(window.attachedSheet)
-        let sheetRoot = try #require(sheet.contentView)
         func editor() -> NSTextView? {
-            allViews(in: sheetRoot).compactMap { $0 as? NSTextView }.first { $0.isEditable }
+            guard let root = sheet.contentView else { return nil }
+            return allViews(in: root).compactMap { $0 as? NSTextView }.first {
+                $0.isEditable && !$0.isHiddenOrHasHiddenAncestor && $0.window === sheet
+            }
         }
         try await wait(in: sheet) { editor()?.string == long }
+        let sheetRoot = try #require(sheet.contentView)
         let textView = try #require(editor())
         func replaceEditorText(_ text: String) {
             textView.insertText(text, replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
@@ -735,18 +754,35 @@ import Testing
         let file = fixture.support.appending(path: "plan.txt")
         try Data("Synthetic plan".utf8).write(to: file)
         let runner = AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials)
-        let session = AskSession(store: fixture.store, runner: runner, chooseFiles: { _ in [file] })
+        var duringChoice: () -> Void = {}
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            chooseFiles: { _ in
+                duringChoice()
+                return [file]
+            })
         let mainSession = AskSession(store: fixture.store, runner: runner)
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.home))
+        library.state.lens.query = "Another view's search"
+        let main = MainWindowController(model: library, ask: mainSession)
+        main.window.setFrameAutosaveName("")
+        defer { main.window.close() }
         var presented = 0
         var handedOff: String?
         let controller = QuickAskController(
             session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
             dictationKey: { "Fn" }, present: { _ in presented += 1 },
             openInHalo: { chatID, draft in
-                guard mainSession.adoptDraft(draft) else { return false }
+                guard AskOwnerView.acceptQuickAsk(chatID, draft: draft, session: mainSession, library: library) else {
+                    return false
+                }
                 handedOff = chatID
                 return true
             })
+        controller.monitorsOutsideClicks = false
         let panel = controller.panel
         defer { controller.hide() }
         controller.summon()
@@ -781,6 +817,7 @@ import Testing
         #expect(panel.frame.maxY <= 968)
         #expect(try await field(in: panel) === first)
         first.insertText("Keep this draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        duringChoice = { [weak session] in _ = session?.attachPastedText("Paste during file selection") }
         await session.attachFiles(in: panel)
         session.updateScope("chats")
         // Meetings ships too (add-ask D26): leave it out so the scope is the two-kind one this test reads.
@@ -793,16 +830,29 @@ import Testing
         #expect(handedOff == nil)
         #expect(mainSession.draft == "Independent draft")
         #expect(session.draftFiles.map(\.id) == [draftCard])
+        #expect(session.pasteRetryNotice != nil)
         mainSession.draft = ""
-        #expect(panel.performKeyEquivalent(with: key("j", code: 38, flags: .command, in: panel)))
+        let panelContent = try #require(panel.contentView)
+        func handoffButton() -> NSButton? {
+            allViews(in: panelContent).compactMap { $0 as? NSButton }.first { $0.toolTip == "Open in Halo (⌘J)" }
+        }
+        try await wait(in: panel) { handoffButton()?.isEnabled == true }
+        try #require(handoffButton()).performClick(nil)
         #expect(handedOff == chat.id)
         #expect(!controller.isPresented)
+        #expect(library.state.destination == .section(.ask))
+        #expect(library.state.path == [.item(.chat, chat.id)])
+        #expect(library.state.lens.query.isEmpty)
+        try await wait(in: main.window) { mainSession.transcript?.thread.id == chat.id }
+        let mainComposer = try await field(in: main.window)
+        #expect(mainComposer.string == "Keep this draft")
         #expect(mainSession.draft == "Keep this draft")
         #expect(mainSession.draftFiles.map(\.id) == [draftCard])
         #expect(mainSession.scope.kinds == [.notes, .dictations])
         controller.summon()
         try await wait(in: panel) { first.string.isEmpty && session.transcript == nil }
         #expect(session.draftFiles.isEmpty)
+        #expect(session.pasteRetryNotice == nil)
         #expect(panel.frame.minY == bottom)
     }
 

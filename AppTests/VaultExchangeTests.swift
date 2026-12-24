@@ -241,9 +241,9 @@ import Testing
                 .obsidian(includeHistory: true), from: store, into: selected, protecting: [library], at: Date(),
                 reportLinksLeft: { count in linksLeft.withLock { $0 = count } }, waitForWork: {}, waitForHistory: {})
             let exported = try String(contentsOf: vault.appending(path: "Here/Page.md"), encoding: .utf8)
-            #expect(exported.hasSuffix(imported.replacing("(Small.md)", with: "(../Else/Small)")))
+            #expect(exported.hasSuffix(page))
             let own = try String(contentsOf: vault.appending(path: "Own.md"), encoding: .utf8)
-            #expect(own.hasSuffix("- a\n    [b](Else/Small) [b][r]\n\n[r]: Small.md\n"))
+            #expect(own.hasSuffix("- a\n    [b](Else/Small.md) [b][r]\n\n[r]: Small.md\n"))
             #expect(linksLeft.withLock { $0 } == 1)
 
             let bundle = try await VaultExchange.export(
@@ -288,7 +288,7 @@ import Testing
                 reportLinksLeft: { count in linksLeft.withLock { $0 = count } }, waitForWork: {}, waitForHistory: {})
             let history = vault.appending(path: "History.git")
             for (path, text) in [
-                ("Here/Page.md", "- a\n    [b](../Else/Small) [[Nowhere]] [gone](Gone.md)\n"),
+                ("Here/Page.md", page),
                 ("Own.md", body.replacing("[[Small]]", with: "[[Else/Small]]")),
             ] {
                 let bytes = try Data(contentsOf: vault.appending(path: path))
@@ -335,7 +335,7 @@ import Testing
                 id: id, title: "Days", body: body + "end\n", author: .owner, at: time.addingTimeInterval(5))
             vault = try await export()
             let new = try String(contentsOf: vault.appending(path: "Days.md"), encoding: .utf8)
-            #expect(new.hasSuffix(body.replacing(".md)", with: ")") + "end\n"))
+            #expect(new.hasSuffix(body + "end\n"))
             #expect(linksLeft.withLock { $0 } == 0)
             let history = vault.appending(path: "History.git")
             let commits = String(

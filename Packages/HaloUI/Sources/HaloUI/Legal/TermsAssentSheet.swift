@@ -53,6 +53,7 @@ public struct TermsAssentSheet: View {
         }
         .padding(HaloTokens.Spacing.xl2)
         .frame(width: Self.width, alignment: .leading)
+        .frame(minHeight: 200)
         .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all)
         .interactiveDismissDisabled(true)
     }

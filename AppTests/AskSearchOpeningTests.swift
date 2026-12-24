@@ -121,7 +121,12 @@ import Testing
         let afterCopy = board.changeCount
 
         // Opening this same chat normally clears the reveal before the replacement watch can run.
-        model.state.open(.item(.chat, thread.id))
+        func composerIsVisible() -> Bool {
+            allViews(in: content).contains { $0 is AskComposerTextView && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        try await waitUntil { AskSectionTests.button("Open Current Chat", in: content) != nil && !composerIsVisible() }
+        let openCurrent = try #require(AskSectionTests.button("Open Current Chat", in: content))
+        try #require(openCurrent.accessibilityPerformPress())
         try #require(model.state.askSearchVersionID == nil && session.transcript?.requestedRevealID == older.id)
         #expect(session.transcript(in: thread.id, revealing: model.state.askSearchVersionID) == nil)
         #expect(!session.copyReply(historical, in: thread.id, revealing: model.state.askSearchVersionID))
@@ -131,12 +136,17 @@ import Testing
             content.layoutSubtreeIfNeeded()
             return session.transcript(in: thread.id)?.thread.selectedPath().first?.id == current.id
                 && moreButton() == nil
+                && composerIsVisible()
         }
-        controller.perform(.back)
-        controller.perform(.back)
+        #expect(model.state.path == [.item(.chat, thread.id)])
+        let chrome = try #require(content.superview)
+        try await waitUntil { AskSectionTests.button("Back", in: chrome) != nil }
+        let back = try #require(AskSectionTests.button("Back", in: chrome))
+        try #require(back.accessibilityPerformPress())
         #expect(model.state.path.isEmpty)
         #expect(model.state.showsSearchResults)
         #expect(model.state.askSearchVersionID == nil)
+        try await waitUntil { collectionTable(in: window)?.numberOfRows == 2 }
         model.state.select(.section(.home))
         try await openOnlyResult(kind: .dictation, id: dictation, query: "\"summer review\"")
         try await waitUntil { model.state.path.last == .item(.dictation, dictation) }

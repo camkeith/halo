@@ -13,6 +13,7 @@ struct OnboardingInputs: Equatable {
     var appName = "Halo"
     /// The system Microphone alert is up.
     var requestingMicrophone = false
+    var typingRequested = false
     /// Halo came back from a pane it opened and the typing or Input Monitoring check still read off `staleDelay`
     /// later (D5 "Known caches").
     var stale = false
@@ -97,7 +98,7 @@ extension OnboardingModel {
             numberedSteps: flow.filter { $0 != .welcome && $0 != .complete },
             skippedSteps: inputs.skipped,
             typingListName: report.regime.typingListName,
-            protectionOverride: report.regime == .protectionOverride,
+            protectionOverride: report.regime == .protectionOverride, typingScope: SettingsInputs.typing(report.scope),
             appName: inputs.appName,
             permission: permission(inputs),
             microphonePhase: noDevice
@@ -207,7 +208,7 @@ extension OnboardingModel {
     private static func permission(_ inputs: OnboardingInputs) -> PermissionPhase {
         let report = inputs.report
         switch inputs.step {
-        case .microphone, .tryIt:
+        case .microphone, .tryIt, .anywhere:
             return microphonePermission(inputs)
         case .typing:
             switch report.scope {
@@ -218,7 +219,7 @@ extension OnboardingModel {
         case .hotkey:
             if report.hotkeyReady { return .granted }
             return inputs.stale ? .stale : .notRequested
-        case .welcome, .shortcuts, .anywhere, .complete:
+        case .welcome, .shortcuts, .complete:
             return .notRequested
         }
     }
@@ -234,7 +235,13 @@ extension OnboardingModel {
     /// Try it asks for the Microphone itself when it is missing, so the step is never dead (D10 "Readiness").
     private static func tryPhase(_ inputs: OnboardingInputs) -> TryPhase {
         let microphone = inputs.report.microphone
-        guard inputs.step == .tryIt, microphone != .granted else { return inputs.tryPhase }
+        guard inputs.step == .tryIt else { return inputs.tryPhase }
+        if microphone == .granted {
+            if inputs.tryPhase == .noInputDevice, inputs.captureFailed, inputs.report.inputDevice != nil {
+                return .inputFailed
+            }
+            return inputs.tryPhase
+        }
         return .microphoneNeeded(denied: microphone == .denied || microphone == .restricted)
     }
 
@@ -256,9 +263,9 @@ extension OnboardingModel {
         switch (inputs.step, permission(inputs)) {
         case (.microphone, .denied), (.tryIt, .denied):
             return SystemSettingsPane.microphone.guideLines(regime: regime, appName: name)
-        case (.typing, .chosenAppsOnly):
-            return SystemSettingsPane.allAppsGuideLines(appName: name)
-        case (.typing, .granted), (.hotkey, .granted):
+        case (.typing, _) where regime == .protectionOverride && (HaloEdition.isAppStore || !inputs.typingRequested):
+            return []
+        case (.typing, .chosenAppsOnly), (.typing, .granted), (.hotkey, .granted):
             return []
         case (.typing, _):
             return SystemSettingsPane.typing.guideLines(regime: regime, appName: name)
@@ -292,7 +299,7 @@ extension OnboardingModel {
             case .notGranted where HaloEdition.isAppStore:
                 CompletionRow(name: "Pasting", value: "Clipboard only", kind: .status(.info))
             case .full: CompletionRow(name: "Typing", value: "Every app", kind: .status(.ready))
-            case .chosenAppsOnly: CompletionRow(name: "Typing", value: "Chosen apps only", kind: .status(.attention))
+            case .chosenAppsOnly: CompletionRow(name: "Typing", value: "Chosen apps only", kind: .status(.ready))
             case .notGranted: CompletionRow(name: "Typing", value: "Clipboard only", kind: .status(typingOff))
             }
         let listenerOff: HealthStatus = inputs.skipped.contains(.hotkey) ? .info : .attention

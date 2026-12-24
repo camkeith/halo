@@ -248,7 +248,7 @@
             case .linkPopover:
                 type("Next: [[Q", in: host)
             case .mentionPopover:
-                type("Ask @Pri", in: host)
+                type("Ask @Jo", in: host)
             case .tagPopover:
                 type("Filed under #pro", in: host)
             case .headingPopover:
@@ -311,6 +311,17 @@
                 host.editor.readingView.scrollToEndOfDocument(nil)
                 try await wait { host.editor.renderer.remoteImages != nil }
                 await host.editor.renderer.remoteImages?.load(0)
+            }
+            switch scene {
+            case .linkPopover, .mentionPopover, .tagPopover, .headingPopover, .blockPopover, .slashMenu:
+                try await wait {
+                    host.editor.sourceView.completion?.isActive == true
+                        && self.window.childWindows?.contains { $0.isVisible && !$0.frame.isEmpty } == true
+                }
+            case .templates, .templateChooser, .insertTemplate, .pdfSheet, .remoteConfirm, .remoteLoadAllConfirm,
+                .schemeConfirm:
+                try await wait { self.window.attachedSheet?.isVisible == true }
+            default: break
             }
         }
 

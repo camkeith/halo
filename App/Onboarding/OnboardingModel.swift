@@ -20,6 +20,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private(set) var step: OnboardingStep
     private var skipped: Set<OnboardingStep>
     private var requestingMicrophone = false
+    private var speechStatusFailed = false
     private var stale = false
     private var microphoneCheck: MicrophoneCheck.Result = .listening
     private var captureHasNoDevice = false
@@ -28,8 +29,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private var level = MicrophoneCapture.floor
     /// The Microphone step's level verdict (onboarding-live-mark D6); nil before one exists.
     private var levelVerdict: LevelVerdict?
-    /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
-    private var consent: Bool
     /// Models the user removed. They read as not downloaded until a download starts them again.
     private var removedModels: Set<ModelSpec.ID> = []
     /// One rate meter per downloading model (D8).
@@ -105,8 +104,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private var granted = false
     /// Halo opened the typing or Input Monitoring pane on this step and has not come back yet (D5).
     @ObservationIgnored private var awaitingReturn = false
-    /// The typing prompt runs once per process (D5).
-    @ObservationIgnored private var typingRequested = false
+    /// On 27.3 the written Settings fallback appears after a target-specific request.
+    private var typingRequested = false
     @ObservationIgnored private var capture: (any OnboardingMicrophoneCapture)?
     @ObservationIgnored private var proofGeneration: UInt64?
     @ObservationIgnored private var check = MicrophoneCheck()
@@ -180,7 +179,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         self.statusInterval = statusInterval
         uptime = clock.stopwatch()
         skipped = progress.skipped
-        consent = progress.downloadConsent
         removedModels = progress.removedModels
         step = .welcome
         step = resolve(progress.step ?? .welcome)
@@ -237,7 +235,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     var inputs: OnboardingInputs {
         OnboardingInputs(
             step: step, report: monitor.report, skipped: skipped, appName: appName,
-            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
+            requestingMicrophone: requestingMicrophone, typingRequested: typingRequested, stale: stale,
+            microphoneCheck: microphoneCheck,
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
@@ -371,7 +370,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let language = exerciseLanguage
         let status = selfTests.speechStatus
         let installed = if case .ready? = installer.readiness[id] { true } else { false }
-        if engine == .appleSpeech, let status, !status.appleLanguages.contains(language) {
+        if speechStatusFailed && (engine == .appleSpeech || installed && check?.isPassed == true) {
+            wait = .serviceUnavailable
+            checked = false
+        } else if engine == .appleSpeech, let status, !status.appleLanguages.contains(language) {
             wait = .languageUnavailable
             checked = false
         } else if case .failed? = status?.engines[engine], engine == .appleSpeech || installed {
@@ -399,7 +401,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             primary: { [weak self] in self?.primary() },
             secondary: { [weak self] in self?.secondary() },
             notNow: { [weak self] in self?.notNow() },
-            keepChosenApps: { [weak self] in self?.advance() },
             quitAndReopen: { [weak self] in self?.effects.quitAndReopen() },
             openKeyboardSettings: { [weak self] in self?.openWithGuide(.keyboard) },
             openSoundSettings: { [weak self] in self?.effects.openPane(.sound) },
@@ -413,7 +414,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             useFallback: { [weak self] in self?.selfTests.useFallback(for: $0) },
             removeModel: { [weak self] in self?.removeModel($0) },
             downloadSpeech: { [weak self] in self?.downloadSpeech() },
-            downloadModels: { [weak self] in self?.downloadModels() },
+            downloadModels: { [weak self] in
+                guard let self, step != .welcome else { return }
+                downloadModels()
+            },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
                 guard let self, let language = DictationLanguage(rawValue: code) else { return }
@@ -494,7 +498,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     func downloadModels(_ selection: [String]? = nil) {
         let ids = selection ?? choice.firstRunOrder
         guard installs.download(ids) else { return }
-        consent = true
         removedModels.subtract(ids)
     }
 
@@ -519,12 +522,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     private func requested(_ id: ModelSpec.ID) -> Bool {
-        installs.hasPendingRequest(id) || (consented(id) && choice.contains(id))
-    }
-
-    /// Consent for `id`, unless the user removed it and has not asked for it again.
-    private func consented(_ id: ModelSpec.ID) -> Bool {
-        consent && !installs.isPaused && !removedModels.contains(id)
+        installs.hasPendingRequest(id) || (choice.contains(id) && installs.willResume(id))
     }
 
     /// Try Again on a ledger row after a store failure: the install again (D8). A failed check has Check Again.
@@ -541,9 +539,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             guard case .waitingForModel(let reason) = state.anywherePhase else { return anywhere.tryAgain() }
             phase = .waitingForModel(reason)
         } else {
-            phase = tryIt.phase
+            phase = state.tryPhase
         }
         switch phase {
+        case .inputFailed: startCapture()
+        case .waitingForModel(.serviceUnavailable): pollSpeechStatus()
         case .waitingForModel(.engineFailed): selfTests.checkAgain(ModelSelfTests.modelID(for: routedEngine))
         case .waitingForModel(.downloadFailed): retryModel(ModelSelfTests.modelID(for: routedEngine))
         default: tryIt.reset()
@@ -622,8 +622,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     private func readStatusAndWait() async -> Bool {
-        await selfTests.readStatus()
+        let answered = await selfTests.readStatus()
         guard !Task.isCancelled, step == .tryIt || step == .anywhere else { return false }
+        speechStatusFailed = !answered
+        if !answered { return tryItConditions.wait != .serviceUnavailable }
         guard let status = selfTests.speechStatus else { return true }
         let engine = routedEngine
         if case .failed = status.engines[engine] { return false }
@@ -670,7 +672,6 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     private func enter(_ next: OnboardingStep) {
         step = next
         stale = false
-        requestingMicrophone = false
         awaitingReturn = false
         microphoneCheck = .listening
         progress.step = next
@@ -739,7 +740,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         let report = monitor.report
         return switch step {
         case .microphone, .tryIt: report.microphone == .granted
-        case .typing: report.scope == .full
+        case .typing: report.scope != .notGranted
         case .hotkey: report.hotkeyReady
         case .welcome, .shortcuts, .anywhere, .complete: false
         }
@@ -890,13 +891,9 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             case .granted: advance()
             }
         case .typing:
-            switch report.scope {
-            case .full:
+            if report.scope != .notGranted || (HaloEdition.isAppStore && report.regime == .protectionOverride) {
                 advance()
-            case .chosenAppsOnly:
-                effects.promptTyping()
-                openWithGuide(.typing, lines: SystemSettingsPane.allAppsGuideLines(appName: appName))
-            case .notGranted:
+            } else {
                 requestTyping()
             }
         case .hotkey:
@@ -934,13 +931,18 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             acceptWelcomeTerms()
             advance()
         case .microphone: advance()
-        case .typing: requestTyping(openPane: true)
+        case .typing:
+            if monitor.report.regime == .protectionOverride && typingRequested {
+                openWithGuide(.typing)
+            } else {
+                requestTyping(openPane: true)
+            }
         case .hotkey: requestInputMonitoring()
         case .anywhere:
-            if case .copied = state.anywherePhase {
-                requestTyping(openPane: true)
-            } else {
-                practiceNote.create()
+            switch state.anywherePhase {
+            case .copied, .message(.appNotAllowed): requestTyping(openPane: true)
+            case .ready: practiceNote.create()
+            default: advance()
             }
         case .tryIt, .shortcuts, .complete: break
         }
@@ -961,6 +963,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     private func requestMicrophone() {
+        guard !requestingMicrophone else { return }
         requestingMicrophone = true
         Task { [weak self, effects] in
             _ = await effects.requestMicrophone()
@@ -969,29 +972,36 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
     }
 
-    /// Before 27.3 the first press shows the system prompt (which offers its own Open System Settings) with the
-    /// guide, and later presses open the pane. On 27.3 the request calls run once (they may list Halo under
-    /// "Recently Requested"), then every press opens the pane with the guide.
+    /// A native targeted prompt is asynchronous. Let it finish without bringing Settings to the front.
     private func requestTyping(openPane: Bool = false) {
         let regime = monitor.report.regime
-        let firstRequest = !typingRequested && monitor.report.scope == .notGranted
-        if firstRequest {
+        if regime == .protectionOverride {
+            guard !HaloEdition.isAppStore, monitor.report.scope != .full else { return }
+            switch effects.promptTyping() {
+            case .cancelled: return
+            case .prompted: typingRequested = true
+            case .settings:
+                typingRequested = true
+                openWithGuide(.typing)
+            }
+            return
+        }
+        if !typingRequested && monitor.report.scope == .notGranted {
             typingRequested = true
-            if regime == .protectionOverride { effects.requestPostEvent() }
-            effects.promptTyping()
+            _ = effects.promptTyping()
+            if !openPane {
+                guide.show(.typing, regime)
+                awaitingReturn = true
+                return
+            }
         }
-        if firstRequest && regime != .protectionOverride && !openPane {
-            guide.show(.typing, regime, nil)
-            awaitingReturn = true
-        } else {
-            openWithGuide(.typing)
-        }
+        openWithGuide(.typing)
     }
 
-    private func openWithGuide(_ pane: SystemSettingsPane, lines: [String]? = nil) {
+    private func openWithGuide(_ pane: SystemSettingsPane) {
         // The pane's guide takes the panel's place, so the Any app mode shows again only after a change.
         anywherePanel = nil
-        guide.show(pane, monitor.report.regime, lines)
+        guide.show(pane, monitor.report.regime)
         effects.openPane(pane)
         if pane == .typing || pane == .inputMonitoring { awaitingReturn = true }
     }
@@ -1171,8 +1181,17 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     // MARK: Microphone proof (D10)
 
+    /// A resumed step can already have microphone permission when the launch sheet asks for agreement.
+    func termsAcceptanceChanged() {
+        guard visible, step == .microphone || step == .tryIt else { return }
+        monitor.refresh()
+        reportChanged()
+    }
+
     /// Starts the capture: on Microphone with the meter and the proof, on Try it for the test's recordings.
     private func startCapture() {
+        // A permission refresh or a reconnected input can retry while the Terms sheet is still up.
+        guard TermsAssent(defaults: progress.defaults).acceptsCurrent else { return }
         stopCapture()
         let capture = makeCapture()
         capture.select(deviceUID: resolvedDevice(in: environment))

@@ -676,8 +676,8 @@ import Testing
         #expect(await eventually { findButton("Open in Calendar", in: body) == nil })
     }
 
-    @Test(arguments: [true, false])
-    func accessLossOffersSettingsOnlyWithAHandler(hasHandler: Bool) async throws {
+    @Test(arguments: [true, false], [CalendarAccessState.denied, .writeOnly])
+    func accessLossOffersSettingsOnlyWithAHandler(hasHandler: Bool, access: CalendarAccessState) async throws {
         let harness = CalendarModelHarness(events: [fixture()])
         try #require(await harness.drawn(["review"]))
         let model = harness.model
@@ -707,7 +707,8 @@ import Testing
         #expect(projection.currentEvent?.title == "Original review")
         #expect(findButton("Open System Settings", in: body) == nil)
 
-        harness.database.setAuthorization(.denied)
+        harness.database.setAuthorization(access)
+        harness.database.state.withLock { $0.grant = access }
         await harness.service.checkAccess()
         try #require(await eventually { model.occurrences.isEmpty && model.presentedEventDetail == nil })
         anchor.removeFromSuperview()
@@ -718,6 +719,7 @@ import Testing
                 body.layoutSubtreeIfNeeded()
                 return findButton("Close", in: body) != nil
             })
+        #expect(harness.backend.counters.withLock { $0.accessRequests } == 0)
         if hasHandler {
             try #require(
                 await eventually {
@@ -737,7 +739,7 @@ import Testing
             #expect(findButton("Open System Settings", in: body) == nil)
             #expect(workspace.opened.isEmpty)
         }
-        #expect(harness.backend.counters.withLock { $0.accessRequests } == 0)
+        #expect(harness.backend.counters.withLock { $0.accessRequests } == (hasHandler && access == .writeOnly ? 1 : 0))
         #expect(findButton("Open in Calendar", in: body) == nil)
         #expect(window.childWindows?.first(where: \.isVisible) === child)
         let close = try #require(findButton("Close", in: body))

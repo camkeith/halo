@@ -97,8 +97,8 @@ struct CompletionListView: View {
             self.host = host
             self.container = container
         }
-        let origin = NSPoint(x: rect.minX, y: rect.minY - size.height - HaloTokens.Spacing.xs)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let screen = NSScreen.screens.first { $0.frame.contains(rect.origin) } ?? window.screen ?? NSScreen.main
+        panel.setFrame(Self.frame(below: rect, size: size, visible: screen?.visibleFrame), display: true)
         if parent !== window {
             parent?.removeChildWindow(panel)
             window.addChildWindow(panel, ordered: .above)
@@ -106,6 +106,16 @@ struct CompletionListView: View {
         }
         panel.orderFront(nil)
         announce(model.selectedRow)
+    }
+
+    static func frame(below rect: NSRect, size: NSSize, visible: NSRect?) -> NSRect {
+        let gap = HaloTokens.Spacing.xs
+        var frame = NSRect(x: rect.minX, y: rect.minY - size.height - gap, width: size.width, height: size.height)
+        guard let visible else { return frame }
+        if frame.minY < visible.minY { frame.origin.y = rect.maxY + gap }
+        frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - size.width))
+        frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - size.height))
+        return frame
     }
 
     /// VoiceOver hears the selected row: the list's value is its title (design D11, task 11.5).

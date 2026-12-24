@@ -54,7 +54,9 @@ public enum ControlPermission {
 
         /// Whether the process is trusted for all applications (27.3 and later), asking nothing; nil before 27.3.
         public static func allAppsTrusted() -> Bool? {
-            guard let targetKey, let allApplications else { return nil }
+            guard let targetKey, let allApplications else {
+                return PermissionRegime.current == .protectionOverride ? false : nil
+            }
             let options = ["AXTrustedCheckOptionPrompt": false, targetKey: allApplications] as [String: Any]
             return AXIsProcessTrustedWithOptions(options as CFDictionary)
         }
@@ -62,7 +64,9 @@ public enum ControlPermission {
         /// Whether the process may control the app with this bundle id (add-dictation design.md
         /// D8): on 27.3 and later the per-target answer, asking nothing; before 27.3 the global trust.
         public static func trusted(forBundleID bundleID: String) -> Bool {
-            guard let targetKey else { return AXIsProcessTrusted() }
+            guard let targetKey else {
+                return PermissionRegime.current != .protectionOverride && AXIsProcessTrusted()
+            }
             let options = ["AXTrustedCheckOptionPrompt": false, targetKey: bundleID] as [String: Any]
             return AXIsProcessTrustedWithOptions(options as CFDictionary)
         }

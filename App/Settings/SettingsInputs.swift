@@ -240,6 +240,7 @@ struct SettingsInputs: Equatable {
                     id: $0.app.id, name: $0.app.name, iconKey: $0.app.path, language: $0.language.rawValue)
             }
         )
+        state.protectionOverride = report.regime == .protectionOverride
         state.commands = inputs.commands
         state.commandsNeedModel = inputs.commandsNeedModel
         return state
@@ -387,7 +388,7 @@ struct SettingsInputs: Equatable {
         }
     }
 
-    private static func typing(_ scope: ControlScope) -> DictationSettingsViewState.Typing {
+    static func typing(_ scope: ControlScope) -> DictationSettingsViewState.Typing {
         switch scope {
         case .full: .everyApp
         case .chosenAppsOnly: .chosenApps

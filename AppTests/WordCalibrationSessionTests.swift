@@ -525,6 +525,21 @@ import Testing
         #expect(await eventually { rig.speech.cancelled == 1 })
     }
 
+    @Test func sayItKeepsTheOpenWindowInPlace() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let controller = WordCalibrationWindowController(environment: rig.environment)
+        controller.start(nil)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: 200, y: 60))
+        let before = window.frame
+        controller.start("Szaphir")
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.window === window)
+        #expect(window.frame == before)
+    }
+
     enum OutOfSight: CaseIterable { case minimized, hidden, asleep, closed, meeting }
 
     /// The window's own signals reach the take. The window is never put on screen.

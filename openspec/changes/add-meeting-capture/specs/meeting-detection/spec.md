@@ -149,7 +149,7 @@ With Calendar full access granted, at a meeting's start the app SHALL pick the e
 - **THEN** no event is linked
 
 ### Requirement: Calendar privacy
-Without Calendar access, meetings SHALL record and be titled "Meeting" with the start time. The app SHALL read the calendar only on demand: at a meeting's start, for the Settings status row, and once when a non-Halo process outside the known list has run input for 5 s, only to decide the candidate. It SHALL NOT read on a timer or observe calendar changes, SHALL NOT store anything read for detection, and SHALL NOT store attendees.
+Without Calendar access, meetings SHALL record and be titled "Meeting" with the start time. Manual meeting linking SHALL query Calendar when a meeting starts or Calendar is first granted during a meeting. Settings SHALL read authorization status only. Meetings SHALL NOT store attendees.
 
 #### Scenario: No access
 - **WHEN** Calendar access is denied and a meeting starts
@@ -158,6 +158,13 @@ Without Calendar access, meetings SHALL record and be titled "Meeting" with the 
 #### Scenario: No read while idle
 - **WHEN** no non-Halo process runs input for 10 minutes and no meeting starts
 - **THEN** the fake calendar records no query
+
+### Requirement: Calendar-assisted call detection is opt-in
+Use Calendar to recognize calls SHALL start off, even with an existing macOS Calendar grant. The call detector SHALL read Calendar only when both that setting and Ask to record when a call starts are enabled and a non-Halo process outside the known list has run input for 5 s. The detector SHALL discard the event fields after the check.
+
+#### Scenario: Calendar granted for another feature
+- **WHEN** Calendar access is granted and Use Calendar to recognize calls is off
+- **THEN** the detector reads no events, and manual meeting linking remains available
 
 ### Requirement: Calendar entitlement and usage strings
 The app SHALL carry `com.apple.security.personal-information.calendars` in its Debug and Release entitlements, `NSCalendarsFullAccessUsageDescription` as a generated Info.plist key, and `NSAudioCaptureUsageDescription` from `App/Info.plist` (Xcode 26.0.1 has no generated key for it), checked by a `make smoke` check.
@@ -200,7 +207,11 @@ The window's consent text SHALL say that Halo records your microphone and the ca
 - **THEN** the window closes, nothing records, `meetings.consentShown` stays false and the next start shows the consent text again
 
 ### Requirement: Meeting audio row
-The Meeting audio row SHALL have the states not requested, waiting, granted, not granted and skipped. Allow SHALL run the self-probe (which makes macOS ask for System Audio Recording on first use) and rerun it every 1 s while the window is visible and when the app becomes active. The row SHALL read "Allowed" only after the probe reads a non-zero sample. Not Now SHALL record your side only.
+The Meeting audio row SHALL show not requested, waiting, granted, not granted or skipped. Allow SHALL start the self-probe, recheck every 1 s while the window is visible or when the app becomes active, and show "Allowed" only after a non-zero sample. Not Now SHALL record your side only.
+
+#### Scenario: Previous denial
+- **WHEN** the owner opens meeting setup or continues past recording consent after a previous denial
+- **THEN** the stored denial is shown and no probe starts until the owner chooses Allow
 
 #### Scenario: Skip Meeting audio
 - **WHEN** the owner chooses Not Now on the Meeting audio row

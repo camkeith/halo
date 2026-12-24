@@ -109,7 +109,7 @@ targetTemplates:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Halo turns your speech into text on this Mac."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Halo uses your microphone to transcribe speech, record meetings you start, and check your microphone level on this Mac."
         INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Halo shows events, names meetings and, if you connect Calendar in Sources, reads invitations in selected calendars. Your calendar stays on this Mac."
         INFOPLIST_KEY_NSContactsUsageDescription: "When you connect Contacts in Sources, Halo reads names from the contacts you allow and keeps them in your library on this Mac."
         ASSETCATALOG_COMPILER_APPICON_NAME: Halo

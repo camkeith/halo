@@ -101,11 +101,23 @@ Onboarding copy SHALL NOT promise more than the product does: it SHALL say "noth
 - **THEN** its paragraph says there is no account and that nothing leaves without asking, and no onboarding text says "nothing you say leaves"
 
 ### Requirement: Typing request on macOS 27.3
-On 27.3 and later, the first press of the typing step's primary action SHALL call `CGRequestPostEventAccess()` and `AXIsProcessTrustedWithOptions` once each, using the prompt option and the all-applications target when available, then open the `Privacy_Accessibility` pane with a guide that describes the + flow and the option that lets Halo control all apps.
+On macOS 27.3 and later, every direct-edition typing action SHALL request only the application selected in the native picker. It SHALL pass that bundle identifier with the AX target and prompt options. It SHALL NOT request all applications, targetless trust or event posting.
 
-#### Scenario: First press
-- **WHEN** the regime is System & App Protection Override and the user presses Open System Settings on the typing step
-- **THEN** both request calls run once, the pane opens, and the guide points to Recently Requested and Applications under +
+#### Scenario: Select an application
+- **WHEN** a user selects TextEdit for typing
+- **THEN** Halo asks macOS only for TextEdit and leaves the native prompt visible
+
+#### Scenario: Cancel or skip
+- **WHEN** the user cancels the picker or skips typing setup
+- **THEN** Halo makes no system permission request and opens no Settings pane. Dictation can copy text for the user to paste.
+
+#### Scenario: Manage a prior request
+- **WHEN** the user selects Open System Settings after a targeted request
+- **THEN** Halo opens the typing pane with a guide for Choose Apps and manual paste
+
+#### Scenario: Sandboxed edition on 27.3
+- **WHEN** the sandboxed edition lacks an existing event-posting grant
+- **THEN** Halo offers manual paste and makes no permission request for typing or event posting
 
 ### Requirement: Grants are detected live
 While a permission step, the Settings guide or Diagnostics is visible, Halo SHALL re-check that permission every 500 ms and at once when Halo becomes active, without a relaunch. On a grant Halo SHALL show the granted state within 0.5 seconds, request activation if another app is frontmost, show "Allowed" with Back to Halo in the guide, and advance 0.6 seconds later (at most 1.2 seconds after the grant), except on the Microphone step.
@@ -137,18 +149,18 @@ When Halo becomes active after opening a pane and a typing or Input Monitoring c
 - **THEN** a new Halo process opens the onboarding window on the Input Monitoring step and the old process exits
 
 ### Requirement: Choose Apps scope is explained
-On 27.3 and later, when the control scope is `chosenAppsOnly`, the typing step SHALL say that Halo types only into the chosen apps and copies everywhere else, and SHALL offer Allow All Apps (with guide steps) and Keep Chosen Apps. Once typing is granted (chosen apps or all apps), the step SHALL say that macOS shows a blue indicator in the menu bar while Halo types and SHALL NOT suggest hiding it.
+On 27.3 and later, the typing step SHALL treat `chosenAppsOnly` as a successful grant. It SHALL explain that Halo types in the chosen apps and copies elsewhere. After a grant it SHALL explain the blue system indicator. A pre-existing all-applications grant SHALL continue to be reported as such.
 
 #### Scenario: Chosen apps only
-- **WHEN** `AXIsProcessTrusted()` is true and the trust check for all applications is false
-- **THEN** the typing step shows "Halo can type into the apps you chose." with Allow All Apps and Keep Chosen Apps
+- **WHEN** the process is trusted and the read-only all-applications check is false
+- **THEN** the step offers Continue and reports "Halo can type into the apps you chose."
 
 ### Requirement: Typing step on macOS 27.3 before the grant
-On 27.3 and later, before the grant, the typing step SHALL show one explanation, the trust line and one caption naming the All apps and Choose Apps choice, and SHALL leave the clicks to the numbered written path.
+The direct edition SHALL explain app selection, the system permission name, the cursor text it can use and the option to skip setup and paste manually.
 
 #### Scenario: Before the grant on 27.3
-- **WHEN** the regime is System & App Protection Override and typing is not allowed yet
-- **THEN** the typing step's paragraph is "Halo types your words into the app you're using. macOS calls this permission System & App Protection Override.", the caption is "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere else.", and only the numbered path describes the clicks
+- **WHEN** the typing step is visible without a grant
+- **THEN** Choose an App opens the native picker and Not Now continues setup with manual paste
 
 ### Requirement: Microphone request and denial
 The Microphone step SHALL request access with `AVCaptureDevice.requestAccess(for: .audio)` and show "Waiting for macOS" until macOS answers. A denied or restricted Microphone SHALL show "Halo can't hear you yet." with Open System Settings to the `Privacy_Microphone` pane.
@@ -204,7 +216,7 @@ When the default input is a Bluetooth device the Microphone step SHALL say that 
 - **THEN** Halo retries the capture on each 500 ms check without leaving the step, and an engine start error reads as the no-sound state, not "Connect a microphone."
 
 ### Requirement: Download consent on Welcome
-The Welcome step SHALL state before its primary action that Get Started downloads the checked models, with their size, from Hugging Face, and SHALL show neither that line nor Download Later when none is left to download. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
+The Welcome step SHALL state before its primary action that Get Started downloads the checked models, with their size, from Hugging Face, and SHALL show neither that line nor Download Later when none is left to download. Get Started SHALL store the identifiers of the models requested and install them one at a time, in checklist order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
 
 #### Scenario: Default checklist size
 - **WHEN** Welcome shows with the default checklist and nothing installed
@@ -223,7 +235,11 @@ The Welcome step SHALL state before its primary action that Get Started download
 - **THEN** no install starts, `onboarding.downloadConsent` is not set, and the ledger shows one "Download Models (1.1 GB)" control that installs both models in order
 
 ### Requirement: Downloads continue and resume
-The onboarding model installs SHALL keep running after Open Halo. With download consent stored, every launch SHALL resume the onboarding models that are not ready, whether or not onboarding is complete.
+The onboarding model installs SHALL keep running after Open Halo. A launch SHALL resume only models still selected from the accepted checklist that need downloading. Removing a model or interrupting downloads with Offline SHALL prevent automatic resumption. For older preferences that store consent and a selection, Halo SHALL preserve that selection as the limit of the original consent.
+
+#### Scenario: Checking another model after Get Started
+- **WHEN** the person requested only the cleanup model, then checks the speech model and relaunches without pressing Download
+- **THEN** Halo does not queue speech, and both speech exercises offer a download or Skip
 
 #### Scenario: Quit during the download
 - **WHEN** Halo quits while S1-mini is downloading and is launched again before onboarding is complete

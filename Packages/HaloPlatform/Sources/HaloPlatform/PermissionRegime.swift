@@ -7,7 +7,7 @@ public enum PermissionRegime: String, Sendable, Codable, CaseIterable {
     case accessibility
     /// macOS 27.0 to 27.2: the Device Control and Data Access list.
     case deviceControl
-    /// macOS 27.3 and later: System & App Protection Override, added by hand.
+    /// macOS 27.3 and later: System & App Protection Override, with per-app grants.
     case protectionOverride
 
     public init(osVersion: OperatingSystemVersion) {

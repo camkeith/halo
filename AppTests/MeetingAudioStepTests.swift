@@ -163,6 +163,30 @@ import Testing
         #expect(unavailable.endMs == 40_000)
     }
 
+    @Test func previousDenialDoesNotProbeUntilAllow() async throws {
+        let rig = try await MeetingRig(consentShown: false, probe: .notGranted)
+        defer { rig.remove() }
+        let probe = SwitchProbe()
+        probe.nonZero.set(true)
+        let settings = model(rig, mode: .setUp, probe: probe, clock: TestClock())
+        await settings.becameActive()
+        #expect(probe.runs.value == 0)
+        #expect(settings.state.audio == .notGranted)
+
+        await rig.coordinator.start(source: .manual)
+        let firstUse = model(rig, mode: .firstUse, probe: probe, clock: TestClock())
+        await firstUse.primary()
+        await firstUse.becameActive()
+        #expect(probe.runs.value == 0)
+        #expect(firstUse.state.audio == .notGranted)
+
+        await firstUse.perform(.allowAudio)
+        #expect(await eventually { firstUse.state.audio == .granted })
+        #expect(probe.runs.value == 1)
+        firstUse.closed()
+        await stop(rig)
+    }
+
     /// Spec "Never Allowed without proof".
     @Test func zerosForTwelveSecondsNeverReadAllowed() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)
@@ -236,6 +260,29 @@ import Testing
         #expect(rig.coordinator.currentMeetingID == nil)
         #expect(rig.firstUses == 0)
         #expect(rig.mics.isEmpty)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func calendarRecoveryOnlyRequestsAnUpgradeFromWriteOnly(writeOnly: Bool, grantsUpgrade: Bool) async throws {
+        let calendar = CalendarLinkTests.FakeCalendar(access: false)
+        calendar.hasWriteOnlyAccess = writeOnly
+        let rig = try await MeetingRig(consentShown: false, probe: nil, calendar: calendar)
+        defer { rig.remove() }
+        let panes = Panes()
+        let step = model(rig, mode: .setUp, probe: SwitchProbe(), clock: TestClock(), panes: panes)
+        #expect(calendar.requests == 0)
+        await step.perform(.allowCalendar)
+        #expect(calendar.requests == 1)
+        #expect(step.state.calendarButtons == [.openCalendarSettings])
+        #expect(panes.opened.isEmpty)
+
+        calendar.grantsFullAccess = grantsUpgrade
+        await step.perform(.openCalendarSettings)
+
+        let granted = writeOnly && grantsUpgrade
+        #expect(calendar.requests == (writeOnly ? 2 : 1))
+        #expect(step.state.calendar == (granted ? .granted : .notGranted))
+        #expect(panes.opened == (granted ? [] : [.calendars]))
     }
 
     /// Calendar allowed while the first meeting records: the event names it and its end drives auto-stop.

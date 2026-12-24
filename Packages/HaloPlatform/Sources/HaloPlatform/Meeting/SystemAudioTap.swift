@@ -18,9 +18,8 @@ public enum SystemAudioTapError: Error, Equatable, Sendable {
     case status(OSStatus)
 }
 
-/// The live Others track (add-meeting-capture D3, report 07 section 8.2): a global stereo process tap that excludes
-/// Halo's own process, inside a private, non-stacked aggregate device whose main sub-device is the current default
-/// output, with drift compensation.
+/// The live Others track: a stereo process tap inside a private, non-stacked aggregate device whose main
+/// sub-device is the current default output, with drift compensation.
 ///
 /// The IO block only mixes the cycle to mono into a preallocated `StagingRing` with the IO's host time and signals
 /// the drain (the hub's realtime rules, add-capture-hub D3 and D14): no lock, allocation, logging or await. The
@@ -28,6 +27,21 @@ public enum SystemAudioTapError: Error, Equatable, Sendable {
 /// default output change, a tap format change and a `coreaudiod` restart, and runs `TapWatchdog`. This is the only
 /// file that may create a process tap or an aggregate device (lint guard `tapConfinement`).
 public final class SystemAudioTap: SystemAudioSource {
+    public enum Scope: Sendable, Equatable {
+        case callApp(bundleID: String)
+        case allApps
+
+        func includes(_ process: AudioProcess) -> Bool {
+            switch self {
+            case .callApp(let bundleID):
+                guard let actual = process.bundleID, !CallDetector.sharedWebKitProcess(actual) else { return false }
+                return actual == bundleID || CallDetector.knownApp(for: actual)?.id == bundleID
+            case .allApps:
+                return true
+            }
+        }
+    }
+
     private static let chunkSize = 1_600
 
     /// A gap between IO cycles longer than this starts a new run with a discontinuity.
@@ -78,6 +92,7 @@ public final class SystemAudioTap: SystemAudioSource {
         var systemListeners: [(AudioObjectPropertySelector, AudioObjectPropertyListenerBlock)] = []
     }
 
+    private let scope: Scope
     private let processList: any AudioProcessList
     private let timebase = MachTimebase.live
     private let signal = CaptureDrainSignal()
@@ -85,7 +100,8 @@ public final class SystemAudioTap: SystemAudioSource {
     private let listenerQueue = DispatchQueue(label: "halo.system-audio.listeners")
     private let state = Mutex(State())
 
-    public init(processList: any AudioProcessList = CoreAudioProcessList()) {
+    public init(scope: Scope, processList: any AudioProcessList = CoreAudioProcessList()) {
+        self.scope = scope
         self.processList = processList
         Self.startDrain(tap: self, signal: signal)
     }
@@ -101,9 +117,19 @@ public final class SystemAudioTap: SystemAudioSource {
         signal.signal()
     }
 
-    /// The tap of every process except `process` (Halo's own process object): private and unmuted (D3).
+    /// The opt-in system-wide tap still excludes Halo's own output.
     public static func tapDescription(excluding process: AudioObjectID) -> CATapDescription {
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [process])
+        prepareDescription(CATapDescription(stereoGlobalTapButExcludeProcesses: [process]))
+    }
+
+    /// Capture only current process objects belonging to the call app, including its named helpers.
+    static func tapDescription(including processes: [AudioProcess], scope: Scope) -> CATapDescription? {
+        let ids = processes.filter(scope.includes).map(\.objectID)
+        guard !ids.isEmpty else { return nil }
+        return prepareDescription(CATapDescription(stereoMixdownOfProcesses: ids))
+    }
+
+    private static func prepareDescription(_ description: CATapDescription) -> CATapDescription {
         description.name = "Halo Meeting Audio"
         description.uuid = UUID()
         description.isPrivate = true
@@ -147,9 +173,18 @@ public final class SystemAudioTap: SystemAudioSource {
 
     /// A tap, its aggregate device on the default output and a running IO proc.
     private func build(_ recording: Recording) throws -> Parts {
-        guard let process = CoreAudioProcessList.ownProcessObject() else { throw SystemAudioTapError.noProcessObject }
         guard let outputUID = Self.defaultOutputUID() else { throw SystemAudioTapError.noOutputDevice }
-        let description = Self.tapDescription(excluding: process)
+        let description: CATapDescription
+        switch scope {
+        case .callApp:
+            guard let scoped = Self.tapDescription(including: processList.processes(), scope: scope) else {
+                throw SystemAudioTapError.noProcessObject
+            }
+            description = scoped
+        case .allApps:
+            guard let own = CoreAudioProcessList.ownProcessObject() else { throw SystemAudioTapError.noProcessObject }
+            description = Self.tapDescription(excluding: own)
+        }
         var tapID = AudioObjectID(kAudioObjectUnknown)
         try Self.check(AudioHardwareCreateProcessTap(description, &tapID))
         var aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -334,7 +369,9 @@ public final class SystemAudioTap: SystemAudioSource {
             }
             guard state.running else { return }
             if drain(&state, chunks: &chunks) > 0 { state.watchdog.cycle(at: now()) }
-            switch state.watchdog.check(at: now(), othersPlaying: processList.othersRunOutput) {
+            switch state.watchdog.check(
+                at: now(), othersPlaying: processList.processes().contains { $0.runsOutput && scope.includes($0) })
+            {
             case .ok:
                 break
             case .rebuild:

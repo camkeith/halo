@@ -15,7 +15,7 @@ public enum OnboardingLiveMark {
             case .result: return .inserted
             // A failed attempt is the still ink-3 ribbon: a notice card draws no gold (D4).
             case .message: return .notice(NoticeCatalog.d11())
-            case .ready, .waitingForModel, .microphoneNeeded, .noInputDevice: return nil
+            case .ready, .waitingForModel, .microphoneNeeded, .noInputDevice, .inputFailed: return nil
             }
         default:
             return nil

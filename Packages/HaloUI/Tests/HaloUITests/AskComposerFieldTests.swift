@@ -72,6 +72,25 @@ import Testing
         #expect(!hint.isHidden)
     }
 
+    @Test func placeholderMatchesAccessibilityOnFirstLayoutAndResize() throws {
+        let field = AskComposerTextView()
+        let full = "Ask about your meetings, notes and dictations"
+        let compact = "Ask anything"
+        field.placeholder = full
+        field.shortPlaceholder = compact
+        let hint = try #require(field.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(field.bounds.width == 0)
+        #expect(hint.stringValue == full)
+        #expect(field.accessibilityPlaceholderValue() == full)
+        #expect(!hint.isAccessibilityElement())
+
+        for (width, expected) in [(320.0, compact), (440, full), (320, compact), (0, full)] {
+            field.setFrameSize(NSSize(width: width, height: AskComposerTextView.lineHeight))
+            #expect(hint.stringValue == expected)
+            #expect(field.accessibilityPlaceholderValue() == expected)
+        }
+    }
+
     @Test func heightGrowsOneLinePerWrappedLineAndStopsAtTheCap() {
         let (view, _) = makeField(width: 240, maxLines: 10)
         let line = AskComposerTextView.lineHeight

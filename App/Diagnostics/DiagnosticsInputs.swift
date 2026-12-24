@@ -122,14 +122,26 @@ struct DiagnosticsInputs: Equatable {
     /// The pane's button, named as Settings › Privacy names it, or Quit and Reopen once the pane was opened and the
     /// check still reads off.
     private func settingsFix(_ pane: SystemSettingsPane) -> DiagnosticsViewState.Fix {
-        if stale.contains(pane) { return Self.fix(.quitAndReopen, "Quit and Reopen") }
+        if stale.contains(pane), Self.needsRelaunchCheck(pane, report) {
+            return Self.fix(.quitAndReopen, "Quit and Reopen")
+        }
         let title =
             switch pane {
             case .inputMonitoring: "Open Input Monitoring Settings"
+            case .typing where report.regime == .protectionOverride && !HaloEdition.isAppStore: "Choose an App…"
             case .typing where !HaloEdition.isAppStore: "Open \(report.regime.typingListName) Settings"
             default: "Open System Settings"
             }
         return Self.fix(.open(pane), title)
+    }
+
+    /// Only a missing grant can be stale after returning from Settings.
+    static func needsRelaunchCheck(_ pane: SystemSettingsPane, _ report: HealthReport) -> Bool {
+        switch pane {
+        case .typing: report.scope == .notGranted
+        case .inputMonitoring: !report.hotkeyReady
+        default: false
+        }
     }
 
     private var typingRow: Row {
@@ -140,7 +152,7 @@ struct DiagnosticsInputs: Equatable {
                 id: "typing", name: "Pasting into apps", status: allowed ? .ready : .info,
                 words: "\(allowed ? "Allowed" : "Clipboard only") · \(list)",
                 consequence: allowed ? nil : "Halo copies your words; you press ⌘V.",
-                fix: allowed ? nil : settingsFix(.typing))
+                fix: allowed || report.regime == .protectionOverride ? nil : settingsFix(.typing))
         }
         let words =
             switch report.scope {
@@ -152,8 +164,12 @@ struct DiagnosticsInputs: Equatable {
             return Row(id: "typing", name: "Typing into apps", status: .ready, words: "\(words) · \(list)")
         }
         return Row(
-            id: "typing", name: "Typing into apps", status: .attention, words: "\(words) · \(list)",
-            consequence: "Halo copies your words; you press ⌘V.", fix: settingsFix(.typing))
+            id: "typing", name: "Typing into apps", status: report.scope == .chosenAppsOnly ? .ready : .attention,
+            words: "\(words) · \(list)",
+            consequence: report.scope == .chosenAppsOnly
+                ? "Halo types into chosen apps. In other apps, Halo copies your words for you to paste."
+                : "Halo copies your words; you press ⌘V.",
+            fix: settingsFix(.typing))
     }
 
     /// "Fn key listening", "Right Option key listening" or "Control and Option keys listening" (D19).
