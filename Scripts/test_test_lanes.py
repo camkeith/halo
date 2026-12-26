@@ -37,6 +37,13 @@ class TestLanes(unittest.TestCase):
         listed = {line.split("- ")[1].split("/")[-1] for line in scheme.splitlines() if "- " in line}
         self.assertEqual(listed, BUNDLES)
 
+    def test_the_windows_run_alone_and_last(self):
+        for part in ("all", "app-1", "app-2", "packages"):
+            plan = test_lanes.lanes(part, SHARDS)
+            waves = test_lanes.waves(plan)
+            self.assertEqual(sorted(name for wave in waves for name in wave), sorted(plan))
+        self.assertEqual(test_lanes.waves(test_lanes.lanes("all", SHARDS))[-1], ["windows"])
+
     def test_only_a_passed_lane_passes(self):
         passed = {"result": "Passed", "passedTests": 3, "failedTests": 0}
         self.assertIsNone(test_lanes.problem(0, passed))

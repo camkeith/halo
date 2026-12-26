@@ -33,7 +33,9 @@ jobs:
           clean: ${{ runner.environment == 'github-hosted' }}
       - name: Clean the self-hosted workspace
         if: runner.environment == 'self-hosted'
-        run: git clean -ffdx -e /build -e /.spm -e /.tools
+        run: |
+          git clean -ffdx -e /build -e /.spm -e /.tools
+          rm -rf build/test-results  # or a run that stops early uploads the previous run's
       - name: Select Xcode (self-hosted)
         if: runner.environment == 'self-hosted'
         run: |
@@ -133,7 +135,8 @@ jobs:
             build/.halo-mlx
           key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-${{ github.sha }}
         continue-on-error: true
-      - if: failure()
+      # Also after a cancel or a timeout: a lane's output is only in these files.
+      - if: ${{ !success() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
@@ -172,7 +175,8 @@ jobs:
           name: products
       - run: tar -xzf products.tgz
       - run: make test-lanes PART=${{ matrix.part }}
-      - if: failure()
+      # Also after a cancel or a timeout: a lane's output is only in these files.
+      - if: ${{ !success() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-${{ matrix.part }}
