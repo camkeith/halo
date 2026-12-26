@@ -1588,6 +1588,64 @@ import Testing
         #expect(!availability.suppressed)
     }
 
+    /// An unlock or a wake that never arrived must not hide the next dictation; a screen that is locked still does.
+    @Test(arguments: [false, true]) func theDictationKeyClearsAGateWhoseEndWasMissed(stillLocked: Bool) {
+        let rig = NotchRig()
+        let workspace = NotificationCenter()
+        let session = NotificationCenter()
+        let availability = IslandScreenAvailability(
+            workspace: workspace, session: session,
+            live: .init(locked: { stillLocked }, displayAsleep: { false })
+        ) { rig.host.setScreenSuppressed($0) }
+        rig.update { $0.surface = .island }
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        session.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        #expect(availability.suppressed)
+
+        availability.recheck()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes", surface: .island)
+        #expect(availability.suppressed == stillLocked)
+        #expect(rig.canvas.isShown == !stillLocked)
+    }
+
+    @Test func aSleepingDisplayKeepsTheNotchSuppressed() {
+        let workspace = NotificationCenter()
+        let availability = IslandScreenAvailability(
+            workspace: workspace, session: NotificationCenter(),
+            live: .init(locked: { false }, displayAsleep: { true })
+        ) { _ in }
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        availability.recheck()
+        #expect(availability.suppressed)
+    }
+
+    /// AppKit suspends distributed delivery while Halo is inactive; the lock gate must still open at once.
+    @Test func anUnlockArrivesWhileDistributedDeliveryIsSuspended() async throws {
+        let center = DistributedNotificationCenter.default()
+        let wasSuspended = center.suspended
+        center.suspended = true
+        defer { center.suspended = wasSuspended }
+        let names = (
+            locked: Notification.Name("halo.test.locked.\(UUID())"),
+            unlocked: Notification.Name("halo.test.unlocked.\(UUID())")
+        )
+        let availability = IslandScreenAvailability(
+            workspace: NotificationCenter(), session: center, lockNames: names
+        ) { _ in }
+        func post(_ name: Notification.Name) { center.postNotificationName(name, object: nil, userInfo: nil) }
+        post(names.locked)
+        try await poll { availability.suppressed }
+        post(names.unlocked)
+        try await poll { !availability.suppressed }
+    }
+
+    private func poll(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timingBudget(.seconds(5))
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(condition())
+    }
+
     @Test func sleepOrdersOutTheNotchWithoutReplayingItsNotice() {
         let rig = NotchRig()
         let workspace = NotificationCenter()

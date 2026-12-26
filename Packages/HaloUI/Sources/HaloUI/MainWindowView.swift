@@ -89,6 +89,7 @@ public struct MainWindowView: View {
                         RecordMeetingButton(open: state.meetingOpen, hint: state.recordMeetingHint) {
                             actions.recordMeeting()
                         }
+                        .disabled(!state.canRecordMeeting)
                     }
                 }
             }
@@ -425,9 +426,10 @@ private struct LibraryDetailRoot: View {
         case .unavailable(let copy):
             LibraryUnavailableView(copy: copy, tryAgain: actions.tryAgain)
         case .empty(let copy):
-            // With no action there is no title, so no button.
+            // With no action there is no title, so no button. Record Now waits until meetings can record.
+            let ready = copy.action != .recordMeeting || state.canRecordMeeting
             EmptyStateView(
-                title: copy.title, sentence: copy.sentence, actionTitle: copy.action?.title,
+                title: copy.title, sentence: copy.sentence, actionTitle: ready ? copy.action?.title : nil,
                 actionHint: copy.action == .recordMeeting ? state.recordMeetingHint : nil
             ) {
                 if let action = copy.action { perform(action) }

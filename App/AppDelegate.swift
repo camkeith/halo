@@ -2028,6 +2028,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             copyLastTranscriptHint: inputs.copyHint, isLive: inputs.isLive,
             recordMeetingHint: meetings == nil
                 ? nil : DictationShortcuts.live.lookup.menuKey(.recordMeeting).map(Self.chordDisplay))
+        if libraryModel.state.canRecordMeeting != (meetings != nil) {
+            libraryModel.state.canRecordMeeting = meetings != nil
+        }
         let quickAskHint = quickAskChordText()
         if libraryModel.state.quickAskHint != quickAskHint { libraryModel.state.quickAskHint = quickAskHint }
         if let rows = dictations?.libraryInputs {

@@ -16,6 +16,7 @@ public struct PaletteContext: Equatable, Sendable {
     public var meetingOpen: Bool
     /// The recorded Record Meeting chord as text, or nil when nothing is recorded.
     public var recordMeetingHint: String?
+    public var canRecordMeeting: Bool
     /// True while some Ask chat writes or waits, so Stop All can act (add-ask D16).
     public var askWorking: Bool
     /// The registered Quick Ask chord as text, or nil while it is not registered.
@@ -27,7 +28,8 @@ public struct PaletteContext: Equatable, Sendable {
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
         availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
         copyLastTranscriptHint: String? = nil, askWorking: Bool = false, quickAskHint: String? = nil,
-        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil
+        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil,
+        canRecordMeeting: Bool = true
     ) {
         self.registry = registry
         self.section = section
@@ -37,6 +39,7 @@ public struct PaletteContext: Equatable, Sendable {
         self.copyLastTranscriptHint = copyLastTranscriptHint
         self.meetingOpen = meetingOpen
         self.recordMeetingHint = recordMeetingHint
+        self.canRecordMeeting = canRecordMeeting
         self.askWorking = askWorking
         self.quickAskHint = quickAskHint
         self.canScrollToNow = canScrollToNow
@@ -121,7 +124,7 @@ public enum PaletteCommand: Hashable, Sendable {
         let modes = context.availableModes
         if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
         commands.append(.searchLibrary)
-        if registry.shipped.contains(.meetings) {
+        if registry.shipped.contains(.meetings), context.canRecordMeeting {
             commands.append(context.meetingOpen ? .stopRecording : .recordMeeting)
         }
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
