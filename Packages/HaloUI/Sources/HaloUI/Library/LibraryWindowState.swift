@@ -408,6 +408,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copyLastTranscriptHint: String?
     /// The recorded Record Meeting chord as text ("⌥⌘R"), or nil when none is recorded.
     public var recordMeetingHint: String? = nil
+    /// False until the library has opened and meetings can record, so no Record control takes a press it would drop.
+    public var canRecordMeeting = true
     /// The registered Quick Ask chord, for the palette's Quick Ask row (nil while not registered).
     public var quickAskHint: String?
     public var sheet: LibrarySheet?
@@ -1080,7 +1082,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             hasLastTranscript: hasLastTranscript,
             copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0,
             quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow, meetingOpen: meetingOpen,
-            recordMeetingHint: recordMeetingHint)
+            recordMeetingHint: recordMeetingHint, canRecordMeeting: canRecordMeeting)
     }
 
     /// A meeting records or is paused: Record reads Stop Recording.
