@@ -3,7 +3,8 @@
 One xcodebuild runs every bundle one test at a time. Lanes keep that inside a process, because many tests measure time,
 and run processes side by side. Threads in one process do not help HaloDataTests: they wait on SQLite's global lock.
 A bundle in test-shards.json is split; its last shard is every suite the others do not name, so a new or renamed suite
-always runs. The windows of HaloAppTests and HaloUITests share one screen, so they stay in one lane.
+always runs. The windows of HaloAppTests and HaloUITests share one screen, so they stay in one lane. That lane runs
+alone, after the others: its tests wait for focus and look for files in the temporary folder that every lane shares.
 """
 
 import glob
@@ -19,6 +20,7 @@ PACKAGES = [
     "HaloLLMEngineTests",
 ]
 RESULTS = "build/test-results"
+ALONE = "windows"
 
 
 def shard(shards, bundle, number):
@@ -42,6 +44,12 @@ def lanes(part, shards):
         "packages": {"packages": whole("HaloUITests", "HaloDataTests", *PACKAGES)},
     }
     return parts[part]
+
+
+def waves(plan):
+    """The lanes that run together, in order: every other lane first, then the one that runs alone."""
+    together = [name for name in plan if name != ALONE]
+    return [wave for wave in (together, [name for name in plan if name == ALONE]) if wave]
 
 
 def problem(status, summary):
@@ -69,15 +77,16 @@ def main(part):
     subprocess.run(["rm", "-rf", RESULTS], check=True)
     os.makedirs(RESULTS)
     started = time.monotonic()
-    running, failed = {}, []
-    for name, arguments in plan.items():
-        with open(f"{RESULTS}/{name}.log", "w") as log:
-            running[name] = subprocess.Popen(
-                ["xcodebuild", "test-without-building", "-xctestrun", products, "-destination",
-                 "platform=macOS,arch=arm64", "-resultBundlePath", f"{RESULTS}/{name}.xcresult", *arguments],
-                stdout=log, stderr=subprocess.STDOUT)
+    running, failed, waiting = {}, [], waves(plan)
     try:
-        while running:
+        while running or waiting:
+            for name in waiting.pop(0) if not running else []:
+                with open(f"{RESULTS}/{name}.log", "w") as log:
+                    running[name] = subprocess.Popen(
+                        ["xcodebuild", "test-without-building", "-xctestrun", products, "-destination",
+                         "platform=macOS,arch=arm64", "-resultBundlePath", f"{RESULTS}/{name}.xcresult",
+                         *plan[name]],
+                        stdout=log, stderr=subprocess.STDOUT)
             time.sleep(1)
             for name in [name for name, process in running.items() if process.poll() is not None]:
                 status = running.pop(name).returncode
