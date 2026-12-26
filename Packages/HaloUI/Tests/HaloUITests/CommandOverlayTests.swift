@@ -108,6 +108,14 @@ import Testing
         #expect(!stop.rows.map(\.title).contains("Record Meeting"))
     }
 
+    /// Before the library opens, meetings cannot record: the palette leaves Record Meeting out.
+    @Test func recordMeetingWaitsUntilMeetingsCanRecord() {
+        var context = PaletteContext(registry: .shipping, section: .meetings, mode: .timeline)
+        #expect(PaletteCommand.available(in: context).contains(.recordMeeting))
+        context.canRecordMeeting = false
+        #expect(!PaletteCommand.available(in: context).contains(.recordMeeting))
+    }
+
     @Test func copyLastTranscriptFollowsTheLastTranscript() {
         let without = palette(.shipping)
         #expect(!without.rows.contains { $0.target == .command(.copyLastTranscript) })

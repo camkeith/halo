@@ -72,35 +72,103 @@ struct IslandFullScreenState {
 @MainActor final class IslandScreenAvailability {
     private enum Gate: Hashable, Sendable { case lock, systemSleep, displaySleep }
 
+    typealias LockNames = (locked: Notification.Name, unlocked: Notification.Name)
+
+    /// These names are undocumented, so the store edition relies on the two sleep gates (add-macos-testflight D10).
+    static var lockNames: LockNames? {
+        #if HALO_APP_STORE
+            nil
+        #else
+            (Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"))
+        #endif
+    }
+
+    /// What the Mac says now, for `recheck()`.
+    struct Live {
+        var locked: @MainActor () -> Bool = { IslandScreenAvailability.sessionIsLocked() }
+        var displayAsleep: @MainActor () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    }
+
     private var gates: Set<Gate> = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let live: Live
+    private let changed: @MainActor (Bool) -> Void
     var suppressed: Bool { !gates.isEmpty }
 
-    init(workspace: NotificationCenter, session: NotificationCenter, changed: @escaping @MainActor (Bool) -> Void) {
+    init(
+        workspace: NotificationCenter, session: NotificationCenter, live: Live = Live(),
+        lockNames: LockNames? = IslandScreenAvailability.lockNames,
+        changed: @escaping @MainActor (Bool) -> Void
+    ) {
+        self.live = live
+        self.changed = changed
         var entries: [(NotificationCenter, Notification.Name, Gate, Bool)] = [
             (workspace, NSWorkspace.willSleepNotification, .systemSleep, true),
             (workspace, NSWorkspace.didWakeNotification, .systemSleep, false),
             (workspace, NSWorkspace.screensDidSleepNotification, .displaySleep, true),
             (workspace, NSWorkspace.screensDidWakeNotification, .displaySleep, false),
         ]
-        // These names are undocumented, so the store edition relies on the two sleep gates (add-macos-testflight D10).
-        #if !HALO_APP_STORE
+        if let lockNames {
             entries += [
-                (session, Notification.Name("com.apple.screenIsLocked"), .lock, true),
-                (session, Notification.Name("com.apple.screenIsUnlocked"), .lock, false),
+                (session, lockNames.locked, .lock, true),
+                (session, lockNames.unlocked, .lock, false),
             ]
-        #endif
+        }
         for (center, name, gate, closed) in entries {
-            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    let wasSuppressed = self.suppressed
-                    if closed { self.gates.insert(gate) } else { self.gates.remove(gate) }
-                    if wasSuppressed != self.suppressed { changed(self.suppressed) }
+            let receive: @MainActor () -> Void = { [weak self] in
+                self?.update { if closed { $0.insert(gate) } else { $0.remove(gate) } }
+            }
+            let token: NSObjectProtocol
+            if let distributed = center as? DistributedNotificationCenter {
+                // AppKit holds a distributed notification back while Halo is inactive, which it is whenever another
+                // app is in front, unless the observer asks for it at once. A held unlock would keep the notch and the
+                // bar hidden.
+                let receiver = Receiver(receive)
+                distributed.addObserver(
+                    receiver, selector: #selector(Receiver.received(_:)), name: name, object: nil,
+                    suspensionBehavior: .deliverImmediately)
+                token = receiver
+            } else {
+                token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated { receive() }
                 }
             }
             observers.append((center, token))
         }
+    }
+
+    /// A dictation starts, so the person is at the Mac: a gate whose end was missed must not hide the capture. Reads
+    /// the Mac only while suppressed, and a screen that is really locked or asleep stays suppressed.
+    func recheck() {
+        guard suppressed, !live.displayAsleep() else { return }
+        let locked = live.locked()
+        update {
+            $0.subtract([.systemSleep, .displaySleep])
+            if !locked { $0.remove(.lock) }
+        }
+    }
+
+    private func update(_ edit: (inout Set<Gate>) -> Void) {
+        let wasSuppressed = suppressed
+        edit(&gates)
+        if wasSuppressed != suppressed { changed(suppressed) }
+    }
+
+    /// The lock key is undocumented, so the store edition leaves it unread, as it does the lock notifications.
+    private static func sessionIsLocked() -> Bool {
+        #if HALO_APP_STORE
+            false
+        #else
+            (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        #endif
+    }
+
+    private final class Receiver: NSObject {
+        private let receive: @MainActor () -> Void
+
+        init(_ receive: @escaping @MainActor () -> Void) { self.receive = receive }
+
+        @objc func received(_ note: Notification) { MainActor.assumeIsolated { receive() } }
     }
 
     isolated deinit {
@@ -343,10 +411,15 @@ struct IslandFullScreenState {
         // A dictation into Halo's own Ask composer draws in the composer, never on the notch (add-ask D13).
         guard controller.presenter == .system else { return }
         let microphoneReady = sources.microphoneAllowed()
+        screenAvailability?.recheck()
         surface = currentSurface()
         host.hotkey(
             modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName,
             surface: surface)
+        // Codes only: why a dictation did or did not show at the notch.
+        HaloLog.ui.notice(
+            "notch hotkey surface=\(self.surface.rawValue, privacy: .public) hide=\(controller.hideState.rawValue, privacy: .public) suppressed=\(self.screenAvailability?.suppressed == true, privacy: .public)"
+        )
     }
 
     /// For the language of the app in front, which is what a dictation started now uses.
