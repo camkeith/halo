@@ -1619,6 +1619,7 @@ import Testing
             workspace: workspace, screen: .init(locked: { false }, displayAsleep: { false }), read: { .normalWindow })
         defer { link.host.setScreenSuppressed(true) }
         link.start()
+        fixture.bar.start()
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         #expect(link.host.snapshot.locked)
 
