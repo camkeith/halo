@@ -30,6 +30,28 @@ import Testing
         let size = try #require(sheet.view.window?.frame.size)
         #expect(size.width >= 440)
         #expect(size.height >= 160)
+        // The store's answer changes the content, never to a sheet that cannot be read.
+        try await waitUntil { presenter.loaded }
+        sheet.view.layoutSubtreeIfNeeded()
+        let loaded = try #require(sheet.view.window?.frame.size)
+        #expect(loaded.width >= 440)
+        #expect(loaded.height >= 160)
+    }
+
+    @Test func aMemorySheetOpensAtTheSizeOfItsContent() async throws {
+        let rig = try await rig()
+        defer { rig.close() }
+        var close: (@MainActor () -> Void)?
+        #expect(
+            rig.controller.presentMemorySheet {
+                close = $0
+                return AnyView(Text("Memory").frame(width: 420, height: 180))
+            })
+        defer { close?() }
+        let sheet = try #require(rig.controller.window.contentViewController?.presentedViewControllers?.first)
+        let size = try #require(sheet.view.window?.frame.size)
+        #expect(size.width >= 420)
+        #expect(size.height >= 180)
     }
 
     @Test func newNoteOpensUntitledInTheSelectedFolder() async throws {

@@ -506,7 +506,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard let content = window.contentViewController, window.attachedSheet == nil else { return false }
         let sheet = NSHostingController(rootView: AnyView(EmptyView()))
         sheet.rootView = make { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }
-        content.presentAsSheet(sheet)
+        content.presentMeasuredSheet(sheet)
         sheet.view.window?.isRestorable = false
         return true
     }
@@ -523,7 +523,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             presenter.sheet.representedObject = nil
         }
         presenter.reload()
-        content.presentAsSheet(presenter.sheet)
+        content.presentMeasuredSheet(presenter.sheet)
         presenter.sheet.view.window?.isRestorable = false
     }
 
@@ -890,10 +890,22 @@ private struct FixedWindowHost: View {
     }
 }
 
+extension NSViewController {
+    /// Presents `sheet` at the size of its content. AppKit opens the window at once with the size of the controller's
+    /// view, and on macOS 26 and 27.0 a hosting controller has none yet: the sheet opened 1 by 0 pt. Only the frame is
+    /// set, because a `preferredContentSize` would keep the sheet from following its content.
+    func presentMeasuredSheet(_ sheet: NSHostingController<AnyView>) {
+        sheet.view.setFrameSize(sheet.sizeThatFits(in: .zero))
+        presentAsSheet(sheet)
+    }
+}
+
 /// The Templates sheet's content and actions (add-notes-editor D16). The sheet's controller keeps it alive.
 @MainActor final class TemplatesSheetPresenter {
     let sheet = NSHostingController(rootView: AnyView(EmptyView()))
     var close: @MainActor () -> Void = {}
+    /// The store answered, so the sheet shows the templates or says there are none.
+    private(set) var loaded = false
     private let mode: TemplatesSheetMode
     private let context: NoteViewContext
     private let choose: @MainActor (String) -> Void
@@ -918,6 +930,7 @@ private struct FixedWindowHost: View {
             sheet.rootView = AnyView(
                 TemplatesSheet(
                     mode: mode, templates: rows.map { TemplateRow(id: $0.id, title: $0.title) }, actions: actions))
+            loaded = true
         }
     }
 
