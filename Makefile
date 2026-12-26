@@ -100,6 +100,14 @@ test-without-building:
 		-xctestrun "$$(ls $(DERIVED)/Build/Products/Halo_*.xctestrun)" -destination 'platform=macOS,arch=arm64' \
 		-resultBundlePath build/Test.xcresult $(addprefix -only-testing:,$(ONLY))
 
+# The products of `make build-for-testing`, in processes side by side (Scripts/test_lanes.py). CI runs this. PART is
+# `all` on one Mac, or one of app-1, app-2 and packages on a Mac each. Results: build/test-results/.
+.PHONY: test-lanes
+test-lanes:
+	cp -R $(TESTING_RUNTIME)/ "$(DERIVED)/Build/Products/Debug/"
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B \
+		Scripts/test_lanes.py $(or $(PART),all)
+
 # Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
 .PHONY: vault-acceptance
 vault-acceptance:
@@ -447,6 +455,7 @@ lint:
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
 	$(PYTHON) -I -B Evals/brain/workflow_guard.py || status=1; \
+	$(PYTHON) -I -B Scripts/test_test_lanes.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	$(PYTHON) -I -B Scripts/release_rehearsal.py notices-lint || status=1; \
 	exit $$status

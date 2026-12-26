@@ -183,6 +183,7 @@ Other targets:
 | `make test` | run the full test suite through `xcodebuild` |
 | `make build-for-testing` | build the app and every test bundle without running them, for a run on another Mac |
 | `make test-without-building` | run those products; needs the same checkout path as the build |
+| `make test-lanes` | run those products in processes side by side, as CI does; results in `build/test-results/` |
 | `make test-tsan` | same suite with ThreadSanitizer enabled |
 | `make snapshots` | render every registered window in light and dark to `build/snapshots/` (Debug only); `ONLY=<prefix>[,<prefix>...]` renders only the matching entries |
 | `make test-core` | run the `HaloCore` package tests with SwiftPM (fast, no Xcode project) |
