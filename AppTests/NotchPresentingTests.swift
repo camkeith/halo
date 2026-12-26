@@ -1652,18 +1652,21 @@ import Testing
         let availability = IslandScreenAvailability(
             workspace: NotificationCenter(), session: center, lockNames: names
         ) { _ in }
-        // The control: an ordinary observer hears nothing, so delivery really is held back.
+        // The control, before anything immediate, which would release it: an ordinary observer hears nothing yet.
+        let ordinary = Notification.Name("halo.test.ordinary.\(UUID())")
         var held = 0
-        let control = center.addObserver(forName: names.unlocked, object: nil, queue: .main) { _ in
+        let control = center.addObserver(forName: ordinary, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { held += 1 }
         }
         defer { center.removeObserver(control) }
         func post(_ name: Notification.Name) { center.postNotificationName(name, object: nil, userInfo: nil) }
+        post(ordinary)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(held == 0)
         post(names.locked)
         try await poll { availability.suppressed }
         post(names.unlocked)
         try await poll { !availability.suppressed }
-        #expect(held == 0)
     }
 
     private func poll(_ condition: () -> Bool) async throws {
