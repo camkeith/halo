@@ -36,17 +36,21 @@ import Testing
 
     @Test func itSelectsTheModelAndPassesTheReplyOn() async throws {
         let world = World()
+        let gate = FakeModelService.Gate()
         let service = FakeModelService([
             { request, send in
                 send(.phase(.loading(fraction: 0)))
                 send(.text("One "))
                 send(.replaceText("One two"))
-                // The events are handed over on the main actor before the reply ends the request.
-                try await Task.sleep(for: .milliseconds(100))
+                await gate.wait()
                 return FakeModelService.result("One two", request)
             }
         ])
-        let result = try await world.send(world.request(service))
+        let sent = Task { try await world.send(world.request(service)) }
+        // The reply ends the request, and with it the events, so it waits until they were handed over.
+        #expect(await eventually { world.text.count == 2 })
+        gate.open()
+        let result = try await sent.value
         #expect(result.text == "One two" && result.finish == .stop)
         #expect(world.phases == [.sending, .service(.loading(fraction: 0))])
         #expect(world.text == [.text("One "), .replaceText("One two")])
