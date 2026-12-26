@@ -64,7 +64,8 @@ def read_summary(result):
 def main(part):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test-shards.json")) as file:
         plan = lanes(part, json.load(file))
-    products, = glob.glob("build/DerivedData/Build/Products/Halo_*.xctestrun")
+    # A kept build folder can hold the products of an older SDK too.
+    products = max(glob.glob("build/DerivedData/Build/Products/Halo_*.xctestrun"), key=os.path.getmtime)
     subprocess.run(["rm", "-rf", RESULTS], check=True)
     os.makedirs(RESULTS)
     started = time.monotonic()

@@ -34,7 +34,9 @@ jobs:
             oldest=$(jq -r '.[0].databaseId' <<<"$runs")
             status=$(jq -r '.[0].status' <<<"$runs")
             created=$(date -u -d "$(jq -r '.[0].createdAt' <<<"$runs")" +%s)
-            if [ "$status" = queued ] && [ $((now - created)) -gt 1800 ]; then
+            # A run whose tests wait for a Mac after its build is healthy; a stuck one never started a job.
+            begun=$(gh run view "$oldest" --json jobs --jq '[.jobs[] | select(.status != "queued")] | length')
+            if [ "$status" = queued ] && [ "$begun" = 0 ] && [ $((now - created)) -gt 1800 ]; then
               echo "cancel run $oldest on $branch: queued $(((now - created) / 60)) min with $((count - 1)) newer run(s) waiting"
               gh run cancel "$oldest"
             fi
