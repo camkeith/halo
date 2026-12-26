@@ -83,6 +83,15 @@ struct AskOwnerView: View {
         session.requestComposerFocus()
     }
 
+    static func acceptQuickAsk(
+        _ chatID: String?, draft: AskSession.Draft, session: AskSession, library: LibraryWindowModel
+    ) -> Bool {
+        guard session.adoptDraft(draft) else { return false }
+        startNewChat(session: session, library: library)
+        if let chatID { library.state.open(.item(.chat, chatID)) }
+        return true
+    }
+
     private var conversation: some View {
         let appearance = AskAppearance.system
         let id = chatID
@@ -131,14 +140,33 @@ struct AskOwnerView: View {
                         .position(x: column.size.width / 2, y: column.size.height - band / 2)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
-                AskObservationScope { composer(appearance) }
-                    .frame(width: width)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
-                    .position(
-                        x: column.size.width / 2,
-                        y: id == nil
-                            ? landingFrame.minY + composerHeight / 2
-                            : column.size.height - HaloTokens.Layout.contentInset - composerHeight / 2)
+                AskObservationScope {
+                    if let id, let version = target?.versionID {
+                        HStack {
+                            Text("Viewing a search result.")
+                                .haloTextStyle(HaloTokens.Typography.callout)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                            Spacer(minLength: 8)
+                            Button("Open Current Chat") {
+                                guard chatID == id, library.state.askSearchVersionID == version else { return }
+                                library.state.openCurrentChat()
+                                session.requestComposerFocus()
+                            }
+                            .buttonStyle(HaloButtonStyle(.secondary))
+                        }
+                        .padding(HaloTokens.Spacing.md)
+                        .background(HaloTokens.Color.ground.color)
+                    } else {
+                        composer(appearance)
+                    }
+                }
+                .frame(width: width)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
+                .position(
+                    x: column.size.width / 2,
+                    y: id == nil
+                        ? landingFrame.minY + composerHeight / 2
+                        : column.size.height - HaloTokens.Layout.contentInset - composerHeight / 2)
             }
             .coordinateSpace(.named("askColumn"))
         }
@@ -155,19 +183,27 @@ struct AskOwnerView: View {
         }
     }
 
+    func landingState(starters: [String]) -> AskLandingState {
+        let snapshot = library.state.snapshot
+        let shipped = AskSession.shippedKinds(library.state.registry)
+        var kinds: Set<AskLandingState.Kind> = []
+        if shipped.contains(.meetings), !snapshot.meetings.isEmpty { kinds.insert(.meetings) }
+        if shipped.contains(.notes), !snapshot.notes.isEmpty { kinds.insert(.notes) }
+        if shipped.contains(.dictations), !snapshot.dictations.isEmpty { kinds.insert(.dictations) }
+        return AskLandingState(
+            kinds: kinds, hasLibraryItems: !kinds.isEmpty, dictationKey: library.state.dictationKeyName,
+            starters: starters, chats: session.recent.map(session.chatRow))
+    }
+
     private func landing(_ appearance: AskAppearance) -> some View {
         let now = library.state.now
         let calendar = Calendar.current
         let dictations = library.state.snapshot.dictations
-        let canSuggest = chatID == nil && session.scope.kinds.contains(.dictations)
+        let canSuggest = chatID == nil && !dictations.isEmpty && session.scope.kinds.contains(.dictations)
         let inputs =
             canSuggest
             ? StarterInputs(dictations: dictations, day: calendar.startOfDay(for: now), calendar: calendar) : nil
-        let state = AskLandingState(
-            kinds: [.dictations], hasLibraryItems: !dictations.isEmpty,
-            dictationKey: library.state.dictationKeyName,
-            starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [],
-            chats: session.recent.map(session.chatRow))
+        let state = landingState(starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [])
         return AskLandingView(
             state: state, appearance: appearance, leaving: chatID != nil, shortcut: landingShortcut,
             fillStarter: { question in
@@ -241,7 +277,7 @@ struct AskOwnerView: View {
     }
 
     private var webSurfaceIsCurrent: Bool {
-        library.state.section == .ask && library.state.overlay == nil && !library.state.isSearching
+        library.state.section == .ask && library.state.overlay == nil && !library.state.showsSearchResults
             && library.state.askSearchVersionID == nil
     }
 
@@ -450,7 +486,12 @@ struct AskSessionComposer: View {
         let model = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "Search only"
         let stoppableVersion = session.stoppableVersion(in: chatID)
         let showsFiles = chatID == nil || showsThreadDraft
-        let notice = composerNotice()
+        var notice = composerNotice()
+        if let retry = session.pasteRetryNotice {
+            notice = .init(
+                tone: .warning, text: [retry, notice?.text].compactMap { $0 }.joined(separator: " "),
+                box: notice?.box, actionTitle: notice?.actionTitle)
+        }
         return AskComposerView(
             text: Binding(get: { session.draft }, set: { session.updateDraft($0) }),
             origins: Binding(get: { session.draftOrigins }, set: { session.draftOrigins = $0 }),
@@ -480,7 +521,7 @@ struct AskSessionComposer: View {
                 micTooltip: dictationKey.map { "Click or hold \($0) to dictate" } ?? "Click to dictate",
                 micPopover: micRecovery?.popover,
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
-                historyHint: host == .main ? session.historyHint : nil,
+                historyHint: session.historyHint,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance,
                 web: session.hasWebSearch || session.needsWebSetup
@@ -511,15 +552,14 @@ struct AskSessionComposer: View {
                     micCheck?.cancel()
                     if let (controller, id) = activeDictation {
                         controller.cancelFromComposer(fieldID: id)
-                    } else if host == .main, let saved = session.restoreHistoryDraft() {
+                    } else if let saved = session.restoreHistoryDraft() {
                         field.replace(with: saved, caretAtStart: false)
                     } else {
                         escape()
                     }
                 },
                 history: { direction in
-                    guard host == .main,
-                        let recalled = session.recallHistory(older: direction == .up, in: chatID)
+                    guard let recalled = session.recallHistory(older: direction == .up, in: chatID)
                     else { return false }
                     field.replace(with: recalled, caretAtStart: direction == .up)
                     return true

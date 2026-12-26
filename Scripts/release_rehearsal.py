@@ -189,7 +189,7 @@ def unsigned_dmg(app, notices_file, out):
         run(DITTO, app, stage / "Halo.app")
         shutil.copyfile(notices_file, stage / NOTICES)
         (stage / "Applications").symlink_to("/Applications")
-        run(HDIUTIL, "create", "-quiet", "-format", "UDZO", "-volname", "Halo", "-srcfolder", stage, image)
+        run(HDIUTIL, "create", "-quiet", "-format", "UDZO", "-volname", "Drag Halo to Applications", "-srcfolder", stage, image)
         mount = work / "mount"
         mount.mkdir()
         run(HDIUTIL, "attach", "-quiet", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)

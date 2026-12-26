@@ -210,3 +210,9 @@ Conventions for every task:
 - [x] 17.11 Issue #195: the status item keeps the meeting's timer beside the mark from start to stop (`Content.meetingTimer`), through a dictation, a notice and Hide While Presenting; VoiceOver hears "Halo, listening, recording a meeting" while both run. Verify: `StatusItemTests.theMeetingTimerStaysBesideTheMarkThroughADictationAndPresenting` passes.
 - [x] 17.12 add-ask D26: Ask's Look in offers every shipped library kind (`AskSession.shippedKinds`), so Meetings joins Dictations and Chats, and a meeting hit is read as its transcript in speaker turns (`AskRetriever.meetingText`), not only its title. Verify: `AskRetrieverTests.lookInOffersMeetingsOnceTheSectionShips` and `aMeetingFoundByItsTranscriptGroundsAPassage` pass.
 - [ ] 17.13 (owner acceptance) Look at the menu bar timer beside the mark on a real menu bar in light and dark, with a dictation running and with Hide While Presenting on.
+
+## Flow review (2026-12-23)
+
+- [x] Allow dragging the recording or paused bar by its body. Keep the position within the display for this meeting and preserve the separate Pause and Stop controls.
+- [x] Default call audio to the identified app, keep all-app recording opt-in, and limit background Calendar reads to people who enabled Calendar call detection and meeting suggestions.
+- [ ] Exercise call audio through a live browser helper restart and drag the meeting controls between physical displays.

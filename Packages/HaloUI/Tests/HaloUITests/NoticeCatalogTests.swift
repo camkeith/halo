@@ -27,7 +27,7 @@ enum NoticeFixtures {
             NoticeCatalog.m4(modelID: "parakeet-ultra", modelName: model, neededGB: 1.2, freeGB: 0.4),
             NoticeCatalog.m5(modelID: "parakeet-ultra", modelName: model),
             NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model),
-            NoticeCatalog.m2(modelID: "qwen", modelName: model, isLanguageModel: true), NoticeCatalog.m6(count: 2),
+            NoticeCatalog.m2(modelID: "qwen", modelName: model, downloadOnly: true), NoticeCatalog.m6(count: 2),
             NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.library(.forgetRefused),
             NoticeCatalog.library(.forgetIncomplete), NoticeCatalog.library(.erasureIncomplete(.trash)),
             NoticeCatalog.c2(),
@@ -166,11 +166,14 @@ enum NoticeFixtures {
     @Test func theInventoryWordsForAnAppThatCannotBeTypedInto() {
         let d5 = NoticeCatalog.d5(app: "Figma")
         #expect(d5.title == "Halo can't type into Figma.")
-        #expect(d5.detail == "Copied. Allow it in System Settings.")
+        #expect(d5.detail == "Copied. Press ⌘V to paste.")
         #expect(d5.role == .warning)
         #expect(d5.trailing == .symbol("doc.on.clipboard"))
-        #expect(d5.action?.verb == "Open Privacy & Security")
-        #expect(d5.action?.activates == .systemSettings)
+        if #available(macOS 27.3, *) {
+            #expect(d5.action?.verb == "Choose an App…" && d5.action?.activates == .halo)
+        } else {
+            #expect(d5.action?.verb == "Open Privacy & Security" && d5.action?.activates == .systemSettings)
+        }
     }
 
     @Test func nothingHeardOffersAMicrophone() {

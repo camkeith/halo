@@ -46,6 +46,10 @@ import SwiftUI
     @ObservationIgnored private var localMouseMonitor: Any?
     @ObservationIgnored private var globalMouseMonitor: Any?
     @ObservationIgnored private var outsideClick = QuickAskDismissal()
+    #if DEBUG
+        /// Layout fixtures sample a visible panel while other apps can still receive clicks.
+        @ObservationIgnored var monitorsOutsideClicks = true
+    #endif
     @ObservationIgnored private var offsets: [CGDirectDisplayID: CGPoint] = [:]
     @ObservationIgnored private var appliedOrigin: CGPoint?
     /// Citations in Quick Ask open the same popover as the main window (D18): Play through the Dictations player,
@@ -248,6 +252,9 @@ import SwiftUI
     }
 
     private func installMouseMonitors() {
+        #if DEBUG
+            guard monitorsOutsideClicks else { return }
+        #endif
         guard localMouseMonitor == nil, globalMouseMonitor == nil else { return }
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
@@ -463,6 +470,7 @@ private struct QuickAskContent: View {
             .animation(nil, value: id)
             .transaction { $0.animation = nil }
             .task { await session.watchActivity() }
+            .task(id: id) { await session.watchHistory(in: id) }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
                 [weak controller] event in
                 if let controller, event.object as? NSWindow === controller.panel {

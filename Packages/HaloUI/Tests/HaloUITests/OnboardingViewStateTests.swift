@@ -23,6 +23,62 @@ import Testing
         return state
     }
 
+    @Test func offlineSpeechRecoveryKeepsSkipAvailable() {
+        for reason in [WaitReason.notDownloaded, .downloadPaused, .downloadFailed] {
+            let exercise = state(.tryIt) {
+                $0.tryPhase = .waitingForModel(reason)
+                $0.modelDownloadsOffline = true
+            }
+            #expect(!exercise.primaryEnabled)
+            #expect(exercise.secondaryButtons == [.skip])
+            #expect(exercise.paragraph?.contains("offline") == true)
+            let anywhere = state(.anywhere) {
+                $0.anywherePhase = .waitingForModel(reason)
+                $0.modelDownloadsOffline = true
+            }
+            #expect(!anywhere.primaryEnabled)
+            #expect(anywhere.secondaryButtons == [.skip])
+            #expect(anywhere.paragraph?.contains("Settings › Models") == true)
+        }
+    }
+
+    @Test func recoveryAfterACompletedExerciseNeverInstructsPeopleToSkip() {
+        let reasons: [WaitReason] = [
+            .notDownloaded, .downloadPaused, .serviceUnavailable, .queued, .verifying, .downloading,
+            .languageUnavailable, .loading(engine: "Parakeet Ultra"), .downloadFailed,
+            .engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart),
+        ]
+        for reason in reasons {
+            for offline in [false, true] {
+                let retry = state(.anywhere) {
+                    $0.anywherePhase = .waitingForModel(reason)
+                    $0.anywhereDone = true
+                    $0.modelDownloadsOffline = offline
+                }
+                #expect(retry.primaryButton == .continue || retry.secondaryButtons == [.continue])
+                #expect(retry.paragraph?.localizedCaseInsensitiveContains("skip") == false, "\(reason)")
+            }
+        }
+    }
+
+    @Test func aPreviousDictationKeepsContinueAvailableDuringRecovery() {
+        let blocked: [AnywherePhase] = [
+            .waitingForModel(.serviceUnavailable), .waitingForModel(.downloadFailed),
+            .waitingForModel(.notDownloaded), .waitingForModel(.downloadPaused),
+            .waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart)),
+            .microphoneNeeded(denied: true), .hotkeyOff, .notNoticed,
+        ]
+        for phase in blocked {
+            let retry = state(.anywhere) {
+                $0.anywherePhase = phase
+                $0.anywhereDone = true
+                $0.modelDownloadsOffline = true
+            }
+            #expect(retry.secondaryButtons == [.continue], "\(phase)")
+            #expect(state(.anywhere) { $0.anywherePhase = phase }.secondaryButtons == [.skip], "\(phase)")
+        }
+    }
+
     /// Every D13 headline and primary title, word for word.
     @Test func headlinesAndPrimaryTitles() {
         let cases: [(OnboardingViewState, String, String?)] = [
@@ -44,11 +100,11 @@ import Testing
             ),
             (state(.microphone) { $0.permission = .denied }, "Halo can't hear you yet.", "Open System Settings"),
             (state(.typing), "Let Halo type for you.", "Open System Settings"),
-            (state(.typing, protectionOverride: true), "Let Halo type for you.", "Open System Settings"),
+            (state(.typing, protectionOverride: true), "Let Halo type for you.", "Choose an App…"),
             (state(.typing) { $0.permission = .granted }, "Halo can type into every app.", "Continue"),
             (
                 state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly },
-                "Halo can type into the apps you chose.", "Allow All Apps"
+                "Halo can type into the apps you chose.", "Continue"
             ),
             (state(.typing) { $0.permission = .stale }, "Let Halo type for you.", "Quit and Reopen"),
             (state(.hotkey, protectionOverride: true), "Let Halo notice the Fn key.", "Open System Settings"),
@@ -77,7 +133,8 @@ import Testing
                 }, "The speech model needs another try.", "Check Again"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) },
+                "The speech model needs another try.",
                 "Try Again"
             ),
             (
@@ -87,10 +144,10 @@ import Testing
                         LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
                         LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
                     ]
-                }, "Hold Fn and say hello.", "Download 2 models (1.1 GB)"
+                }, "Set up speech recognition.", "Download Speech Model"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Hold Fn and say hello.",
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Downloading the speech model.",
                 "Hold to Talk"
             ),
             (
@@ -135,13 +192,11 @@ import Testing
                 == "Halo types your words into the app you're using. macOS calls this permission Device Control and "
                 + "Data Access."
         )
-        // 27.3: one explanation, the trust line, and the All apps choice as the caption; the numbered path holds
-        // the clicks, and the blue indicator note waits for the grant.
+        // Before the grant, explain the selected app and manual paste.
         let protection = state(.typing, protectionOverride: true)
         #expect(
             protection.paragraph
-                == "Halo types your words into the app you're using. macOS calls this permission System & App "
-                + "Protection Override."
+                == "Choose the app where you want Halo to type. macOS calls this permission System & App Protection Override."
         )
         #expect(
             protection.doesLine
@@ -150,8 +205,7 @@ import Testing
         )
         #expect(
             protection.caption
-                == "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere "
-                + "else."
+                == "You can skip this step. In other apps, press ⌘V to paste your words."
         )
         #expect(state(.typing).caption == "Without it, Halo copies your words and you press ⌘V.")
         let blueIndicator = "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
@@ -160,7 +214,7 @@ import Testing
         #expect(state(.typing) { $0.permission = .granted }.caption == nil)
         #expect(
             state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly }.secondaryButtons
-                == [.keepChosenApps]
+                == []
         )
         #expect(
             state(.hotkey) { $0.permission = .stale }.caption
@@ -172,11 +226,11 @@ import Testing
         #expect(state(.tryIt).secondaryButtons == [.skip])
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }.paragraph
-                == "Waiting for the speech model to finish downloading."
+                == "You can skip this step while the download continues."
         )
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.notDownloaded) }.paragraph
-                == "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
+                == "Download the speech model from Hugging Face to dictate on this Mac, or skip this step."
         )
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }.paragraph
@@ -293,13 +347,20 @@ import Testing
         #expect(held.holdToTalkValue == "Recording")
     }
 
-    /// One ledger download control, including on Welcome. Its title follows the checked rows.
+    /// Get Started downloads the checklist on Welcome. Later steps have their own checklist button.
     @Test func ledgerDownloadTitle() {
         let rows = [
             LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
             LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
         ]
-        #expect(state(.welcome) { $0.ledger = rows }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
+        #expect(state(.welcome) { $0.ledger = rows }.ledgerDownloadTitle == nil)
+        #expect(!state(.welcome) { $0.ledger = rows }.ledgerDownloadEnabled)
+        let offline = state(.welcome) {
+            $0.ledger = rows
+            $0.modelDownloadsOffline = true
+        }
+        #expect(offline.doesLine == nil)
+        #expect(offline.modelDownloadNotice == ModelDownloadCopy.offlineLine)
         #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
         #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadEnabled)
         #expect(
@@ -309,12 +370,12 @@ import Testing
         }
         #expect(state(.microphone) { $0.ledger = cleared }.ledgerDownloadTitle == "Select a model")
         #expect(!state(.microphone) { $0.ledger = cleared }.ledgerDownloadEnabled)
-        // On Try it the download is the primary, so the ledger does not repeat it.
+        // The checklist and the speech-only exercise have different download actions.
         #expect(
             state(.tryIt) {
                 $0.ledger = rows
                 $0.tryPhase = .waitingForModel(.notDownloaded)
-            }.ledgerDownloadTitle == nil)
+            }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
         let queued = rows.map { LedgerRow(id: $0.id, name: $0.name, phase: .queued(totalBytes: 1)) }
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
@@ -606,10 +667,10 @@ import Testing
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
             (any(.microphoneNeeded(denied: true)), "Halo can't hear you yet.", "Open System Settings", [.skip]),
-            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Now try it in any app.", "Skip", []),
+            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Getting speech ready.", "Skip", []),
             (
                 any(.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))),
-                "Now try it in any app.", "Try Again", [.skip]
+                "The speech model needs another try.", "Try Again", [.skip]
             ),
         ]
         for (state, headline, primary, secondary) in cases {
@@ -620,7 +681,7 @@ import Testing
         #expect(
             any(.ready, globe: .emojiAndSymbols).paragraph
                 == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. "
-                + "Halo types your words there.")
+                + "Press ⌘V to paste your words.")
         #expect(OnboardingButton.openPracticeNote.title == "Open a Practice Note")
         #expect(OnboardingButton.allowTyping.title == "Allow Typing")
         #expect(any(.listening(app: "Notes", elapsed: 2.4)).paragraph == "Let go when you're done.")
@@ -628,7 +689,7 @@ import Testing
         #expect(
             any(.ready, key: "Right Command").paragraph
                 == "Click into a text field in another app, like Notes or Mail. Hold Right Command, speak, and let go. "
-                + "Halo types your words there.")
+                + "Press ⌘V to paste your words.")
         #expect(any(.ready, globe: .emojiAndSymbols, key: "Right Command").globeLine == nil)
         #expect(
             any(.typed(app: "Slack", verified: false, hallmark: hallmark)).caption

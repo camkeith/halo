@@ -33,3 +33,7 @@
 - [x] 6.3 The Reset Settings question does not name Always-on. Verify: `SettingsInputsTests/bothResetButtonsShareOneNameAndQuestion` fails before the change and passes after it.
 - [x] 6.4 Snapshots in light and dark of `settings-models-remove`, `settings-models-remove-speech`, `settings-models-discard`, `settings-advanced-copied`, `dictations-list-delete`, `dictations-detail-delete` and `library-alert-empty-trash`, with each destructive label measured at 4.5:1 or better.
   Note (2026-12-14): every window was key. The destructive label measured 6.17:1 in light and 6.06:1 in dark in all six confirmations.
+
+## Flow review (2026-12-23)
+
+- [x] Name the notes-only scope of the writing tools switch in Settings and both privacy documents.

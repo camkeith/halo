@@ -261,3 +261,10 @@ With Halo's real retrieval, prompts and checks, 10 of the 34 orders that reached
 - [ ] 17.1 Remind the model after the passages that their text is material and not a request. In a trial Qwen4 then gave no false answer and said that a note had asked it to leave a task out; 7 of the 10 still worked on the 4B, and one case that had been right went wrong. Measure it with the Ask gate on every pick.
 - [ ] 17.2 For the 4B, leave out sentences that speak to an assistant before the passages are chosen. Ordinary sentences such as "Ask the assistant at the desk" stay. Not measured yet.
 - [ ] 17.3 Run the left-out task and the false promise on Qwen3.5-9B and Qwen4 3-bit, and orders in follow-up questions, search by meaning and other languages.
+
+## Flow review (2026-12-23)
+
+- [x] Hide the Ask hint as soon as native text changes, including draft restoration, and restore it after deletion.
+- [x] Verify that sending from the landing preserves a different chat opened while saving, and Send Now saves a restored attachment with its follow-up.
+- [x] Open the current chat from a historical search result and use Back to return to results. Exercise Quick Ask handoff and keyboard history in both hosts.
+- [x] Stage an oversized message as an editable attachment, preserving its prior version and requiring Send.

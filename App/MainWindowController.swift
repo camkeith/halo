@@ -154,6 +154,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if section != .ask {
             ask.presetScope(for: section.rawValue)
             model.state.select(.section(.ask))
+        } else if model.state.path.last == .askChatList {
+            model.state.back()
+        } else if model.state.askSearchVersionID != nil {
+            model.state.openCurrentChat()
         }
         model.state.overlay = nil
         model.state.lens.query = ""
@@ -197,6 +201,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// ⌘. in the main window: the composer's Stop, for the reply writing in the open chat.
     var stopReplyAction: (() -> Void)? {
         guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
+            model.state.askSearchVersionID == nil,
             case .item(.chat, let id)? = model.state.path.last, let ask,
             let versionID = ask.stoppableVersion(in: id)
         else { return nil }
@@ -206,7 +211,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// ⇧⌘A in the main window: the composer's `+`, on the landing or in an open chat.
     var attachFilesAction: (() -> Void)? {
         guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil, window.attachedSheet == nil,
-            model.state.path.last != .askChatList, let ask, ask.canMoveDraft
+            model.state.askSearchVersionID == nil, model.state.path.last != .askChatList, let ask, ask.canMoveDraft
         else { return nil }
         let window = window
         return { Task { await ask.attachFiles(in: window) } }
@@ -902,6 +907,8 @@ private struct FixedWindowHost: View {
         self.context = context
         self.choose = choose
         self.trashed = trashed
+        // AppKit measures the sheet before the library can answer.
+        sheet.rootView = AnyView(TemplatesSheet(mode: mode, templates: [], loading: true, actions: actions))
         sheet.representedObject = self
     }
 

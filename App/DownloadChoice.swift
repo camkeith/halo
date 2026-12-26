@@ -36,6 +36,10 @@ import Observation
     func contains(_ id: String) -> Bool { checked.contains(id) }
 
     func toggle(_ id: String) {
+        // Freeze the selection from older builds before a new check can expand their saved consent.
+        if progress.downloadConsent, progress.consentedModelIDs == nil {
+            progress.consentedModelIDs = firstRunOrder
+        }
         if checked.contains(id) {
             checked.remove(id)
         } else {
@@ -57,10 +61,10 @@ import Observation
         return installOrder.filter { firstRun.contains($0) }
     }
 
-    /// The models whose absence makes the status item say "Halo Needs Attention": the checked first-run models the
-    /// user has not removed. A removed model stays out of the launch resume, so counting it would nag forever.
+    /// A missing model needs attention only if a launch would resume it.
     var attentionOrder: [String] {
         let removed = progress.removedModels
-        return firstRunOrder.filter { !removed.contains($0) }
+        let requested = progress.consentedModelIDs
+        return firstRunOrder.filter { !removed.contains($0) && requested?.contains($0) != false }
     }
 }

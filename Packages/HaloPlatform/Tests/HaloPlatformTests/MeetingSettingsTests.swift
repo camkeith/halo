@@ -29,6 +29,18 @@ import Testing
         #expect(settings.lastProbe == nil)
     }
 
+    @Test func calendarDetectionRequiresBothChoices() {
+        let defaults = suite()
+        let settings = MeetingSettings(defaults: defaults)
+        #expect(settings.askWhenCallStarts)
+        #expect(!settings.calendarCallDetectionEnabled)
+        settings.recognizeCallsFromCalendar = true
+        #expect(settings.calendarCallDetectionEnabled)
+        #expect(MeetingSettings(defaults: defaults).calendarCallDetectionEnabled)
+        settings.askWhenCallStarts = false
+        #expect(!settings.calendarCallDetectionEnabled)
+    }
+
     @Test func valuesRoundTripThroughTheirKeys() {
         let defaults = suite()
         let settings = MeetingSettings(defaults: defaults)

@@ -18,8 +18,9 @@ import Testing
     /// The harness passes 4242 as Halo's own pid.
     static let halo = FrontmostApp(pid: 4242, bundleID: "io.github.camkeith.halo.dev", name: "Halo", bundleURL: nil)
 
-    /// The Any app step on macOS 26.1 with Input Monitoring, the Microphone and an engine for English.
+    /// The Any app step with Input Monitoring, the Microphone and an engine for English.
     private func harness(
+        osVersion: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 1, patchVersion: 0),
         configure: (OnboardingModelTests.FakeSystem) -> Void = { _ in }
     ) async -> Harness {
         let harness = Harness(
@@ -27,8 +28,12 @@ import Testing
             configure: {
                 $0.listen = true
                 configure($0)
-            }, prepare: { Self.ready })
-        _ = await eventually { harness.model.state.anywherePhase != .waitingForModel(.notDownloaded) }
+            }, readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            prepare: { Self.ready }, osVersion: osVersion, passed: [OnboardingModelTests.ultraID])
+        _ = await eventually {
+            harness.selfTests.speechStatus != nil
+                && harness.model.state.anywherePhase != .waitingForModel(.loading(engine: "Parakeet Ultra"))
+        }
         return harness
     }
 
@@ -62,20 +67,31 @@ import Testing
 
     // MARK: Phases
 
-    @Test func readyAsksForAnyApp() async {
-        let harness = await harness()
+    @Test(arguments: [ControlScope.notGranted, .chosenAppsOnly, .full])
+    func readyAsksForAnyApp(scope: ControlScope) async {
+        let harness = await harness(osVersion: OnboardingModelTests.macOS27Point3) {
+            $0.trusted = scope != .notGranted
+            $0.allApps = scope == .full
+        }
         defer { harness.cleanUp() }
         let state = harness.model.state
         #expect(state.currentStep == .anywhere)
         #expect(state.anywherePhase == .ready)
         #expect(state.headline == "Now try it in any app.")
+        let instruction =
+            switch scope {
+            case .notGranted: "Press ⌘V to paste your words."
+            case .chosenAppsOnly: "Halo types in the apps you chose. In other apps, press ⌘V to paste."
+            case .full: "Halo types your words there."
+            }
+        #expect(harness.monitor.report.scope == scope)
         #expect(
             state.paragraph
-                == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. Halo types "
-                + "your words there.")
+                == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. "
+                + instruction)
         #expect(
             state.doesLine
-                == "Halo types only while you hold its key, into the field you're in. It never records your screen.")
+                == "Halo never records your screen.")
         #expect(state.primaryTitle == "Skip")
         #expect(state.secondaryButtons == [.openPracticeNote])
         #expect(state.stepIndexLabel == "Step 6 of 6, Any app")
@@ -106,7 +122,7 @@ import Testing
             state.anywherePhase
                 == .typed(app: "Notes", verified: true, hallmark: "on this Mac · Parakeet Ultra · 0.21 s"))
         #expect(state.headline == "Typed into Notes.")
-        #expect(state.paragraph == "That's dictation in every app. Halo waits in the menu bar.")
+        #expect(state.paragraph == "Halo waits in the menu bar for your next dictation.")
         #expect(state.caption == nil)
         #expect(state.primaryTitle == "Continue")
         #expect(state.secondaryButtons == [.tryAgain])
@@ -120,6 +136,25 @@ import Testing
         #expect(harness.model.state.currentStep == .complete)
         let row = try #require(harness.model.state.completion.first { $0.name == "Any app" })
         #expect(row.value == "Tested · 0.21 s")
+        #expect(!harness.progress.skipped.contains(.anywhere))
+    }
+
+    @Test func continueKeepsTheResultWhenSpeechFailsOnRetry() async throws {
+        let harness = Harness(
+            step: .anywhere, configure: { $0.listen = true },
+            readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            readStatus: { throw SpeechServiceError.sessionNotFound }, passed: [OnboardingModelTests.ultraID])
+        defer { harness.cleanUp() }
+        await dictate(
+            harness, into: Self.notes, outcome: .inserted(.verified),
+            state: .inserted(.verified, appName: "Notes"))
+        harness.model.actions.perform(.tryAgain, asPrimary: false)
+        try #require(await eventually { harness.model.state.anywherePhase == .waitingForModel(.serviceUnavailable) })
+        #expect(harness.model.state.primaryButton == .tryAgain)
+        try #require(harness.model.state.secondaryButtons == [.continue])
+        harness.model.actions.perform(.continue, asPrimary: false)
+        #expect(harness.model.state.currentStep == .complete)
+        #expect(harness.model.state.completion.first { $0.name == "Any app" }?.value == "Tested · 0.21 s")
         #expect(!harness.progress.skipped.contains(.anywhere))
     }
 
@@ -145,14 +180,38 @@ import Testing
         #expect(state.headline == "Copied for Mail.")
         #expect(
             state.paragraph
-                == "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them.")
+                == "Halo put your words on the clipboard. Press ⌘V to paste them.")
         #expect(state.primaryTitle == "Continue")
         #expect(state.secondaryButtons == [.allowTyping])
         harness.model.actions.perform(.allowTyping, asPrimary: false)
+        #expect(harness.recorder.prompts == 1)
         #expect(harness.recorder.opened == [.typing])
         harness.model.actions.perform(.continue, asPrimary: true)
         let row = try #require(harness.model.state.completion.first { $0.name == "Any app" })
         #expect(row.value == "Copied, not typed")
+    }
+
+    @Test func chooseAppAfterCopyingRequestsOnlyTheNextSelection() async throws {
+        let harness = Harness(
+            step: .anywhere, configure: { $0.listen = true },
+            readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            prepare: { Self.ready }, osVersion: OnboardingModelTests.macOS27Point3,
+            passed: [OnboardingModelTests.ultraID])
+        defer { harness.cleanUp() }
+        try #require(await eventually { harness.model.state.anywherePhase == .ready })
+        await dictate(
+            harness, into: Self.mail, outcome: .failed(.copiedInstead(.typingOff, appName: "Mail")),
+            state: .failed(.copiedInstead(.typingOff, appName: "Mail")))
+        harness.model.actions.perform(.chooseApp, asPrimary: false)
+        harness.system.trusted = true
+        harness.system.allApps = false
+        harness.monitor.refresh()
+        try #require(harness.monitor.report.scope == .chosenAppsOnly)
+        try #require(harness.model.state.secondaryButtons == [.chooseApp])
+        harness.model.actions.perform(.chooseApp, asPrimary: false)
+        #expect(harness.recorder.prompts == 2)
+        #expect(harness.recorder.opened.isEmpty)
+        #expect(harness.recorder.guides.isEmpty)
     }
 
     @Test func messages() async {
@@ -219,7 +278,7 @@ import Testing
         #expect(
             state.paragraph
                 == "Click into a text field in another app, like Notes or Mail. Hold \(key), speak, and let go. "
-                + "Halo types your words there.")
+                + "Press ⌘V to paste your words.")
         let advice = "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo."
         #expect(state.globeLine == (fallback ? nil : advice))
         #expect(state.inlineButton == (fallback ? nil : .openKeyboardSettings))
@@ -247,6 +306,19 @@ import Testing
         #expect(harness.recorder.opened == [.inputMonitoring])
     }
 
+    @Test func readyServiceStillWaitsForSpeechCheck() async {
+        let gate = OnboardingModelTests.SampleGate()
+        let harness = Harness(
+            step: .anywhere, configure: { $0.listen = true },
+            readiness: [OnboardingModelTests.ultraID: OnboardingModelTests.installedModel],
+            prepare: { Self.ready }, makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.speechStatus == Self.ready })
+        #expect(harness.model.state.anywherePhase == .waitingForModel(.loading(engine: "Parakeet Ultra")))
+        gate.release()
+        #expect(await eventually { harness.model.state.anywherePhase == .ready })
+    }
+
     @Test func microphoneAndModelWaitUseTryItsCopy() async {
         let harness = await harness { $0.microphone = .notDetermined }
         defer { harness.cleanUp() }
@@ -255,7 +327,7 @@ import Testing
         let waiting = Harness(step: .anywhere, configure: { $0.listen = true })
         defer { waiting.cleanUp() }
         #expect(waiting.model.state.anywherePhase == .waitingForModel(.notDownloaded))
-        #expect(waiting.model.state.primaryTitle == "Download 2 models (1.1 GB)")
+        #expect(waiting.model.state.primaryTitle == "Download Speech Model")
         #expect(waiting.model.state.secondaryButtons == [.skip])
     }
 

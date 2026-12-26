@@ -30,6 +30,32 @@ import Testing
 
     // MARK: Bar meeting mode
 
+    @Test func stackedDisplaysGiveTheSharedEdgeToTheLowerDisplay() {
+        let frame = CGRect(x: -1200, y: 0, width: 1200, height: 800)
+        let lower = FloatingBarPanel.Display(id: 1, frame: frame, usableFrame: frame)
+        let above = frame.offsetBy(dx: 0, dy: frame.height)
+        let upper = FloatingBarPanel.Display(id: 2, frame: above, usableFrame: above)
+        let edge = CGPoint(x: frame.midX, y: frame.maxY)
+        #expect(lower.containsPointer(edge))
+        #expect(!upper.containsPointer(edge))
+        #expect(upper.containsPointer(CGPoint(x: frame.midX, y: frame.maxY + 1)))
+    }
+
+    @Test func draggedBarStaysInBoundsThroughPauseAndTimerUpdates() {
+        let panel = FloatingBarPanel(level: { -24 }, pause: {}, hide: {}, open: {})
+        defer { panel.close() }
+        let usable = CGRect(x: -1200, y: 50, width: 1200, height: 740)
+        let origin = CGPoint(x: -950, y: 360)
+        for state in [MeetingBarState.recording(elapsed: 10, level: -20), .paused(elapsed: 11)] {
+            let model = FloatingBarModel(kind: .meeting(state))
+            panel.place(model: model, usableFrame: usable, meetingOrigin: origin)
+            #expect(panel.barFrame.origin == origin)
+            panel.place(model: model, usableFrame: usable, meetingOrigin: CGPoint(x: 50, y: -100))
+            #expect(panel.barFrame.maxX == usable.maxX)
+            #expect(panel.barFrame.minY == usable.minY)
+        }
+    }
+
     @Test func meetingModeShowsTheTimer() {
         let shown = Self.choice(.recording("m1"), elapsedMilliseconds: 3_723_000)
         #expect(shown == .meeting(.recording(elapsed: 3_723, level: -24)))

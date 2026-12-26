@@ -114,10 +114,11 @@ public struct MeetingAudioStepState: Equatable, Sendable {
     public static let consentHeadline = "Before you record"
     public static let rowsHeadline = "Hear the other side of calls"
     public static let rowsParagraph =
-        "Halo is recording your side now. Allow Meeting audio to add the call, then close this window."
+        "Halo is recording your side now. Allow Meeting audio to add audio when Halo can identify the call app."
     public static let setUpHeadline = "Set up meetings"
     public static let audioName = "Meeting audio"
-    public static let audioDetail = "Hear the other side of calls. macOS asks for System Audio Recording."
+    public static let audioDetail =
+        "Capture audio from the call app. macOS asks for System Audio Recording."
     public static let dontAllowHint = "If you chose Don't Allow, turn on Halo in System Settings."
     public static let audioSettingsPath =
         "Privacy & Security \u{203A} Screen & System Audio Recording \u{203A} System Audio Recording Only"
@@ -181,7 +182,7 @@ public struct MeetingAudioStepState: Equatable, Sendable {
         case .notRequested: [.allowAudio, .skipAudio]
         case .waiting(let showsSettings): showsSettings ? [.openAudioSettings] : []
         case .granted: []
-        case .notGranted: [.openAudioSettings]
+        case .notGranted: [.allowAudio, .openAudioSettings]
         case .skipped: [.allowAudio]
         }
     }

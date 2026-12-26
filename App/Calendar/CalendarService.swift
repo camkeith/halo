@@ -40,6 +40,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     private(set) var access: CalendarAccessState = .notDetermined
     /// False until the first check answers: before it, `access` says nothing about what macOS allows.
     private(set) var hasCheckedAccess = false
+    private(set) var requestingAccess = false
     /// Day, Week and Month occurrences.
     private(set) var cache = CalendarOccurrenceCache()
     /// Year's light occurrences.
@@ -204,9 +205,26 @@ nonisolated struct CalendarSyncClock: Sendable {
 
     /// Show My Calendar (D11): asks for full access; a grant resets the store and fetches.
     @discardableResult func requestFullAccess() async -> CalendarAccessState {
+        guard !requestingAccess else { return access }
+        requestingAccess = true
+        defer { requestingAccess = false }
+        await requestAndApplyFullAccess()
+        return access
+    }
+
+    /// Try the native upgrade from write-only access before sending the user to System Settings.
+    func recoverAccess(openSettings: () async -> Void) async {
+        guard !requestingAccess else { return }
+        requestingAccess = true
+        defer { requestingAccess = false }
+        if apply(await store.checkAccess()) { refetch() }
+        if access == .writeOnly { await requestAndApplyFullAccess() }
+        if access != .fullAccess { await openSettings() }
+    }
+
+    private func requestAndApplyFullAccess() async {
         let check = await store.requestFullAccess()
         if apply(check) { refetch() }
-        return access
     }
 
     /// Re-reads the authorization; true when full access changed.

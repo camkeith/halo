@@ -67,7 +67,7 @@ import Testing
     }
 
     @Test(arguments: [CalendarAccessState.denied, .writeOnly])
-    func recoveryButtonOpensCalendarsSettingsWithoutRequestingAccess(_ access: CalendarAccessState) async throws {
+    func recoveryButtonOpensCalendarsSettingsWhenFullAccessIsUnavailable(_ access: CalendarAccessState) async throws {
         _ = NSApplication.shared
         let database = FakeCalendarDatabase()
         database.add(CalendarModelHarness.event("review", day: 9, hour: 11))
@@ -94,6 +94,7 @@ import Testing
         #expect(button(titled: "Open System Settings", in: host) == nil)
 
         database.setAuthorization(access)
+        database.state.withLock { $0.grant = access }
         await service.checkAccess()
         #expect(await eventually { model.occurrences.isEmpty })
         try #require(
@@ -101,13 +102,14 @@ import Testing
                 host.layoutSubtreeIfNeeded()
                 return button(titled: "Open System Settings", in: host) != nil
             }, "Calendar needs a recovery action after losing full access.")
+        #expect(backend.counters.withLock { $0.accessRequests } == 0)
         try #require(button(titled: "Open System Settings", in: host)).performClick(nil)
         try #require(await eventually { !workspace.opened.isEmpty })
         #expect(
             workspace.opened.map(\.absoluteString) == [
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
             ])
-        #expect(backend.counters.withLock { $0.accessRequests } == 0)
+        #expect(backend.counters.withLock { $0.accessRequests } == (access == .writeOnly ? 1 : 0))
         #expect(model.period.interval == week)
         #expect(showMyCalendar(in: host) == nil)
 

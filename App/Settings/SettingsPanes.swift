@@ -199,13 +199,20 @@ enum PrivacyPaneBuilder {
         _ report: HealthReport, history: PrivacySettingsViewState.History = .defaults,
         meetings: PrivacySettingsViewState.Meetings? = nil
     ) -> PrivacySettingsViewState {
-        PrivacySettingsViewState.make(
+        let typingAction: String?
+        if report.regime == .protectionOverride && report.scope != .full {
+            typingAction = HaloEdition.isAppStore ? nil : "Choose an App…"
+        } else {
+            typingAction =
+                HaloEdition.isAppStore ? "Open System Settings" : "Open \(report.regime.typingListName) Settings"
+        }
+        return PrivacySettingsViewState.make(
             PrivacySettingsInput(
                 microphoneWords: microphoneWords(report.microphone),
                 microphoneStatus: microphoneStatus(report.microphone),
                 typingName: HaloEdition.isAppStore ? "Pasting" : report.regime.typingListName,
                 typingWords: typingWords(report.scope),
-                typingStatus: typingStatus(report.scope),
+                typingStatus: typingStatus(report.scope), typingActionTitle: typingAction,
                 inputMonitoringWords: report.inputMonitoring ? "Allowed" : "Not allowed",
                 inputMonitoringStatus: report.inputMonitoring ? .ready : .attention,
                 hotkeyLine: !report.inputMonitoring && report.hotkeyReady
@@ -242,7 +249,7 @@ enum PrivacyPaneBuilder {
     private static func typingStatus(_ scope: ControlScope) -> HealthStatus {
         switch scope {
         case .full: .ready
-        case .chosenAppsOnly: .attention
+        case .chosenAppsOnly: .ready
         case .notGranted: HaloEdition.isAppStore ? .info : .problem
         }
     }
@@ -377,6 +384,8 @@ enum MeetingsPaneBuilder {
             summaryNote: summaryNote,
             template: settings.summaryTemplate.rawValue,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
-            meetingAudio: audio, calendar: calendarRow, models: models)
+            meetingAudio: audio, calendar: calendarRow, models: models,
+            captureAllAppAudio: settings.captureAllAppAudio,
+            recognizeCallsFromCalendar: settings.recognizeCallsFromCalendar)
     }
 }

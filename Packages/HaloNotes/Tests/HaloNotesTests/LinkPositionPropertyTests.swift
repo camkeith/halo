@@ -161,7 +161,7 @@ import Testing
         }
     }
 
-    /// Import without a new title and export to the same folder give the same bytes back, but for the destinations.
+    /// Import without a new title and export to the same folder preserve the body, including Markdown extensions.
     static func importAndExportKeepEveryByte(_ note: Note, _ paths: [String]) throws {
         let imported = VaultLinks.importing(in: note.text, from: "From.md", notes: paths + ["From.md"])
         try #require(imported.change.text == note.text, "\(note.text.debugDescription)")
@@ -170,16 +170,9 @@ import Testing
             [VaultExportNote(id: "from", title: "From", folder: "", body: imported.change.text)] + targets
         ) { _, proposed, _ in proposed }
         let file = try #require(files.first { $0.path == "From.md" })
-        var expected = note.text
-        // `10)` on the line after `[b](` is a target of its own.
-        let links = HaloMarkdown.parse(note.text).links.filter { $0.syntax == .markdown && $0.target.hasPrefix("N") }
-        for link in links.sorted(by: { $0.targetRange.location > $1.targetRange.location }) {
-            expected = (expected as NSString).replacingCharacters(
-                in: link.targetRange, with: String(link.target.dropLast(3)))
-        }
         try #require(
             String(decoding: file.bytes, as: UTF8.self)
-                == FrontMatterEditor.setValue(.scalar("from"), for: "halo-id", in: expected),
+                == FrontMatterEditor.setValue(.scalar("from"), for: "halo-id", in: note.text),
             "\(note.text.debugDescription)")
     }
 }

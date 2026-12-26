@@ -271,6 +271,8 @@ enum AskViewInputs {
                 result = replyResult(
                     reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
                     canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing,
+                    canAttachAsFile: canChangeVersion
+                        && session.canAttachMessageAsFile(version, in: transcript.thread.id),
                     smallerModel: smallerName)
             }
             let blocks = replyBlocks(text, final: result != .working, citations: citations)
@@ -302,6 +304,7 @@ enum AskViewInputs {
                 readAloudAvailable: readable != nil || reading, reading: reading,
                 ordinal: version.ordinal, count: count,
                 retryAvailable: canRetry && result != .working && result != .noModel && result.notice?.recovery == nil
+                    && details?.failure != AskLogLine.FailureReason.tooLong.rawValue
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
                 copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
                 canCancelWait: queueStatus != nil && canChangeVersion,
@@ -321,6 +324,9 @@ enum AskViewInputs {
                         recover: { recovery in
                             switch recovery {
                             case .retry, .tryAgain: Task { await session.retryAsking(version.id) }
+                            case .attachAsFile:
+                                guard canChangeVersion, isShowingChat() else { return }
+                                session.attachMessageAsFile(version, in: transcript.thread.id)
                             case .useSmaller:
                                 let smaller: ModelSpec.ID? = session.smallerModel(than: reply?.modelID)?.id
                                 if let smaller { Task { await session.retry(version.id, using: smaller) } }
@@ -331,7 +337,6 @@ enum AskViewInputs {
                                 Task {
                                     await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id)
                                 }
-                            default: break
                             }
                         },
                         copy: {
@@ -413,7 +418,7 @@ enum AskViewInputs {
 
     static func replyResult(
         _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false,
-        canRetryFailedReply: Bool = false, smallerModel: String? = nil
+        canRetryFailedReply: Bool = false, canAttachAsFile: Bool = false, smallerModel: String? = nil
     ) -> AskReplyResult {
         let canTryAgain = canRetry || canRetryFailedReply
         return switch reply?.state {
@@ -424,6 +429,8 @@ enum AskViewInputs {
         case .stopped: .stopped
         case .done where reply?.modelID == nil && reply?.text.isEmpty == false: .noModel
         case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
+        case .failed where details?.failure == AskLogLine.FailureReason.tooLong.rawValue:
+            tooLongFailure(modelID: reply?.modelID, canAttach: canAttachAsFile, quickAsk: canRetryFailedReply)
         case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
             .failed(
                 "The model service quit while answering. Your question is kept.",
@@ -441,6 +448,14 @@ enum AskViewInputs {
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }
+    }
+
+    static func tooLongFailure(modelID: ModelSpec.ID?, canAttach: Bool, quickAsk: Bool) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "this model"
+        let message = "This message is too long for \(name)."
+        if canAttach { return .failed("\(message) Attach it as a file instead.", recovery: .attachAsFile) }
+        if quickAsk { return .failed("\(message) Choose Open in Halo to edit it.") }
+        return .failed("\(message) Try a shorter message.")
     }
 
     static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {

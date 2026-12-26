@@ -106,14 +106,17 @@ public struct TemplatesSheetActions {
 public struct TemplatesSheet: View {
     let mode: TemplatesSheetMode
     let templates: [TemplateRow]
+    let loading: Bool
     let actions: TemplatesSheetActions
     @State private var selection: String?
 
     public init(
-        mode: TemplatesSheetMode, templates: [TemplateRow], selection: String? = nil, actions: TemplatesSheetActions
+        mode: TemplatesSheetMode, templates: [TemplateRow], selection: String? = nil, loading: Bool = false,
+        actions: TemplatesSheetActions
     ) {
         self.mode = mode
         self.templates = templates
+        self.loading = loading
         self.actions = actions
         _selection = State(initialValue: selection ?? templates.first?.id)
     }
@@ -124,7 +127,10 @@ public struct TemplatesSheet: View {
                 .haloTextStyle(HaloTokens.Typography.titlePane)
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
-            if templates.isEmpty {
+            if loading {
+                ProgressView("Loading templates…")
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            } else if templates.isEmpty {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     Text(NoteInspectorCopy.noTemplates)
                         .haloTextStyle(HaloTokens.Typography.label)
@@ -176,6 +182,10 @@ public struct TemplatesSheet: View {
         .padding(HaloTokens.Spacing.xl)
         .frame(width: 440)
         .background(HaloTokens.Color.surface.color)
+        .onExitCommand { actions.close() }
+        .onChange(of: templates.map(\.id)) { _, ids in
+            if !ids.contains(where: { $0 == selection }) { selection = ids.first }
+        }
     }
 }
 

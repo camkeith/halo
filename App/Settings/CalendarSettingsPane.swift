@@ -19,7 +19,8 @@ struct CalendarSettingsPane: View {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     Text(
                         "Halo reads your calendar while Calendar is open. "
-                            + "Event details stay in memory and are never saved by Halo."
+                            + "A recorded meeting can keep its event title, identifier and date. "
+                            + "If you connect Calendar History, Halo also saves past events in your library."
                     )
                     Text(
                         "Changes appear here as soon as your Mac's calendar has them. "
@@ -75,7 +76,8 @@ struct CalendarSettingsPane: View {
         } else if section.offersCalendarAccessRecovery,
             case .shown(let help) = section.router.availability(.openCalendarAccessSettings)
         {
-            CalendarBannerButton(title: "Open System Settings", help: help) {
+            CalendarBannerButton(title: "Open System Settings", enabled: !section.requestingCalendarAccess, help: help)
+            {
                 Task { await section.openCalendarAccessSettings() }
             }
             .fixedSize()

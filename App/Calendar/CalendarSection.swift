@@ -48,7 +48,7 @@ import SwiftUI
     /// The header on screen, whose title and hidden button the menus act through.
     @ObservationIgnored var mountedHeader: UUID?
     private var dismissedAccessPrompt = false
-    private(set) var requestingCalendarAccess = false
+    var requestingCalendarAccess: Bool { model.service.requestingAccess }
     private(set) var searchSnapshot: CalendarSearchSnapshot?
     var selectedSearchResult: CalendarObjectKey?
     private var searchEpoch = 0
@@ -232,15 +232,13 @@ import SwiftUI
     }
 
     func requestCalendarAccess() async {
-        guard model.service.access == .notDetermined, !requestingCalendarAccess else { return }
-        requestingCalendarAccess = true
-        defer { requestingCalendarAccess = false }
+        guard model.service.access == .notDetermined else { return }
         await model.service.requestFullAccess()
     }
 
     func openCalendarAccessSettings() async {
         guard offersCalendarAccessRecovery else { return }
-        await router.perform(.openCalendarAccessSettings)
+        await model.service.recoverAccess { await router.perform(.openCalendarAccessSettings) }
     }
 
     // MARK: Header
@@ -908,7 +906,8 @@ struct CalendarSectionView: View {
 
     @ViewBuilder private var recoveryButton: some View {
         if case .shown(let help) = section.router.availability(.openCalendarAccessSettings) {
-            CalendarBannerButton(title: "Open System Settings", help: help) {
+            CalendarBannerButton(title: "Open System Settings", enabled: !section.requestingCalendarAccess, help: help)
+            {
                 Task { await section.openCalendarAccessSettings() }
             }
             .fixedSize()

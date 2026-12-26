@@ -132,6 +132,28 @@ import Testing
         #expect(Frame.frame(anchor: .bar(corner), visible: visible, size: size).minX == visible.minX)
     }
 
+    @Test(arguments: [false, true]) func aDraggedBarTriesAboveBeforeMovingSideways(rightToLeft: Bool) {
+        let visible = CGRect(x: -900, y: 40, width: 768, height: 500)
+        let bar = CGRect(x: visible.minX + (rightToLeft ? 128 : 400), y: 210, width: 240, height: 40)
+        let size = CGSize(width: Frame.width, height: 80)
+        let frame = Frame.frame(anchor: .bar(bar), visible: visible, size: size, rightToLeft: rightToLeft)
+        #expect(frame.minY == bar.maxY + Frame.gap)
+        #expect(frame.midX == bar.midX)
+        #expect(visible.contains(frame))
+        #expect(!frame.intersects(bar))
+        #expect(!frame.intersects(Frame.toastArea(visible: visible, rightToLeft: rightToLeft)))
+    }
+
+    @Test(arguments: [false, true]) func aShortDisplayFitsTheCardBesideTheBar(rightToLeft: Bool) {
+        let visible = CGRect(x: 130, y: -340, width: 860, height: 195)
+        let bar = CGRect(x: visible.minX + (rightToLeft ? 0 : 620), y: -262, width: 240, height: 40)
+        let size = CGSize(width: Frame.width, height: 88)
+        let frame = Frame.frame(anchor: .bar(bar), visible: visible, size: size, rightToLeft: rightToLeft)
+        #expect(visible.contains(frame))
+        #expect(!frame.intersects(bar))
+        #expect(!frame.intersects(Frame.toastArea(visible: visible, rightToLeft: rightToLeft)))
+    }
+
     /// The card never covers a toast (correction of task 4.5): on every display width, in both directions, for the
     /// bar's own places and with a tall card.
     @Test func itNeverMeetsAToast() {

@@ -25,7 +25,7 @@ public struct CallActivity: Sendable, Equatable {
 /// calendar event with a meeting link is in progress. The app id and name are never logged (D21).
 public struct CallCandidate: Sendable, Equatable {
     public var pid: pid_t
-    /// The app's bundle id, with a helper mapped to its app by prefix (`com.apple.WebKit.GPU` is Safari's).
+    /// The app's bundle ID, with known helper IDs mapped to their owning app.
     public var appID: String?
     /// The name the offer shows: "Zoom is using your mic."
     public var name: String
@@ -54,7 +54,7 @@ public actor CallDetector {
     /// How long a process runs input before it is a candidate.
     public static let candidateSeconds = 5.0
 
-    /// The known meeting apps and browsers; a bundle id matches an entry exactly or as `<entry>.` prefix (helpers).
+    /// Known meeting apps and browsers, including separate release channels.
     static let knownApps: [(id: String, name: String)] = [
         ("us.zoom.xos", "Zoom"),
         ("com.microsoft.teams2", "Microsoft Teams"),
@@ -64,18 +64,44 @@ public actor CallDetector {
         ("com.apple.FaceTime", "FaceTime"),
         ("com.hnc.Discord", "Discord"),
         ("com.google.Chrome", "Google Chrome"),
+        ("com.google.Chrome.canary", "Google Chrome Canary"),
         ("com.apple.Safari", "Safari"),
-        ("com.apple.WebKit", "Safari"),
         ("com.microsoft.edgemac", "Microsoft Edge"),
         ("org.mozilla.firefox", "Firefox"),
         ("company.thebrowser.Browser", "Arc"),
     ]
 
-    /// The known app a bundle id belongs to, mapping helpers by prefix.
+    /// Only an exact app or helper ID identifies a known app.
     public static func knownApp(for bundleID: String?) -> (id: String, name: String)? {
         guard let bundleID else { return nil }
-        return knownApps.first { bundleID == $0.id || bundleID.hasPrefix($0.id + ".") }
+        let appID = helperOwners[bundleID] ?? bundleID
+        guard let known = knownApps.first(where: { $0.id == appID }) else { return nil }
+        return (known.id, known.name)
     }
+
+    static func sharedWebKitProcess(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return bundleID == "com.apple.WebKit" || bundleID.hasPrefix("com.apple.WebKit.")
+    }
+
+    private static let helperOwners: [String: String] = {
+        let chromiumApps = [
+            "com.google.Chrome", "com.google.Chrome.canary", "com.microsoft.edgemac",
+            "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "com.hnc.Discord", "company.thebrowser.Browser",
+        ]
+        let chromiumHelpers = ["helper", "helper.gpu", "helper.plugin", "helper.renderer"]
+        var owners: [String: String] = [:]
+        for app in chromiumApps {
+            for helper in chromiumHelpers { owners["\(app).\(helper)"] = app }
+        }
+        for helper in [
+            "us.zoom.ZoomMeeting", "us.zoom.ZoomHybridConf", "us.zoom.ZoomCefHelper",
+            "us.zoom.ZoomCefHelper.gpu", "us.zoom.ZoomCefHelper.plugin", "us.zoom.ZoomCefHelper.renderer",
+        ] {
+            owners[helper] = "us.zoom.xos"
+        }
+        return owners
+    }()
 
     private enum CalendarCheck {
         case pending(UUID)
@@ -155,13 +181,16 @@ public actor CallDetector {
     public func refresh() async {
         let time = now()
         processes = source.processes().filter { $0.pid != ownPID }
-        let running = Set(processes.filter(\.runsInput).map(\.pid))
+        // Safari and other WKWebView clients can use the same WebKit executables. Keep their raw audio activity
+        // for meeting lifecycle decisions, but do not identify an app or query Calendar on their behalf.
+        let attributable = processes.filter { $0.runsInput && !Self.sharedWebKitProcess($0.bundleID) }
+        let running = Set(attributable.map(\.pid))
         inputSince = inputSince.filter { running.contains($0.key) }
         calendar = calendar.filter { running.contains($0.key) }
         for pid in running where inputSince[pid] == nil { inputSince[pid] = time }
 
-        let due = processes.filter { process in
-            process.runsInput && Self.knownApp(for: process.bundleID) == nil && calendar[process.pid] == nil
+        let due = attributable.filter { process in
+            Self.knownApp(for: process.bundleID) == nil && calendar[process.pid] == nil
                 && time - (inputSince[process.pid] ?? time) >= Self.candidateSeconds
         }
         publish(at: time)

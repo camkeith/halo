@@ -468,7 +468,7 @@ class PackageRelease:
             ready = work / "ready"
             ready.mkdir(mode=0o700)
             image = ready / self.dmg.name
-            self.run(HDIUTIL, "create", "-format", "UDZO", "-volname", "Halo", "-srcfolder", stage, image)
+            self.run(HDIUTIL, "create", "-format", "UDZO", "-volname", "Drag Halo to Applications", "-srcfolder", stage, image)
             self.run(CODESIGN, "--sign", self.identity, "--timestamp", image)
             self.check_signed_dmg(image)
             receipt = self.notarize(image, different_from=app["submission_id"])

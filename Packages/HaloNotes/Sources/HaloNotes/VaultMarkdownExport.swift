@@ -101,10 +101,10 @@ public enum VaultMarkdownExport {
             noteID: String, body: String, occurrences: [VaultExportOccurrence], reviewed: Set<NSRange> = []
         ) throws -> VaultExportFile {
             guard let source = notePaths[noteID] else { throw VaultExportError.invalidPath }
-            func path(to target: VaultExportOccurrence.Target?) -> String? {
+            func path(to target: VaultExportOccurrence.Target?, wiki: Bool = false) -> String? {
                 switch target {
                 case .note(let id):
-                    return notePaths[id].map { relative(from: source, to: $0, droppingMarkdownExtension: true) }
+                    return notePaths[id].map { relative(from: source, to: $0, droppingMarkdownExtension: wiki) }
                 case .attachment(let id):
                     return attachmentPaths[id].map { relative(from: source, to: $0, droppingMarkdownExtension: false) }
                 case nil:
@@ -115,7 +115,9 @@ public enum VaultMarkdownExport {
             let links = HaloMarkdown.parse(body).links.filter { $0.targetKey?.isEmpty == false }
             let rewritten: (text: String, linksLeft: Int)
             if let targets = targets(of: links, occurrences: occurrences, reviewed: reviewed) {
-                rewritten = rewrite(body, links: links) { path(to: targets[$0.range] ?? nil) }
+                rewritten = rewrite(body, links: links) {
+                    path(to: targets[$0.range] ?? nil, wiki: $0.syntax == .wikilink)
+                }
             } else {
                 rewritten = (body, min(links.count, occurrences.count { path(to: $0.target) != nil }))
             }
@@ -243,7 +245,7 @@ public enum VaultMarkdownExport {
         return rewrite(body, links: HaloMarkdown.parse(body).links) { link in
             guard let target = linkTarget(link) else { return nil }
             if let note = unique(notes, matching: target) {
-                return relative(from: source, to: note.path, droppingMarkdownExtension: true)
+                return relative(from: source, to: note.path, droppingMarkdownExtension: link.syntax == .wikilink)
             }
             if let path = uniqueAttachment(target, in: attachments) {
                 return relative(from: source, to: path, droppingMarkdownExtension: false)

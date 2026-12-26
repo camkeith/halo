@@ -23,6 +23,7 @@ struct CalendarEvent: Sendable, Equatable {
 @MainActor protocol CalendarSource: AnyObject {
     /// Full access to events is granted. Reads the status only; never prompts.
     var hasFullAccess: Bool { get }
+    var hasWriteOnlyAccess: Bool { get }
     /// Asks for full access (the first-use window and Settings › Meetings only); returns whether it was granted.
     func requestFullAccess() async -> Bool
     /// The events that overlap `start` to `end`, as `EKEventStore.events(matching:)` returns them.
@@ -34,6 +35,7 @@ struct CalendarEvent: Sendable, Equatable {
     private let store = EKEventStore()
 
     var hasFullAccess: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
+    var hasWriteOnlyAccess: Bool { EKEventStore.authorizationStatus(for: .event) == .writeOnly }
 
     func requestFullAccess() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -92,6 +94,7 @@ struct MeetingCalendarLink: Sendable, Equatable {
     }
 
     var hasAccess: Bool { source.hasFullAccess }
+    var hasWriteOnlyAccess: Bool { source.hasWriteOnlyAccess }
 
     func requestAccess() async -> Bool { await source.requestFullAccess() }
 
@@ -126,10 +129,10 @@ struct MeetingCalendarLink: Sendable, Equatable {
             itemID: key.itemID, original: original)
     }
 
-    /// Whether an event with a meeting link is in progress (or starts within 10 minutes): the call detector's
-    /// calendar rule (D12). One read, only with access.
-    func linkedEventInProgress() -> Bool {
-        currentEvent().map(Self.hasMeetingLink) ?? false
+    /// The call detector reads once, only when the owner enables Calendar detection and grants Calendar access.
+    func linkedEventInProgress(whenCalendarDetectionEnabled: Bool) -> Bool {
+        guard whenCalendarDetectionEnabled else { return false }
+        return currentEvent().map(Self.hasMeetingLink) ?? false
     }
 
     private func currentEvent() -> CalendarEvent? {

@@ -78,7 +78,7 @@ extension LocalStore {
             : "(n.current_version_id = note_version.id OR \(NoteHistory.visibleVersionSQL))"
         return """
             e.layer = 'A' AND e.status = 'accepted' AND ev.episode_kind = 'note_version'
-            AND ev.span_start >= 0 AND ev.span_end > ev.span_start
+            AND ev.span_start >= 0
             AND n.trashed_at IS NULL AND \(version)
             """
     }
@@ -105,7 +105,7 @@ extension LocalStore {
                     \(Self.vaultNoteEvidenceJoins)
                     \(Self.vaultNoteLinkTargetJoins)
                     WHERE ev.id > ? AND \(eligibility) \(filter)
-                      AND (target.id IS NOT NULL OR a.id IS NOT NULL)
+                      AND ev.span_end > ev.span_start AND (target.id IS NOT NULL OR a.id IS NOT NULL)
                       AND \(Self.vaultNoteLinkTypes)
                     ORDER BY ev.id LIMIT ?
                     """, arguments: parameters
@@ -172,6 +172,8 @@ extension LocalStore {
                         (SELECT MIN(n.id) FROM edge e JOIN edge_evidence ev ON ev.edge_id = e.id
                           \(Self.vaultNoteEvidenceJoins)
                           WHERE e.dst_key = 'attachment:' || a.id AND e.type IN ('LINKS_TO', 'EMBEDS') AND \(eligibility)
+                            -- An empty legacy range still identifies the file, but cannot place a link.
+                            AND ev.span_end >= ev.span_start
                         ) AS reference_id
                       FROM attachment a JOIN note owner ON owner.id = a.note_id
                       WHERE a.id > ? AND a.content_type IN (\(types))

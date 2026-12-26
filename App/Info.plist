@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Halo hears the other side of your calls so it can transcribe them on this Mac.</string>
+	<string>Halo records the call app audio during meetings you start. If you choose to include audio from all apps, other app sounds may be recorded too.</string>
 	<key>HaloXPCTeamIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
 	<key>NSServices</key>

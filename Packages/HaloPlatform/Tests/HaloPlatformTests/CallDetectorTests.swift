@@ -175,22 +175,40 @@ import Testing
         #expect(harness.queries.withLock { $0 } == 1)
     }
 
-    @Test func knownAppsNeverReadTheCalendar() async {
+    @Test func sharedWebKitGetsNeitherAnOfferNorCalendarClassification() async {
         let harness = Harness(linked: true)
         let detector = harness.detector()
         harness.list.set([FakeProcessList.process("com.apple.WebKit.GPU", pid: 60, input: true)])
         await detector.refresh()
         harness.at(5)
         await detector.refresh()
-        #expect(await detector.activity.candidates.map(\.name) == ["Safari"])
+        #expect(await detector.activity.input.map(\.pid) == [60])
+        #expect(await detector.activity.candidates.isEmpty)
+        #expect(harness.queries.withLock { $0 } == 0)
+    }
+
+    @Test func verifiedSafariStillProducesAnOfferWithoutReadingCalendar() async {
+        let harness = Harness(linked: true)
+        let detector = harness.detector()
+        harness.list.set([
+            FakeProcessList.process("com.apple.Safari", pid: 61, input: true),
+            FakeProcessList.process("com.apple.WebKit.GPU", pid: 60, input: true),
+        ])
+        await detector.refresh()
+        harness.at(5)
+        await detector.refresh()
+        #expect(
+            await detector.activity.candidates == [
+                CallCandidate(pid: 61, appID: "com.apple.Safari", name: "Safari", byCalendar: false)
+            ])
         #expect(harness.queries.withLock { $0 } == 0)
     }
 
     @Test(arguments: [
         ("us.zoom.xos", "Zoom"),
         ("com.google.Chrome.helper", "Google Chrome"),
-        ("com.google.Chrome.canary", "Google Chrome"),
-        ("com.apple.WebKit.GPU", "Safari"),
+        ("com.google.Chrome.canary", "Google Chrome Canary"),
+        ("com.google.Chrome.canary.helper", "Google Chrome Canary"),
         ("com.apple.Safari", "Safari"),
         ("com.microsoft.teams2.helper", "Microsoft Teams"),
         ("Cisco-Systems.Spark", "Webex"),
@@ -200,13 +218,15 @@ import Testing
         ("com.hnc.Discord.helper", "Discord"),
         ("com.tinyspeck.slackmacgap.helper", "Slack"),
     ])
-    func helperBundleIDsMapToTheirAppByPrefix(bundleID: String, name: String) {
+    func knownHelperBundleIDsMapToTheirApp(bundleID: String, name: String) {
         #expect(CallDetector.knownApp(for: bundleID)?.name == name)
     }
 
-    @Test func prefixesNeedADotBoundary() {
+    @Test func appIDPrefixesDoNotIdentifyAnotherApp() {
+        #expect(CallDetector.knownApp(for: "com.google.Chrome.unknown") == nil)
         #expect(CallDetector.knownApp(for: "us.zoom.xosx") == nil)
         #expect(CallDetector.knownApp(for: "com.apple.SafariTechnologyPreview") == nil)
+        #expect(CallDetector.knownApp(for: "com.apple.WebKit.GPU") == nil)
         #expect(CallDetector.knownApp(for: nil) == nil)
     }
 

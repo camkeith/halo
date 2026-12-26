@@ -24,6 +24,7 @@ import Testing
             ? QuickAskController(
                 session: session, visibleFrame: { NSScreen.main?.visibleFrame }, dictationKey: { "Fn" },
                 present: { $0.orderFrontRegardless() }, openInHalo: { _, _ in false }) : nil
+        quick?.monitorsOutsideClicks = false
         quick?.summon()
         let window = try #require(quick?.panel as NSWindow? ?? main?.window)
         window.setFrameAutosaveName("")
@@ -78,6 +79,7 @@ import Testing
             ? QuickAskController(
                 session: session, visibleFrame: { NSScreen.main?.visibleFrame }, dictationKey: { "Fn" },
                 present: { $0.orderFrontRegardless() }, openInHalo: { _, _ in false }) : nil
+        quick?.monitorsOutsideClicks = false
         quick?.summon()
         let window = try #require(quick?.panel as NSWindow? ?? main?.window)
         window.setFrameAutosaveName("")

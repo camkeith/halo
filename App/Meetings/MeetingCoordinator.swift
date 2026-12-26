@@ -37,7 +37,7 @@ enum MeetingStartSource: Sendable, Equatable {
         var store: any MeetingStore
         var speech: any MeetingSpeech
         var makeMic: @MainActor () -> any MeetingMicSource
-        var makeSystemAudio: @MainActor () -> any SystemAudioSource
+        var makeSystemAudio: @MainActor (SystemAudioTap.Scope) -> any SystemAudioSource
         var probe: any TapProbeRunner
         var calendar: CalendarLink
         var settings: MeetingSettings
@@ -72,6 +72,7 @@ enum MeetingStartSource: Sendable, Equatable {
         var stoppedAt: Date
         var availableAt: Date
         var durationMs: Int
+        var audioScope: SystemAudioTap.Scope?
 
         var deadline: Date { availableAt.addingTimeInterval(MeetingCoordinator.resumeSeconds) }
     }
@@ -97,6 +98,7 @@ enum MeetingStartSource: Sendable, Equatable {
         let captions: LiveCaptions
         let offsetMs: Int
         let redactionGeneration: Int
+        var audioScope: SystemAudioTap.Scope?
         var inPerson: Bool
         var candidate: CallCandidate?
         var calendarEnd: Date?
@@ -126,13 +128,14 @@ enum MeetingStartSource: Sendable, Equatable {
 
         init(
             id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
-            route: OutputRoute, now: Date, redactionGeneration: Int
+            route: OutputRoute, now: Date, redactionGeneration: Int, audioScope: SystemAudioTap.Scope?
         ) {
             self.id = id
             self.recorder = recorder
             self.captions = captions
             self.offsetMs = offsetMs
             self.redactionGeneration = redactionGeneration
+            self.audioScope = audioScope
             self.inPerson = inPerson
             self.route = route
             bleed = BleedDetector(route: route)
@@ -318,11 +321,13 @@ enum MeetingStartSource: Sendable, Equatable {
     /// The first-use window's probe read non-zero samples: the Others track joins the meeting already recording.
     func othersGranted() {
         dependencies.settings.lastProbe = .granted
-        guard let live, !live.inPerson, !live.recorder.othersRecording else { return }
-        live.recorder.startOthers(dependencies.makeSystemAudio())
+        guard let live, !live.inPerson, !live.recorder.othersRecording, let scope = live.audioScope else { return }
+        live.recorder.startOthers(dependencies.makeSystemAudio(scope))
+        guard !live.paused else { return }  // The recorder starts the new track on Resume.
         let id = live.id
-        write { store in try await store.setOthersCaptured(id: id, .yes) }
-        HaloLog.app.notice("meeting others=yes")
+        let result: OthersCaptured = live.recorder.othersRecording ? .yes : .no
+        write { store in try await store.setOthersCaptured(id: id, result) }
+        HaloLog.app.notice("meeting others=\(result.rawValue, privacy: .public)")
     }
 
     /// Calendar was allowed in the first-use window while a meeting records (D14): the event in progress names the
@@ -380,8 +385,10 @@ enum MeetingStartSource: Sendable, Equatable {
         dependencies.announcer.announce(.started)
         HaloLog.app.notice("meeting state=recording")
         let id = live.id
+        let recordsCall = live.recordsCall
         write { store in
             try await store.setMeetingState(id: id, .recording, endedAt: nil, durationMs: nil, autoStopReason: nil)
+            if recordsCall { try await store.setOthersCaptured(id: id, .yes) }
         }
     }
 
@@ -430,7 +437,8 @@ enum MeetingStartSource: Sendable, Equatable {
             // Resume would hit the same full disk or failing journal.
             let next =
                 reason == .diskFull || reason == .saveFailed
-                ? nil : Resumable(id: id, stoppedAt: now, availableAt: now, durationMs: end)
+                ? nil
+                : Resumable(id: id, stoppedAt: now, availableAt: now, durationMs: end, audioScope: live.audioScope)
             // The sleep notice waits for the wake.
             if reason != .sleep {
                 publishStop(.stopped(reason, nobodySpoke: !live.anySpeech), meetingID: id, resumable: next)
@@ -488,8 +496,16 @@ enum MeetingStartSource: Sendable, Equatable {
         live.inPerson = inPerson
         if inPerson {
             live.recorder.stopOthers()
-        } else if dependencies.settings.lastProbe == .granted {
-            live.recorder.startOthers(dependencies.makeSystemAudio())
+        } else {
+            if live.audioScope == nil, let candidate = identifiedCallCandidate, let bundleID = candidate.appID {
+                live.audioScope = .callApp(bundleID: bundleID)
+            }
+            if dependencies.settings.lastProbe == .granted, let scope = live.audioScope {
+                live.recorder.startOthers(dependencies.makeSystemAudio(scope))
+                if live.recorder.othersRecording {
+                    write { store in try await store.setOthersCaptured(id: id, .yes) }
+                }
+            }
         }
         restartCaptions(live)
         return change
@@ -516,7 +532,7 @@ enum MeetingStartSource: Sendable, Equatable {
     func perform(_ action: MeetingNoticeAction) async {
         switch action {
         case .record:
-            guard let offer else { return }
+            guard let offer, !offer.byCalendar || dependencies.settings.calendarCallDetectionEnabled else { return }
             await start(source: .offer(offer))
         case .notNow:
             declineOffer()
@@ -551,13 +567,16 @@ enum MeetingStartSource: Sendable, Equatable {
         let running = Set(activity.input.map(\.pid))
         suppressed.formIntersection(running)
         offered.formIntersection(running)
-        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { clearOffer() }
+        let candidates = activity.candidates.filter {
+            !$0.byCalendar || dependencies.settings.calendarCallDetectionEnabled
+        }
+        if let offer, !candidates.contains(where: { $0.pid == offer.pid }) { clearOffer() }
         guard live == nil, !starting, dependencies.settings.askWhenCallStarts else {
             clearOffer()
             return
         }
         guard offer == nil,
-            let candidate = activity.candidates.first(where: {
+            let candidate = candidates.first(where: {
                 !suppressed.contains($0.pid) && !offered.contains($0.pid)
             })
         else { return }
@@ -596,6 +615,16 @@ enum MeetingStartSource: Sendable, Equatable {
 
     // MARK: Starting
 
+    private var identifiedCallCandidate: CallCandidate? {
+        let candidates = latestActivity.candidates.filter {
+            !$0.byCalendar || dependencies.settings.calendarCallDetectionEnabled
+        }
+        guard let candidate = candidates.first, let bundleID = candidate.appID,
+            candidates.allSatisfy({ $0.appID == bundleID })
+        else { return nil }
+        return candidate
+    }
+
     private func begin(_ source: MeetingStartSource, firstUse: Bool) async {
         guard live == nil, !starting, !stopping else { return }
         starting = true
@@ -608,9 +637,11 @@ enum MeetingStartSource: Sendable, Equatable {
         let inPerson = source == .manual && latestActivity.input.isEmpty
         let candidate: CallCandidate? =
             switch source {
-            case .offer(let candidate): candidate
-            case .manual: inPerson ? nil : latestActivity.candidates.first
+            case .offer(let offered): offered
+            case .manual: inPerson ? nil : identifiedCallCandidate
             }
+        let audioScope: SystemAudioTap.Scope? =
+            dependencies.settings.captureAllAppAudio ? .allApps : candidate?.appID.map { .callApp(bundleID: $0) }
         let permit = dependencies.calendar.hasAccess ? (try? await dependencies.store.meetingCalendarPermit()) : nil
         let link = dependencies.calendar.linkAtStart(permit: permit)
         let language = dependencies.language()
@@ -629,18 +660,10 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         clearOffer()
         pendingOffer = nil
-        let granted = dependencies.settings.lastProbe == .granted
-        let tap = !inPerson && granted
-        // In person there is no Others track; after the first use, a meeting without the grant is my side only.
-        // During the first use the Others track waits for the Meeting audio row.
-        let captured: OthersCaptured? = tap ? .yes : (inPerson || !firstUse ? .no : nil)
-        if let captured {
-            try? await dependencies.store.setOthersCaptured(id: id, captured)
-        }
         guard
             let live = launch(
-                id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now, tap: tap,
-                redactionGeneration: 0)
+                id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now,
+                audioScope: audioScope, redactionGeneration: 0)
         else {
             // Nothing was recorded: the new row goes at once, so no empty meeting is left in the library.
             try? await dependencies.store.setMeetingState(
@@ -650,7 +673,12 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         live.candidate = candidate
         live.calendarEnd = link?.end
-        HaloLog.app.notice("meeting others=\((captured ?? .unknown).rawValue, privacy: .public)")
+        let waitsForPermission = firstUse && !inPerson && audioScope != nil && dependencies.settings.lastProbe == nil
+        let captured: OthersCaptured = live.recordsCall ? .yes : (waitsForPermission ? .unknown : .no)
+        write { store in try await store.setOthersCaptured(id: id, captured) }
+        await writes?.value
+        guard self.live === live else { return }
+        HaloLog.app.notice("meeting others=\(captured.rawValue, privacy: .public)")
         if let free, free < Self.warnBelowBytes { notify(.diskLow(freeBytes: free)) }
         if !firstUse, dependencies.settings.consentReminder {
             notify(.consentReminder(tellsSpeakersApart: comparesVoices))
@@ -680,12 +708,18 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         postPass.cancel(stopped.id)
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? dependencies.language()
-        let tap = !record.inPerson && dependencies.settings.lastProbe == .granted
-        guard
-            launch(
-                id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
-                tap: tap, redactionGeneration: generation) == nil
-        else { return }
+        // Changing the preference can restrict an existing recording but cannot broaden it on Resume.
+        let audioScope =
+            stopped.audioScope == .allApps && !dependencies.settings.captureAllAppAudio
+            ? nil : stopped.audioScope
+        if let live = launch(
+            id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
+            audioScope: audioScope, redactionGeneration: generation)
+        {
+            let id = live.id
+            if live.recordsCall { write { try await $0.setOthersCaptured(id: id, .yes) } }
+            return
+        }
         // The microphone could not start: the meeting keeps what it had and gets its final pass.
         try? await store.setMeetingState(
             id: stopped.id, .processing, endedAt: now, durationMs: stopped.durationMs, autoStopReason: nil)
@@ -694,9 +728,10 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Starts the recorder and its live captions for a meeting row already `recording`.
     private func launch(
-        id: String, offsetMs: Int, inPerson: Bool, language: DictationLanguage, startedAt: Date, tap: Bool,
-        redactionGeneration: Int
+        id: String, offsetMs: Int, inPerson: Bool, language: DictationLanguage, startedAt: Date,
+        audioScope: SystemAudioTap.Scope?, redactionGeneration: Int
     ) -> Live? {
+        let tapAllowed = !inPerson && dependencies.settings.lastProbe == .granted
         let store = dependencies.store
         let captions = LiveCaptions(speech: dependencies.speech, language: language)
         let settings = dependencies.settings
@@ -710,7 +745,7 @@ enum MeetingStartSource: Sendable, Equatable {
                 mic: dependencies.makeMic(), sink: sink, captioner: captions, probe: dependencies.probe,
                 timebase: dependencies.timebase, now: dependencies.hostNow,
                 candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
-            system: tap ? dependencies.makeSystemAudio() : nil)
+            system: tapAllowed ? audioScope.map(dependencies.makeSystemAudio) : nil)
         // Never two recordings at once; the start and resume guards keep this from happening.
         if live == nil { willCapture?() }
         if live != nil || (try? recorder.start(mutingDictations: activeDictations)) == nil {
@@ -721,7 +756,7 @@ enum MeetingStartSource: Sendable, Equatable {
         let route = dependencies.route()
         let live = Live(
             id: id, recorder: recorder, captions: captions, offsetMs: offsetMs, inPerson: inPerson, route: route,
-            now: startedAt, redactionGeneration: redactionGeneration)
+            now: startedAt, redactionGeneration: redactionGeneration, audioScope: audioScope)
         live.speakersSince = route == .speakers ? offsetMs : nil
         recorder.onEvent = { [weak self, weak live] event in
             guard let self, let live else { return }
@@ -1266,7 +1301,8 @@ enum MeetingStartSource: Sendable, Equatable {
         publishStop(
             .stopped(.sleep, nobodySpoke: false), meetingID: id,
             resumable: Resumable(
-                id: id, stoppedAt: min(slept.stoppedAt, now), availableAt: now, durationMs: record.durationMs ?? 0))
+                id: id, stoppedAt: min(slept.stoppedAt, now), availableAt: now,
+                durationMs: record.durationMs ?? 0, audioScope: slept.recording.audioScope))
     }
 }
 

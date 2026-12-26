@@ -39,6 +39,19 @@ import Testing
         #expect(grid.dayHeight == 1152)
     }
 
+    @Test(arguments: [-1, 0, 1] as [CGFloat])
+    func narrowDayCollapsesEventAndOverflowWidths(_ width: CGFloat) throws {
+        let a = item("a", at(7, 10), at(7, 11))
+        let event = try #require(block(layout([a], width: width), "a"))
+        #expect(event.frame.size.width == 0)
+
+        let b = item("b", at(7, 10), at(7, 11))
+        let more = try #require(layout([a, b], width: width).days[0].more.first)
+        #expect(more.frame.size.width == 0)
+        #expect(more.rowFrame(0).size.width == 0)
+        #expect(more.rows.count == 2)
+    }
+
     @Test func everyHourHeightScalesPlacement() throws {
         #expect(TimeGridLayout<String>.hourHeights == [32, 40, 48, 64, 80, 96])
         for height in TimeGridLayout<String>.hourHeights {

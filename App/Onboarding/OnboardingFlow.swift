@@ -31,6 +31,7 @@ struct OnboardingProgress {
     static let stepKey = "onboarding.step"
     static let skippedKey = "onboarding.skipped"
     static let downloadConsentKey = "onboarding.downloadConsent"
+    private static let consentedModelIDsKey = "onboarding.consentedModelIDs"
     private static let downloadInterruptedKey = "onboarding.downloadInterrupted"
     /// Present only after the user changes a check. The array is the checked model ids.
     static let downloadSelectionKey = "onboarding.downloadSelection"
@@ -58,6 +59,15 @@ struct OnboardingProgress {
     var downloadConsent: Bool {
         get { defaults.bool(forKey: Self.downloadConsentKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.downloadConsentKey) }
+    }
+
+    /// The last accepted checklist download. Older builds stored only a flag and the selection.
+    var consentedModelIDs: [String]? {
+        get {
+            guard defaults.object(forKey: Self.consentedModelIDsKey) != nil else { return nil }
+            return defaults.stringArray(forKey: Self.consentedModelIDsKey) ?? []
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.consentedModelIDsKey) }
     }
 
     /// Offline interrupted consented downloads. Only an admitted explicit download clears this marker.

@@ -601,7 +601,7 @@ import Testing
         defer { rig.close() }
         rig.allowed = false
         await rig.give("make this friendlier")
-        #expect(rig.toast?.action?.verb == "Open Settings")
+        #expect(rig.toast?.action?.verb == "Set Up Typing…")
         try await rig.pressToast()
         #expect(rig.guides == 1 && rig.ax.calls.isEmpty)
     }

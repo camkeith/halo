@@ -79,6 +79,7 @@ final class FakeCalendarBackend: CalendarGraphBackend, Sendable {
         var resets = 0
         var sourceRefreshes = 0
         var accessRequests = 0
+        var beforeNextAccessRequest: (@Sendable () async -> Void)?
         /// The dispatch queue label of every read.
         var readQueues: [String] = []
         var mainThreadReads = 0
@@ -108,9 +109,17 @@ final class FakeCalendarBackend: CalendarGraphBackend, Sendable {
     }
 
     func requestFullAccess() async throws -> Bool {
-        counters.withLock { $0.accessRequests += 1 }
+        let beforeAccessRequest = counters.withLock {
+            $0.accessRequests += 1
+            let hook = $0.beforeNextAccessRequest
+            $0.beforeNextAccessRequest = nil
+            return hook
+        }
+        await beforeAccessRequest?()
         return database.state.withLock { state in
-            if state.authorization == .notDetermined { state.authorization = state.grant }
+            if state.authorization == .notDetermined || state.authorization == .writeOnly {
+                state.authorization = state.grant
+            }
             return state.authorization == .fullAccess
         }
     }

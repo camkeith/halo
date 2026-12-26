@@ -110,6 +110,7 @@ enum FloatingBarStateMap {
     /// Meeting mode; empty until `attach(meetings:)`.
     private let meetings = FloatingBarMeetingFeed()
     private var captureDisplay: UInt32?
+    private var meetingPosition: (id: String, display: UInt32, origin: CGPoint)?
     private var noticeDisplay: UInt32?
     private var model = FloatingBarModel.hidden
     #if DEBUG
@@ -211,6 +212,7 @@ enum FloatingBarStateMap {
 
     private func sync() {
         defer { onSync?() }
+        if meetingPosition?.id != meetings.coordinator?.currentMeetingID { meetingPosition = nil }
         // A dictation into Halo's own Ask composer draws in the composer's capsule, never on the bar (add-ask D13).
         let state = dictation.presenter == .system ? dictation.state : .idle
         switch state {
@@ -367,8 +369,9 @@ enum FloatingBarStateMap {
                 else { return }
                 self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
             }, pauseShortcut: showsMeeting ? nil : pauseShortcut(),
-            stop: { [weak self] in self?.meetings.stop() })
-        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
+            stop: { [weak self] in self?.meetings.stop() },
+            moveMeeting: { [weak self] grab in self?.moveMeeting(grab: grab) })
+        place(panel)
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
         } else {
@@ -379,20 +382,36 @@ enum FloatingBarStateMap {
         }
     }
 
+    private func place(_ panel: FloatingBarPanel) {
+        panel.place(
+            model: model, usableFrame: usableFrame(forNotice: model.notice != nil),
+            meetingOrigin: showsMeeting ? meetingPosition?.origin : nil)
+    }
+
+    private func moveMeeting(grab: CGPoint) {
+        guard showsMeeting, let panel, let id = meetings.coordinator?.currentMeetingID else { return }
+        // SwiftUI measures the grab from the top left. Use screen coordinates as the window itself moves.
+        let mouse = pointer()
+        guard let display = displays().first(where: { $0.containsPointer(mouse) }) else { return }
+        let origin = CGPoint(x: mouse.x - grab.x, y: mouse.y + grab.y - panel.barFrame.height)
+        meetingPosition = (id, display.id, origin)
+        refreshPlacement()
+    }
+
     private func refreshPlacement() {
         guard let panel, panel.isVisible, !panel.isDismissing, model.kind != .hidden else { return }
-        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
+        place(panel)
         onSync?()
     }
 
     private func usableFrame(forNotice: Bool) -> CGRect {
         let displays = displays()
-        let selectedID = forNotice ? noticeDisplay : captureDisplay
+        let selectedID = forNotice ? noticeDisplay : (showsMeeting ? meetingPosition?.display : nil) ?? captureDisplay
         if let selectedID, let screen = displays.first(where: { $0.id == selectedID }) {
             return screen.usableFrame
         }
         let pointer = pointer()
-        guard let screen = displays.first(where: { $0.frame.contains(pointer) }) ?? displays.first else {
+        guard let screen = displays.first(where: { $0.containsPointer(pointer) }) ?? displays.first else {
             return CGRect(x: 0, y: 80, width: 800, height: 600)
         }
         if forNotice { noticeDisplay = screen.id } else { captureDisplay = screen.id }
@@ -477,6 +496,11 @@ enum RepeatClick {
         var id: UInt32
         var frame: CGRect
         var usableFrame: CGRect
+
+        /// Screen coordinates include the top pixel row and exclude the shared bottom edge.
+        func containsPointer(_ pointer: CGPoint) -> Bool {
+            NSMouseInRect(pointer, frame, false)
+        }
 
         @MainActor static func live() -> [Self] {
             var screens = NSScreen.screens
@@ -590,22 +614,26 @@ enum RepeatClick {
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
         hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil,
-        stop: @escaping () -> Void = {}
+        stop: @escaping () -> Void = {}, moveMeeting: @escaping (CGPoint) -> Void = { _ in }
     ) {
         #if DEBUG
             noticeAction = model.notice?.action == nil ? nil : open
         #endif
         hosting.rootView = FloatingBarView(
             model: model, level: level, pause: pause, hide: hide, open: open, stop: stop,
-            hostMaterial: true, pauseShortcut: pauseShortcut,
+            hostMaterial: true, pauseShortcut: pauseShortcut, moveMeeting: moveMeeting,
             hoverChanged: { [weak self] hovering in
                 self?.shadowHosting.rootView = FloatingBarShadow(hovering: hovering, reduceMotion: model.reduceMotion)
             })
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.
-    func place(model: FloatingBarModel, usableFrame: CGRect) {
-        let frame = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
+    func place(model: FloatingBarModel, usableFrame: CGRect, meetingOrigin: CGPoint? = nil) {
+        var frame = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
+        if case .meeting = model.kind, let origin = meetingOrigin {
+            frame.origin.x = max(usableFrame.minX, min(origin.x, usableFrame.maxX - frame.width))
+            frame.origin.y = max(usableFrame.minY, min(origin.y, usableFrame.maxY - frame.height))
+        }
         guard frame != placedFrame || !isVisible else { return }
         placedFrame = frame
         place(at: frame)

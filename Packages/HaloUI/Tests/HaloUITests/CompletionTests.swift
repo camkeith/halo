@@ -106,6 +106,19 @@ import Testing
         }
     }
 
+    @Test func suggestionsStayOnTheDisplayBesideTheCaret() {
+        let display = NSRect(x: -1200, y: 64, width: 1200, height: 780)
+        let size = NSSize(width: 300, height: 220)
+        for caret in [
+            NSRect(x: -80, y: 80, width: 1, height: 20),
+            NSRect(x: -1250, y: 790, width: 1, height: 20),
+        ] {
+            let frame = CompletionPanel.frame(below: caret, size: size, visible: display)
+            #expect(display.contains(frame))
+            #expect(!frame.intersects(caret))
+        }
+    }
+
     @Test func returnInsertsTheLink() {
         let harness = editor()
         let view = harness.textView

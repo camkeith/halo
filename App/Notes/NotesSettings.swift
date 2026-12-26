@@ -41,7 +41,7 @@ import Observation
         didSet { defaults.set(keepsFormatting, forKey: Key.keepsFormatting) }
     }
 
-    /// Settings › Privacy › "Allow Writing Tools, Look Up, Translate and Services in Halo's text" (off, D19).
+    /// Settings › Privacy › "Allow Writing Tools, Look Up, Translate and Services in notes" (off, D19).
     var textServicesAllowed: Bool {
         didSet {
             defaults.set(textServicesAllowed, forKey: Key.textServicesAllowed)

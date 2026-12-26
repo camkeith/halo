@@ -316,7 +316,7 @@ public struct TimeGridLayout<Key: Hashable & Sendable>: Equatable, Sendable {
         let y = min(CGFloat(top) / 60 * hourHeight, dayHeight - height)
         return CGRect(
             x: CGFloat(column) * columnWidth + blockInset, y: y,
-            width: CGFloat(span) * columnWidth - 2 * blockInset, height: height)
+            width: max(0, CGFloat(span) * columnWidth - 2 * blockInset), height: height)
     }
 
     private struct Bar {

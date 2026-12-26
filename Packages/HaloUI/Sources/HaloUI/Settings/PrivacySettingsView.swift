@@ -13,9 +13,9 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         public var name: String
         public var words: String
         public var status: HealthStatus
-        public var actionTitle: String
+        public var actionTitle: String?
 
-        public init(id: String, name: String, words: String, status: HealthStatus, actionTitle: String) {
+        public init(id: String, name: String, words: String, status: HealthStatus, actionTitle: String?) {
             self.id = id
             self.name = name
             self.words = words
@@ -113,7 +113,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let suggestsNamesLine =
         "Halo looks for names in your notes and finished meetings, on this Mac. Nothing is added until you choose it. "
         + "Turning this off erases the suggestions and keeps everyone you added."
-    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in Halo's text"
+    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in notes"
     public static let textServicesLine =
         "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
     public var meetings: Meetings
@@ -285,8 +285,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
                     status: input.microphoneStatus, actionTitle: "Open Microphone Settings"),
                 Permission(
                     id: "typing", name: input.typingName, words: input.typingWords, status: input.typingStatus,
-                    actionTitle: HaloEdition.isAppStore
-                        ? "Open System Settings" : "Open \(input.typingName) Settings"),
+                    actionTitle: input.typingActionTitle),
                 Permission(
                     id: "inputMonitoring", name: "Input Monitoring", words: input.inputMonitoringWords,
                     status: input.inputMonitoringStatus, actionTitle: "Open Input Monitoring Settings"),
@@ -303,6 +302,7 @@ public struct PrivacySettingsInput: Sendable, Equatable {
     public var microphoneWords: String
     public var microphoneStatus: HealthStatus
     public var typingName: String
+    public var typingActionTitle: String?
     public var typingWords: String
     public var typingStatus: HealthStatus
     public var inputMonitoringWords: String
@@ -311,12 +311,14 @@ public struct PrivacySettingsInput: Sendable, Equatable {
 
     public init(
         microphoneWords: String, microphoneStatus: HealthStatus, typingName: String, typingWords: String,
-        typingStatus: HealthStatus, inputMonitoringWords: String, inputMonitoringStatus: HealthStatus,
+        typingStatus: HealthStatus, typingActionTitle: String?, inputMonitoringWords: String,
+        inputMonitoringStatus: HealthStatus,
         hotkeyLine: String?
     ) {
         self.microphoneWords = microphoneWords
         self.microphoneStatus = microphoneStatus
         self.typingName = typingName
+        self.typingActionTitle = typingActionTitle
         self.typingWords = typingWords
         self.typingStatus = typingStatus
         self.inputMonitoringWords = inputMonitoringWords
@@ -467,7 +469,9 @@ public struct PrivacySettingsView: View {
                         Text(permission.words)
                             .haloTextStyle(HaloTokens.Typography.callout)
                             .foregroundStyle(HaloTokens.Color.ink2.color)
-                        Button(permission.actionTitle) { actions.openPermission(permission.id) }
+                        if let title = permission.actionTitle {
+                            Button(title) { actions.openPermission(permission.id) }
+                        }
                     }
                 }
                 if let line = state.hotkeyLine {

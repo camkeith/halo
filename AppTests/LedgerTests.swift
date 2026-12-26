@@ -86,7 +86,7 @@ import Testing
             spec: ultra, readiness: .ready(directory), consent: true, meter: nil, check: .queued)
         #expect(queued.phase == .checkQueued)
         #expect(queued.checkingSince == nil)
-        #expect(queued.statusText == nil)
+        #expect(queued.statusText == "waiting to check")
         #expect(queued.accessibilityValue == "Waiting to check on this Mac")
     }
 
@@ -232,9 +232,10 @@ import Testing
             WaitReason.from(readiness: readiness, consent: consent, engine: "Parakeet Ultra", check: check)
         }
         #expect(from(.missing, consent: false) == .notDownloaded)
-        #expect(from(nil) == .downloading)
+        #expect(from(.paused(completedBytes: 1, totalBytes: 2)) == .downloadPaused)
+        #expect(from(nil) == .queued)
         #expect(from(.downloading(completedBytes: 1, totalBytes: 2)) == .downloading)
-        #expect(from(.verifying) == .downloading)
+        #expect(from(.verifying) == .verifying)
         #expect(from(.failed(.download(description: "x"))) == .downloadFailed)
         #expect(from(.ready(directory)) == .loading(engine: "Parakeet Ultra"))
         #expect(from(.ready(directory), check: .queued) == .loading(engine: "Parakeet Ultra"))

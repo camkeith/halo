@@ -7,15 +7,17 @@ import SwiftUI
 public struct CommandOverlay: View {
     @State private var model: CommandOverlayState
     @FocusState private var fieldFocused: Bool
+    private let refocus: Int
     private let onEffect: @MainActor (CommandOverlayState.Effect) -> Void
 
     private static let visibleRows: CGFloat = 9
 
     public init(
         mode: CommandOverlayState.Mode, context: PaletteContext, catalog: OverlayCatalog,
-        onEffect: @escaping @MainActor (CommandOverlayState.Effect) -> Void
+        refocus: Int = 0, onEffect: @escaping @MainActor (CommandOverlayState.Effect) -> Void
     ) {
         _model = State(initialValue: CommandOverlayState(mode: mode, context: context, catalog: catalog))
+        self.refocus = refocus
         self.onEffect = onEffect
     }
 
@@ -70,7 +72,7 @@ public struct CommandOverlay: View {
         // content behind it.
         .overlay { shape.strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
-        .onAppear { fieldFocused = true }
+        .onChange(of: refocus, initial: true) { fieldFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }

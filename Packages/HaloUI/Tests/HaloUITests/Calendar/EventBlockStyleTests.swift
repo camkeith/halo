@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -24,6 +25,16 @@ enum CalendarColorSamples {
 }
 
 @Suite struct EventBlockStyleTests {
+    @MainActor @Test func negativeWidthCollapsesTheBlockAndDefaultTextSpan() {
+        let color = BlockRGB(red: 0, green: 0.48, blue: 1)
+        let view = EventBlockView(
+            content: EventBlockContent(title: "Review", timeRange: "", startTime: ""),
+            state: EventBlockState(), swatch: CalendarSwatch(light: color, dark: color),
+            size: CGSize(width: -1, height: 48), titleSize: 13, increaseContrast: false)
+        #expect(view.size == CGSize(width: 0, height: 48))
+        #expect(view.textSpan == 0...0)
+    }
+
     @Test func inkAndInk2AreReadableOnEveryTint() {
         #expect(CalendarColorSamples.presets.count == 12)
         for appearance in BlockAppearance.allCases {

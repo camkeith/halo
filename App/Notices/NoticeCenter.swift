@@ -323,7 +323,8 @@ import QuartzCore
             from: readiness, to: new, downloaded: downloaded,
             // A language model's id holds its publisher, and an added one's its commit too (add-model-browser D3).
             name: { id in
-                ModelRegistry.all.first { $0.id == id }?.displayName ?? HubRepository.name(ofModelID: id)
+                (ModelRegistry.all + ModelRegistry.meetings).first { $0.id == id }?.displayName
+                    ?? HubRepository.name(ofModelID: id)
             })
         readiness = new
         for index in diff.posts.indices {

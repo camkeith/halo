@@ -25,6 +25,14 @@ The main window SHALL show an Ask section in the sidebar after Home. Its root SH
 - **WHEN** the owner sends a first message from the landing
 - **THEN** the same composer moves to its dock at the bottom of the centered reading column with focus kept in the field, and Back returns to the landing
 
+#### Scenario: Selecting a different chat while the first message saves
+- **WHEN** the owner sends from the landing and selects another chat before the save completes
+- **THEN** the original reply belongs to the first chat and the selected chat keeps its composer and draft
+
+#### Scenario: Returning to the current version of a matched chat
+- **WHEN** the owner chooses Open Current Chat from a read-only search match
+- **THEN** the current thread opens with an editable composer, and one Back returns to the results
+
 ### Requirement: Rows appear without motion
 A new message row SHALL be laid out at its final frame before it is first drawn and SHALL appear by opacity only, with no implicit layout animation. The first user bubble SHALL appear directly at its final right-aligned position, at the same trailing inset as every later bubble. The landing's empty state SHALL fade out in place over 120 ms (instantly with Reduce Motion) without animating its frame. The same SHALL hold when a chat is reopened and when a version is switched.
 
@@ -89,6 +97,10 @@ Editing a sent message SHALL open an inline editor with its text, its attachment
 #### Scenario: Adding an attachment in a fork
 - **WHEN** the owner edits a message, adds a file, sends, then switches back
 - **THEN** the original version does not show the added file
+
+#### Scenario: Recovering from an oversized message
+- **WHEN** the owner chooses Attach as File on a message too long for its model
+- **THEN** the message text becomes a proposed attachment in the inline editor, the original version and separate composer draft are preserved, and sending requires an explicit Send
 
 #### Scenario: Unchanged edit
 - **WHEN** the owner sends an edit with unchanged text, unchanged attachments and unchanged Look in

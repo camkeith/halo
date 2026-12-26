@@ -7,10 +7,10 @@ Defines how Halo records a meeting: the Me track as a `CaptureHub` reader, the O
 ## ADDED Requirements
 
 ### Requirement: Two tracks that are never mixed
-A meeting that is not in person SHALL record two tracks: `me`, from a `MeetingMicSource` whose live implementation is a `CaptureClient` of the app's one `CaptureHub` with role `.standard`, and `others`, from a `SystemAudioSource`. Each track SHALL be 16 kHz mono Float32 and SHALL be stored, transcribed and searched separately; no code path SHALL mix the two tracks before ASR.
+A meeting SHALL record `me` from a `MeetingMicSource` supplied by the app's `CaptureHub` with role `.standard`. An online meeting SHALL add `others` from a `SystemAudioSource` only with Meeting audio granted and either an eligible call app or the explicit Include audio from all apps opt-in. Each recorded track SHALL be 16 kHz mono Float32 and kept separate through storage, transcription and search.
 
 #### Scenario: Recording starts
-- **WHEN** the owner starts a meeting with Meeting audio granted
+- **WHEN** the owner starts an online meeting with Meeting audio granted and Halo identifies the call app
 - **THEN** one mic source and one system audio source start, the meeting row is `recording`, and two `recording` rows exist with `track` `me` and `others`
 
 #### Scenario: Meeting audio skipped
@@ -18,7 +18,7 @@ A meeting that is not in person SHALL record two tracks: `me`, from a `MeetingMi
 - **THEN** only the `me` track records, the meeting's `others_captured` is `no`, and no tap is created
 
 ### Requirement: In-person meetings
-An in-person meeting SHALL record only the `me` track, labelled "In the room", SHALL NOT start a tap, and SHALL set `others_captured` to `no` without the my-side-only note. A manual start while no non-Halo process runs input SHALL start in person; any other start SHALL NOT. Turning In person off during a recording SHALL start the tap with an `othersUnavailable` gap span before it; turning it on SHALL stop the tap.
+An in-person meeting SHALL record only the `me` track, labelled "In the room", SHALL NOT start a tap, and SHALL set `others_captured` to `no` without the my-side-only note. A manual start while no non-Halo process runs input SHALL start in person; any other start SHALL NOT. Turning In person off SHALL start an authorized tap when a scope is available, with an `othersUnavailable` gap before it. Turning it on SHALL stop the tap.
 
 #### Scenario: Manual start in a room
 - **WHEN** the owner presses Option-Cmd-R and the fake process list has no non-Halo process running input
@@ -26,7 +26,7 @@ An in-person meeting SHALL record only the `me` track, labelled "In the room", S
 
 #### Scenario: Manual start during a call
 - **WHEN** the owner presses Option-Cmd-R while a non-Halo process runs input
-- **THEN** the meeting is not in person and the tap starts
+- **THEN** the meeting is not in person and the tap starts only if Meeting audio is granted and a capture scope is available
 
 ### Requirement: The Me track is a hub reader with timed chunks
 The live Me source SHALL read the microphone only through `CaptureClient.beginTimedRecording()`, which yields `TimedChunk` values carrying 16 kHz samples, the host time of the first sample and a `discontinuity` flag on the first chunk after a rebuild or overrun. The meeting reader SHALL NOT select a device. `MeetingRecorder` SHALL take the Me track only through the public `MeetingMicSource` protocol, so tests and the g0 load can pass a fixture source.
@@ -39,12 +39,37 @@ The live Me source SHALL read the microphone only through `CaptureClient.beginTi
 - **WHEN** the hub rebuilds for a device change while a timed reader is open
 - **THEN** the reader stays open and the next chunk has `discontinuity` true
 
-### Requirement: Global process tap excluding Halo
-The Others track SHALL come from `SystemAudioTap`, which taps every process except Halo's own process object (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, `isPrivate`, `muteBehavior = .unmuted`) inside a private, non-stacked aggregate device whose main sub-device is the current default output, with drift compensation on. Its IO block SHALL only copy audio and the IO host time into a preallocated ring, with no lock, allocation, logging or await.
+### Requirement: Process tap scoped to the call app
+By default `SystemAudioTap` SHALL include only Core Audio process objects with the identified call app bundle identifier or an explicit helper identifier for that app. Shared WebKit helpers SHALL require attribution to one app before becoming eligible. If Halo cannot identify a single call app, the meeting SHALL still record the microphone.
 
-#### Scenario: Halo's own sound is excluded
-- **WHEN** `SystemAudioTap.tapDescription(excluding:)` is built for Halo's process object in a test
-- **THEN** the description excludes exactly that object, is private and is unmuted
+#### Scenario: App-specific capture excludes unrelated processes
+- **WHEN** a call app and its helper both have Core Audio process objects, alongside another app
+- **THEN** the default meeting tap includes only the call app and its helper
+
+### Requirement: Update an active call tap when its processes change
+The scoped tap SHALL listen for Core Audio process-list changes and rebuild only if its eligible process object IDs or their PIDs change. When none remain, it SHALL suspend the tap and keep its streams open for eligible processes to return. The tap SHALL never fall back to system-wide capture.
+
+#### Scenario: The call app replaces a helper while other audio plays
+- **WHEN** a helper is replaced while the main call app or unrelated apps continue to play audio
+- **THEN** the scoped tap replaces the old membership and never includes unrelated processes
+
+#### Scenario: All eligible processes leave and return
+- **WHEN** the last eligible process leaves and an unrelated app is still playing
+- **THEN** the tap stops capturing until an eligible process returns, and the next chunk marks a discontinuity
+
+### Requirement: Explicit all-app capture
+Settings › Meetings SHALL offer Include audio from all apps, off by default even if macOS previously granted Meeting audio. The setting SHALL disclose unrelated app sounds. Once enabled, it SHALL permit new online meetings to capture all apps except Halo.
+
+#### Scenario: Halo's own sound is excluded from an all-app capture
+- **WHEN** the owner has explicitly enabled Include audio from all apps and starts an online meeting
+- **THEN** the tap excludes exactly Halo's process object, is private and is unmuted
+
+### Requirement: Realtime tap processing
+The tap SHALL use a private, non-stacked aggregate device on the current default output, with drift compensation. The tap SHALL be private and unmuted. Its IO block SHALL only copy audio and IO host time into a preallocated ring, with no lock, allocation, logging or await.
+
+#### Scenario: The Core Audio IO block receives audio
+- **WHEN** macOS delivers a cycle to the process tap
+- **THEN** the IO block stages audio and its host time for the drain
 
 ### Requirement: Tap creation in one file
 Only `Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift` SHALL call `AudioHardwareCreateProcessTap` or `AudioHardwareCreateAggregateDevice`, and `make lint` SHALL enforce it with the guard `tapConfinement`.
@@ -76,14 +101,14 @@ While a meeting records, the recorder SHALL write zeros to the Me track from a d
 - **THEN** the zeroed Me range starts within one 16 kHz sample of 10 s and ends at the settle instant, a `dictation` span covers it, and the Others track is unchanged
 
 ### Requirement: Tap resilience
-The tap SHALL be rebuilt, keeping the meeting, on a default output change, a tap format change, `kAudioHardwarePropertyServiceRestarted`, and a stall: no IO cycle for 3 s while any non-Halo process reports `kAudioProcessPropertyIsRunningOutput`. A second stall within 10 s SHALL stop only the Others track and show the `othersUnavailable` notice ("Halo lost the call audio. Your side is still recording."). Silence while no other process plays SHALL NOT count as a stall.
+The tap SHALL be rebuilt, keeping the meeting, on a default output change, a tap format change, `kAudioHardwarePropertyServiceRestarted`, and a stall: no IO cycle for 3 s while an eligible process reports `kAudioProcessPropertyIsRunningOutput`. A second stall within 10 s SHALL stop only the Others track and show the `othersUnavailable` notice ("Halo lost the call audio. Your side is still recording."). Silence while no other process plays SHALL NOT count as a stall.
 
 #### Scenario: Idle call audio
-- **WHEN** no other process runs output for 60 s during a meeting
+- **WHEN** no eligible process runs output for 60 s during a meeting
 - **THEN** no rebuild happens and no stall is logged
 
 #### Scenario: Stall while playing
-- **WHEN** a fake source stops delivering for 3 s while the fake process list reports another process running output
+- **WHEN** a fake source stops delivering for 3 s while the fake process list reports an eligible process running output
 - **THEN** one rebuild with reason `stalled` happens, and a second stall within 10 s stops the Others track, keeps the Me track recording and shows "Halo lost the call audio. Your side is still recording."
 
 ### Requirement: Meeting audio permission probe

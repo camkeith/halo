@@ -385,11 +385,16 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var focusSearchRequest: Int
     /// The open palette or switcher.
     public var overlay: CommandOverlayState.Mode? {
-        didSet { if overlay != nil, overlay != oldValue { overlayOpenings += 1 } }
+        didSet {
+            if overlay != nil {
+                if overlay != oldValue { overlayOpenings += 1 } else { overlayRefocus += 1 }
+            }
+        }
     }
     /// Every opening is a view of its own. While the last one still faded out, SwiftUI brought that one back: with its
     /// old text, and without the keyboard, which a view asks for once.
     public private(set) var overlayOpenings = 0
+    public private(set) var overlayRefocus = 0
     public var footer: LibraryFooter
     /// The key available for instruction, if VoiceOver does not reserve the configured chord.
     public var dictationKeyName: String?
@@ -610,6 +615,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     public var canGoBack: Bool { !path.isEmpty }
+
+    /// Leave the read-only match without adding a duplicate chat to the path. Back still returns to the results.
+    public mutating func openCurrentChat() {
+        askSearchVersionID = nil
+    }
 
     /// The path the library's own navigation stack reads and writes. When the selection moves to Ask, the split view
     /// pops the stack it is replacing after the update; that write would erase the chat `open` just pushed, so it is

@@ -153,29 +153,52 @@ public enum MeetingCaptionsFrame {
     static let toastSize = CGSize(width: 360, height: 160)
 
     /// The card's frame for `size`: under the housing; or below the bar when it fits inside `visible`, else above it.
-    /// It stays inside `visible` and out of the corner where a toast shows, which it must never cover.
+    /// The card can move to the side to stay inside `visible` and clear of the bar and toast.
     public static func frame(
         anchor: Anchor, visible: CGRect, size: CGSize, rightToLeft: Bool = false, avoidsToasts: Bool = true
     ) -> CGRect {
-        var frame = CGRect(origin: .zero, size: size)
+        func card(x: CGFloat, y: CGFloat) -> CGRect {
+            CGRect(
+                x: min(max(x, visible.minX), max(visible.minX, visible.maxX - size.width)),
+                y: min(max(y, visible.minY), max(visible.minY, visible.maxY - size.height)),
+                width: size.width, height: size.height)
+        }
+
+        let toast = toastArea(visible: visible, rightToLeft: rightToLeft)
+        let besideToast = rightToLeft ? toast.maxX + gap : toast.minX - gap - size.width
         switch anchor {
         case .notch(let metrics):
-            frame.origin = CGPoint(x: metrics.cx - size.width / 2, y: metrics.top - metrics.t - gap - size.height)
+            let x = metrics.cx - size.width / 2
+            let y = metrics.top - metrics.t - gap - size.height
+            let preferred = card(x: x, y: y)
+            guard avoidsToasts, preferred.intersects(toast) else { return preferred }
+            let beside = card(x: besideToast, y: y)
+            if !beside.intersects(toast) { return beside }
+            return card(x: x, y: max(y, toast.maxY + gap))
+
         case .bar(let bar):
+            let x = bar.midX - size.width / 2
             let below = bar.minY - gap - size.height
-            frame.origin = CGPoint(
-                x: bar.midX - size.width / 2, y: below >= visible.minY ? below : bar.maxY + gap)
+            let above = bar.maxY + gap
+            let preferredY = below >= visible.minY ? below : above
+            let vertical = [below, above].filter { $0 >= visible.minY && $0 + size.height <= visible.maxY }
+                .map { card(x: x, y: $0) }
+            let isClear: (CGRect) -> Bool = { candidate in
+                !candidate.intersects(bar) && (!avoidsToasts || !candidate.intersects(toast))
+            }
+            if let centered = vertical.first(where: isClear) { return centered }
+
+            // A dragged bar can block the toast's vertical escape route. Try the sides of both obstacles.
+            let leftOfBar = bar.minX - gap - size.width
+            let rightOfBar = bar.maxX + gap
+            let sideX = rightToLeft ? [rightOfBar, leftOfBar] : [leftOfBar, rightOfBar]
+            let columns = avoidsToasts ? [besideToast, x] + sideX : sideX
+            let rows = [preferredY, bar.midY - size.height / 2, below, above, toast.maxY + gap]
+            let alternatives = columns.flatMap { column in rows.map { card(x: column, y: $0) } }
+            return alternatives.first(where: isClear)
+                ?? (vertical + alternatives).first(where: { !$0.intersects(bar) })
+                ?? card(x: x, y: preferredY)
         }
-        frame.origin.x = min(max(frame.minX, visible.minX), max(visible.minX, visible.maxX - size.width))
-        let toast = toastArea(visible: visible, rightToLeft: rightToLeft)
-        guard avoidsToasts, frame.intersects(toast) else { return frame }
-        let beside = rightToLeft ? toast.maxX + gap : toast.minX - gap - size.width
-        if beside >= visible.minX, beside + size.width <= visible.maxX {
-            frame.origin.x = beside
-        } else {
-            frame.origin.y = max(frame.minY, toast.maxY + gap)
-        }
-        return frame
     }
 
     /// The corner of the display a background toast can take, as `BackgroundNotificationToast` places it.

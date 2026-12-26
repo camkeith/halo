@@ -65,7 +65,8 @@ extension ResourceCoordinator: ModelInstalling {}
     func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
         guard let startupPermit else { return }
         self.startupPermit = nil
-        let ids = ids.filter { !DamagedModels.isDamaged(installer.readiness[$0]) }
+        let requested = progress?.consentedModelIDs
+        let ids = ids.filter { requested?.contains($0) != false && !DamagedModels.isDamaged(installer.readiness[$0]) }
         guard task == nil, !ids.isEmpty, !isPaused else { return }
         guard (try? egress.check(startupPermit)) != nil else { return pause() }
         run(ids, permit: startupPermit)
@@ -79,6 +80,7 @@ extension ResourceCoordinator: ModelInstalling {}
         guard !ids.isEmpty, (try? egress.check(permit)) != nil else { return false }
         startupPermit = nil
         if resumesChecklist {
+            progress?.consentedModelIDs = ids
             progress?.downloadConsent = true
             progress?.downloadInterrupted = false
             isPaused = false
@@ -97,6 +99,18 @@ extension ResourceCoordinator: ModelInstalling {}
             run(pending, permit: permit, after: running.work, earlier: earlier)
         }
         return true
+    }
+
+    /// A checked model can be queued before the initial disk scan finishes, but only until start consumes the permit.
+    func willResume(_ id: ModelSpec.ID) -> Bool {
+        startupPermit != nil && !isPaused && !skipped.contains(id) && progress?.downloadConsent == true
+            && progress?.consentedModelIDs?.contains(id) != false
+    }
+
+    /// An exercise can request speech while an earlier checklist install is still using the disk.
+    func hasPendingRequest(_ id: ModelSpec.ID) -> Bool {
+        guard let task, task.requested.contains(id), !skipped.contains(id) else { return false }
+        return (try? egress.check(task.permit)) != nil
     }
 
     /// Leaves `id` out of the running sequence and out of the next launch. The coordinator still deletes the files.
@@ -168,9 +182,8 @@ struct OnboardingEffects {
     var openPane: @MainActor (SystemSettingsPane) -> Void
     /// Shows the system Microphone alert; returns whether access is granted.
     var requestMicrophone: @MainActor () async -> Bool
-    /// The typing prompt (`AXIsProcessTrustedWithOptions` with the prompt option).
-    var promptTyping: @MainActor () -> Void
-    var requestPostEvent: @MainActor () -> Void
+    /// Requests access to the chosen app on 27.3 or the legacy grant on earlier systems.
+    var promptTyping: @MainActor () -> PermissionRequests.TypingRequest
     var requestListen: @MainActor () -> Void
     /// Asks for Halo to come forward after a grant; a request only (cooperative activation, K17).
     var activate: @MainActor () -> Void
@@ -185,7 +198,6 @@ struct OnboardingEffects {
             openPane: { $0.open() },
             requestMicrophone: { await PermissionRequests.microphone() },
             promptTyping: { PermissionRequests.promptTyping() },
-            requestPostEvent: { PermissionRequests.requestPostEvent() },
             requestListen: { PermissionRequests.requestListen() },
             activate: { if !NSApp.isActive { NSApp.activate() } },
             quitAndReopen: { Relaunch.quitAndReopen() },
@@ -196,8 +208,8 @@ struct OnboardingEffects {
 
 /// The Settings guide as onboarding drives it (design.md D7).
 struct GuidePresenter {
-    /// Shows the written path for a pane, or the given lines in its place.
-    var show: @MainActor (SystemSettingsPane, PermissionRegime, [String]?) -> Void
+    /// Shows the written path for a pane.
+    var show: @MainActor (SystemSettingsPane, PermissionRegime) -> Void
     var markAllowed: @MainActor () -> Void
     var close: @MainActor () -> Void
     /// The panel's Any app mode (add-dictation D12): the phase line and Back to Halo, which runs the closure.
@@ -207,7 +219,7 @@ struct GuidePresenter {
     /// holds nothing that leads back to the model, so no cycle forms.
     static func live(_ panel: SettingsGuidePanel) -> GuidePresenter {
         GuidePresenter(
-            show: { pane, regime, lines in panel.show(pane: pane, regime: regime, lines: lines) },
+            show: { pane, regime in panel.show(pane: pane, regime: regime) },
             markAllowed: { panel.markAllowed() },
             close: { panel.close() },
             showAnywhere: { content, backToHalo in panel.showAnywhere(content, backToHalo: backToHalo) })

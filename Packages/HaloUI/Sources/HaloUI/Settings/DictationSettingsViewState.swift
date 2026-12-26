@@ -179,7 +179,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     /// A Status row's one action.
     public enum StatusAction: String, Sendable, Equatable, CaseIterable {
-        case openInputMonitoring, showDiagnostics, allowMicrophone, openMicrophone, openTyping
+        case openInputMonitoring, showDiagnostics, allowMicrophone, openMicrophone, openTyping, chooseTypingApp
 
         public var title: String {
             switch self {
@@ -187,6 +187,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .openMicrophone: "Open Microphone Settings"
             // macOS names this pane differently by version.
             case .openTyping: "Open System Settings"
+            case .chooseTypingApp: "Choose an App…"
             case .showDiagnostics: "Diagnostics…"
             case .allowMicrophone: "Allow Microphone"
             }
@@ -218,6 +219,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var inactiveSeconds: Double
     public var microphone: Microphone
     public var typing: Typing
+    public var protectionOverride = false
     /// macOS 27 asks before apps read the clipboard, so Halo leaves the words on it (D8).
     public var clipboardPolicySkip: Bool
     public var secureInput: Bool
@@ -447,17 +449,17 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         case .chosenApps:
             rows.append(
                 StatusRow(
-                    id: "typing", status: .attention,
+                    id: "typing", status: .ready,
                     text: "Halo types only into the apps you chose. In other apps it copies your words.",
-                    action: .openTyping))
+                    action: .chooseTypingApp))
         case .clipboardOnly:
             rows.append(
                 StatusRow(
-                    id: "typing", status: .attention,
+                    id: "typing", status: HaloEdition.isAppStore ? .info : .attention,
                     text: HaloEdition.isAppStore
                         ? "Pasting is off, so Halo copies your words and you press ⌘V."
                         : "Typing into apps is off, so Halo copies your words instead.",
-                    action: .openTyping))
+                    action: protectionOverride ? (HaloEdition.isAppStore ? nil : .chooseTypingApp) : .openTyping))
         }
         if clipboardPolicySkip, !HaloEdition.isAppStore {
             rows.append(

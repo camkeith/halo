@@ -33,6 +33,14 @@ import Testing
                 }
             }
         }
+        let typing = OnboardingViewState(
+            currentStep: .typing, numberedSteps: [.typing], typingListName: "System & App Protection Override",
+            protectionOverride: true, appName: "Halo", permission: .notRequested)
+        #expect(typing.primaryButton == .continue && typing.secondaryButtons.isEmpty)
+        #expect(typing.paragraph?.contains("Press ⌘V") == true)
+        var dictation = DictationSettingsViewState(typing: .clipboardOnly)
+        dictation.protectionOverride = true
+        #expect(dictation.statusRows.first { $0.id == "typing" }?.action == nil)
         #expect(!WelcomeLegalCopy.linksOnly.contains("agree"))
     }
 
