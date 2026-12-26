@@ -1339,6 +1339,7 @@ import Testing
             perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
             presentationSource: IslandLiveLink.PresentationSource? = nil,
             settings: DictationSettings? = nil, isAppStore: Bool = false,
+            screen: IslandScreenAvailability.Live = .init(),
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = settings ?? DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
@@ -1350,7 +1351,8 @@ import Testing
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
                     saveResult: saveResult, showNotSaved: showNotSaved,
                     isAppStore: isAppStore, silenceClock: silenceClock, microphoneAllowed: { true }),
-                fullScreenSource: .init(workspace: workspace, read: read), presentationSource: presentationSource)
+                fullScreenSource: .init(workspace: workspace, read: read, live: screen),
+                presentationSource: presentationSource)
         }
 
         private var visibleBar: FloatingBarPanel? {
@@ -1609,6 +1611,23 @@ import Testing
         #expect(rig.canvas.isShown == !stillLocked)
     }
 
+    /// The whole path: a wake that never arrived, then a real start of dictation through the live link.
+    @Test func aDictationShowsAfterAWakeThatNeverArrived() async throws {
+        let fixture = BarFixture()
+        let workspace = NotificationCenter()
+        let link = fixture.liveLink(
+            workspace: workspace, screen: .init(locked: { false }, displayAsleep: { false }), read: { .normalWindow })
+        defer { link.host.setScreenSuppressed(true) }
+        link.start()
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        #expect(link.host.snapshot.locked)
+
+        fixture.dictation.startFromMenu()
+        defer { fixture.dictation.stop() }
+        #expect(!link.host.snapshot.locked)
+        #expect(await eventually { fixture.hasVisibleBar })
+    }
+
     @Test func aSleepingDisplayKeepsTheNotchSuppressed() {
         let workspace = NotificationCenter()
         let availability = IslandScreenAvailability(
@@ -1633,11 +1652,18 @@ import Testing
         let availability = IslandScreenAvailability(
             workspace: NotificationCenter(), session: center, lockNames: names
         ) { _ in }
+        // The control: an ordinary observer hears nothing, so delivery really is held back.
+        var held = 0
+        let control = center.addObserver(forName: names.unlocked, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { held += 1 }
+        }
+        defer { center.removeObserver(control) }
         func post(_ name: Notification.Name) { center.postNotificationName(name, object: nil, userInfo: nil) }
         post(names.locked)
         try await poll { availability.suppressed }
         post(names.unlocked)
         try await poll { !availability.suppressed }
+        #expect(held == 0)
     }
 
     private func poll(_ condition: () -> Bool) async throws {

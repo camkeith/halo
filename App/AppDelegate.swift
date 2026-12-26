@@ -1367,6 +1367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.onCanMark = { [weak mark] in mark?.setRecording($0) }
         floatingBar?.onSync = { [weak captions] in captions?.refresh() }
         libraryModel.host.recordMeeting = { [weak self] stop in self?.recordOrStopMeeting(stop: stop) }
+        libraryModel.state.canRecordMeeting = true
         libraryModel.meetingPages = MeetingPageContext(
             store: store, coordinator: coordinator,
             languageSupport: { [weak self] language in
@@ -2028,9 +2029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             copyLastTranscriptHint: inputs.copyHint, isLive: inputs.isLive,
             recordMeetingHint: meetings == nil
                 ? nil : DictationShortcuts.live.lookup.menuKey(.recordMeeting).map(Self.chordDisplay))
-        if libraryModel.state.canRecordMeeting != (meetings != nil) {
-            libraryModel.state.canRecordMeeting = meetings != nil
-        }
+        if meetings == nil, libraryModel.state.canRecordMeeting { libraryModel.state.canRecordMeeting = false }
         let quickAskHint = quickAskChordText()
         if libraryModel.state.quickAskHint != quickAskHint { libraryModel.state.quickAskHint = quickAskHint }
         if let rows = dictations?.libraryInputs {

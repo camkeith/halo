@@ -154,12 +154,14 @@ struct IslandFullScreenState {
         if wasSuppressed != suppressed { changed(suppressed) }
     }
 
-    /// The lock key is undocumented, so the store edition leaves it unread, as it does the lock notifications.
+    /// The lock key is undocumented, so the store edition leaves it unread, as it does the lock notifications. No
+    /// session to read counts as locked.
     private static func sessionIsLocked() -> Bool {
         #if HALO_APP_STORE
             false
         #else
-            (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+            guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
+            return session["CGSSessionScreenIsLocked"] as? Bool ?? false
         #endif
     }
 
@@ -220,6 +222,7 @@ struct IslandFullScreenState {
     struct FullScreenSource {
         var workspace = NSWorkspace.shared.notificationCenter
         var read: (@MainActor () async -> IslandFullScreenFact)?
+        var live = IslandScreenAvailability.Live()
     }
 
     /// Supplies one renderer and placement for a fixture without depending on the physical displays.
@@ -733,7 +736,7 @@ struct IslandFullScreenState {
         let center = NotificationCenter.default
         let workspace = fullScreenSource.workspace
         screenAvailability = IslandScreenAvailability(
-            workspace: workspace, session: DistributedNotificationCenter.default()
+            workspace: workspace, session: DistributedNotificationCenter.default(), live: fullScreenSource.live
         ) { [weak self] suppressed in
             guard let self else { return }
             if suppressed { self.host.setScreenSuppressed(true) }
