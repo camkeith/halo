@@ -28,7 +28,6 @@
    "AskServiceExitTests",
    "AskSettingsTests",
    "AttachmentPreviewTests",
-   "Attachments",
    "CARendererProofTests",
    "CalendarDeletedDictationPopoverTests",
    "CalendarEventMetadataTests",
