@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HaloData
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
