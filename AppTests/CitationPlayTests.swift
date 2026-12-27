@@ -84,7 +84,7 @@ import Testing
         let play = allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Play" }
         if state == .kept {
             let button = try #require(play)
-            let temporary = try temporaryFileNames()
+            let temporary = try TemporaryFiles()
             let stored = try storedPaths(fixture.root)
             button.performClick(nil)
             let played = try await waitFor { output.samples }
@@ -92,7 +92,7 @@ import Testing
             #expect(player.loadedID == sourceID)
             #expect(library.state.path.last == .item(.chat, chat.id))
             #expect(try storedPaths(fixture.root) == stored)
-            return try temporaryFileNames().subtracting(temporary)
+            return try temporary.written(holding: storedForms(of: samples))
         } else {
             #expect(play == nil)
             if state == .purged {
@@ -176,13 +176,13 @@ import Testing
         let popover = try #require(child.contentView)
         popover.layoutSubtreeIfNeeded()
         let play = try #require(allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Play" })
-        let temporary = try temporaryFileNames()
+        let temporary = try TemporaryFiles()
         let stored = try storedPaths(fixture.root)
         play.performClick(nil)
         let played = try await waitFor { output.samples }
         #expect(played == samples)
         #expect(try storedPaths(fixture.root) == stored)
-        let written = try temporaryFileNames().subtracting(temporary)
+        let written = try temporary.written(holding: storedForms(of: samples))
         let open = try #require(
             allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Open in Halo" })
         open.performClick(nil)

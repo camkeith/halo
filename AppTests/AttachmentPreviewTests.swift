@@ -66,7 +66,7 @@ import Testing
                     ($0 as? NSButton)?.identifier?.rawValue == "Edit"
                 }
         }
-        let temporary = try temporaryFileNames()
+        let temporary = try TemporaryFiles()
         let stored = try storedPaths(fixture.root)
         try await waitUntil("The sent PDF card has no actionable preview") { card() != nil }
         let anchor = try #require(card())
@@ -97,7 +97,7 @@ import Testing
         #expect(preview() == nil)
         #expect(window.firstResponder === anchor)
         #expect(try storedPaths(fixture.root) == stored)
-        return try temporaryFileNames().subtracting(temporary)
+        return try temporary.written(holding: contents(of: [first, second]))
     }
 
     /// Every kind previews in the message's order from memory: "2 of 4", the PDF, the image, the text and an
@@ -157,7 +157,7 @@ import Testing
             }
         }
         try await waitUntil("The sent cards did not mount") { card() != nil }
-        let temporary = try temporaryFileNames()
+        let temporary = try TemporaryFiles()
         let stored = try storedPaths(fixture.root)
         let anchor = try #require(card())
         anchor.performClick(nil)
@@ -201,7 +201,7 @@ import Testing
         #expect(session.edit?.versionID == version.id)
 
         #expect(try storedPaths(fixture.root) == stored)
-        return try temporaryFileNames().subtracting(temporary)
+        return try temporary.written(holding: contents(of: [pdf, image, pasted]))
     }
 
     /// A draft card previews its own bytes before anything is sent; the library is untouched.
@@ -235,7 +235,7 @@ import Testing
         let anchor = NSButton(title: "Sketch", target: nil, action: nil)
         window.contentView = anchor
         defer { window.close() }
-        let temporary = try temporaryFileNames()
+        let temporary = try TemporaryFiles()
         let stored = try storedPaths(fixture.root)
         session.attachmentPreview.show([item], at: 0, from: anchor)
         try await waitUntil("The draft image did not open") { session.attachmentPreview.showing == .image }
@@ -244,7 +244,7 @@ import Testing
         session.attachmentPreview.close()
         #expect(window.childWindows?.isEmpty != false)
         #expect(try storedPaths(fixture.root) == stored)
-        return try temporaryFileNames().subtracting(temporary)
+        return try temporary.written(holding: contents(of: [draft]))
     }
 
     /// The file fills the window under its row of buttons, and the window stays on the screen, however large a photo is.
@@ -288,6 +288,10 @@ import Testing
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
         return rep?.representation(using: .png, properties: [:]) ?? Data()
+    }
+
+    private func contents(of attachments: [AskDraftAttachment]) -> [Data] {
+        attachments.compactMap { if case .data(let data) = $0.content { data } else { nil } }
     }
 
     private func storedPaths(_ store: URL) throws -> [String] {
