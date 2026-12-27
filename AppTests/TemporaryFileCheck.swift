@@ -11,6 +11,7 @@ struct TemporaryFiles {
         let number: UInt64
     }
     private let files: Set<File>
+    var names: Set<String> { Set(files.map(\.name)) }
 
     init() throws {
         let keys: Set<URLResourceKey> = [
@@ -34,30 +35,34 @@ struct TemporaryFiles {
     /// The names of the files written since. One that holds any of `secrets` fails the test here, whatever a later
     /// round finds.
     func written(holding secrets: [Data], sourceLocation: SourceLocation = #_sourceLocation) throws -> Set<String> {
-        let names = Set(try TemporaryFiles().files.subtracting(files).map(\.name))
-        for name in names {
+        let new = try TemporaryFiles().files.subtracting(files)
+        // Read, not mapped: another app can shorten its file meanwhile. No fixture is near this size.
+        for name in new.filter({ $0.size < 50_000_000 }).map(\.name) {
             let file = FileManager.default.temporaryDirectory.appending(path: name)
-            guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { continue }
+            guard let bytes = try? Data(contentsOf: file) else { continue }
             if secrets.contains(where: { !$0.isEmpty && bytes.range(of: $0) != nil }) {
                 Issue.record("The temporary file \(name) holds the user's data", sourceLocation: sourceLocation)
             }
         }
-        return names
+        return Set(new.map(\.name))
     }
 }
 
 /// `round` does the whole thing and returns the temporary files written since it began. What Halo writes is there every
-/// time; a file of another app is not there three times in a row (#247).
+/// time; a file of another app is not there three times in a row (#247). A file that was there before the first round,
+/// such as a log that another app adds to, counts only when it holds the user's data.
 @MainActor func expectNoTemporaryFile(
     sourceLocation: SourceLocation = #_sourceLocation, _ round: () async throws -> Set<String>
 ) async throws {
-    var new: Set<String> = []
+    let already = try TemporaryFiles().names
+    var rounds: [[String]] = []
     for _ in 0..<3 {
-        new = try await round()
+        let new = try await round().subtracting(already)
         if new.isEmpty { return }
+        rounds.append(new.sorted())
     }
     Issue.record(
-        "Each of three rounds left a new temporary file, the last \(new.sorted())", sourceLocation: sourceLocation)
+        "Each of three rounds left a new temporary file: \(rounds)", sourceLocation: sourceLocation)
 }
 
 /// A stretch of `samples` as a sound file could hold it: 32-bit floats or 16-bit integers.
@@ -97,6 +102,20 @@ func storedForms(of samples: [Float]) -> [Data] {
         try (Data("header".utf8) + samples.withUnsafeBytes { Data($0) }).write(to: file(name))
         withKnownIssue { _ = try before.written(holding: storedForms(of: samples)) }
         #expect(try before.written(holding: [Data("another secret".utf8)]).contains(name))
+    }
+
+    @Test func aFileThatAnotherAppAddsToIsForgiven() async throws {
+        let log = file("halo-check-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: log) }
+        try Data("line".utf8).write(to: log)
+        var rounds = 0
+        try await expectNoTemporaryFile {
+            let before = try TemporaryFiles()
+            rounds += 1
+            try Data(repeating: 1, count: 10 * rounds).write(to: log)
+            return try before.written(holding: []).intersection([log.lastPathComponent])
+        }
+        #expect(rounds == 1)
     }
 
     @Test func anotherAppsFileIsForgiven() async throws {

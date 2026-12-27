@@ -115,7 +115,7 @@ import Testing
         let pasted = AskDraftAttachment(
             data: Data("Pasted notes about the orchard".utf8), kind: "pasted",
             extractedText: "Pasted notes about the orchard")
-        let binary = AskDraftAttachment(data: Data([0, 1, 2, 3, 4]), kind: "file")
+        let binary = AskDraftAttachment(data: Data((0..<64).map { UInt8($0 * 37 % 251) }), kind: "file")
         let attachments = [
             AskAttachmentRef(blobHash: pdf.hash, name: "Plan.pdf"),
             AskAttachmentRef(blobHash: image.hash, name: "Photo.png"),
@@ -201,7 +201,7 @@ import Testing
         #expect(session.edit?.versionID == version.id)
 
         #expect(try storedPaths(fixture.root) == stored)
-        return try temporary.written(holding: contents(of: [pdf, image, pasted]))
+        return try temporary.written(holding: contents(of: [pdf, image, pasted, binary]))
     }
 
     /// A draft card previews its own bytes before anything is sent; the library is untouched.
