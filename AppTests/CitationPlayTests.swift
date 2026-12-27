@@ -13,6 +13,10 @@ import Testing
     }
 
     @Test(arguments: AudioState.allCases) func citationPlaysOnlyKeptAudio(state: AudioState) async throws {
+        try await expectNoTemporaryFile { try await playCitation(state) }
+    }
+
+    private func playCitation(_ state: AudioState) async throws -> Set<String> {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -80,13 +84,15 @@ import Testing
         let play = allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Play" }
         if state == .kept {
             let button = try #require(play)
-            let before = try diskPaths(store: fixture.root)
+            let temporary = try TemporaryFiles()
+            let stored = try storedPaths(fixture.root)
             button.performClick(nil)
             let played = try await waitFor { output.samples }
             #expect(played == samples)
             #expect(player.loadedID == sourceID)
             #expect(library.state.path.last == .item(.chat, chat.id))
-            #expect(try diskPaths(store: fixture.root) == before)
+            #expect(try storedPaths(fixture.root) == stored)
+            return try temporary.written(holding: storedForms(of: samples))
         } else {
             #expect(play == nil)
             if state == .purged {
@@ -94,12 +100,17 @@ import Testing
                 #expect(allViews(in: popover).compactMap { $0 as? NSButton }.allSatisfy { $0.title != "Open in Halo" })
             }
             #expect(output.samples == nil)
+            return []
         }
     }
 
     /// Quick Ask's anchors open the same popover after a 300 ms hover: Play replays the kept audio in memory, and
     /// Open in Halo hides the panel and asks the app to show the dictation.
     @Test func quickAskCitationOpensOnHoverPlaysAndOpensInHalo() async throws {
+        try await expectNoTemporaryFile { try await playInQuickAsk() }
+    }
+
+    private func playInQuickAsk() async throws -> Set<String> {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -165,31 +176,24 @@ import Testing
         let popover = try #require(child.contentView)
         popover.layoutSubtreeIfNeeded()
         let play = try #require(allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Play" })
-        let before = try diskPaths(store: fixture.root)
+        let temporary = try TemporaryFiles()
+        let stored = try storedPaths(fixture.root)
         play.performClick(nil)
         let played = try await waitFor { output.samples }
         #expect(played == samples)
-        #expect(try diskPaths(store: fixture.root) == before)
+        #expect(try storedPaths(fixture.root) == stored)
+        let written = try temporary.written(holding: storedForms(of: samples))
         let open = try #require(
             allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Open in Halo" })
         open.performClick(nil)
         _ = try await waitFor { opened.isEmpty ? nil : opened }
         #expect(opened == [sourceID])
         #expect(!controller.isPresented)
+        return written
     }
 
-    private func diskPaths(store: URL) throws -> [[String]] {
-        let files = FileManager.default
-        let temporaryFiles = try files.contentsOfDirectory(
-            at: files.temporaryDirectory, includingPropertiesForKeys: [.isRegularFileKey]
-        ).filter { url in
-            guard !url.lastPathComponent.hasPrefix("halo-slot.") else { return false }
-            return try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-        }
-        return [
-            temporaryFiles.map(\.lastPathComponent).sorted(),
-            try files.subpathsOfDirectory(atPath: store.path).sorted(),
-        ]
+    private func storedPaths(_ store: URL) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: store.path).sorted()
     }
 
     private func waitFor<T>(_ value: () -> T?, sourceLocation: SourceLocation = #_sourceLocation) async throws -> T {

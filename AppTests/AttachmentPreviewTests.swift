@@ -9,6 +9,10 @@ import Testing
 
 @Suite(.serialized) @MainActor struct AttachmentPreviewTests {
     @Test func sentPDFsPreviewInMessageOrderAndReturnFocusWithoutWritingFiles() async throws {
+        try await expectNoTemporaryFile { try await previewSentPDFs() }
+    }
+
+    private func previewSentPDFs() async throws -> Set<String> {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -62,8 +66,8 @@ import Testing
                     ($0 as? NSButton)?.identifier?.rawValue == "Edit"
                 }
         }
-        let temp = FileManager.default.temporaryDirectory
-        let pathsBefore = try diskPaths(temp: temp, store: fixture.root)
+        let temporary = try TemporaryFiles()
+        let stored = try storedPaths(fixture.root)
         try await waitUntil("The sent PDF card has no actionable preview") { card() != nil }
         let anchor = try #require(card())
         anchor.performClick(nil)
@@ -92,18 +96,17 @@ import Testing
         try key("\u{1b}", code: 53)
         #expect(preview() == nil)
         #expect(window.firstResponder === anchor)
-        let pathsAfter = try diskPaths(temp: temp, store: fixture.root)
-        for (before, after) in zip(pathsBefore, pathsAfter) {
-            let added = Set(after).subtracting(before)
-            let removed = Set(before).subtracting(after)
-            #expect(added.isEmpty)
-            #expect(removed.isEmpty)
-        }
+        #expect(try storedPaths(fixture.root) == stored)
+        return try temporary.written(holding: contents(of: [first, second]))
     }
 
     /// Every kind previews in the message's order from memory: "2 of 4", the PDF, the image, the text and an
     /// unreadable kind's thumbnail; Edit on pasted text opens the message editor; no file is written.
     @Test func everyKindPreviewsInOrderAndPastedTextOffersEdit() async throws {
+        try await expectNoTemporaryFile { try await previewEveryKind() }
+    }
+
+    private func previewEveryKind() async throws -> Set<String> {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -112,7 +115,7 @@ import Testing
         let pasted = AskDraftAttachment(
             data: Data("Pasted notes about the orchard".utf8), kind: "pasted",
             extractedText: "Pasted notes about the orchard")
-        let binary = AskDraftAttachment(data: Data([0, 1, 2, 3, 4]), kind: "file")
+        let binary = AskDraftAttachment(data: Data((0..<64).map { UInt8($0 * 37 % 251) }), kind: "file")
         let attachments = [
             AskAttachmentRef(blobHash: pdf.hash, name: "Plan.pdf"),
             AskAttachmentRef(blobHash: image.hash, name: "Photo.png"),
@@ -154,8 +157,8 @@ import Testing
             }
         }
         try await waitUntil("The sent cards did not mount") { card() != nil }
-        let temp = FileManager.default.temporaryDirectory
-        let before = try diskPaths(temp: temp, store: fixture.root)
+        let temporary = try TemporaryFiles()
+        let stored = try storedPaths(fixture.root)
         let anchor = try #require(card())
         anchor.performClick(nil)
         let preview = session.attachmentPreview
@@ -197,15 +200,16 @@ import Testing
         #expect(panel() == nil)
         #expect(session.edit?.versionID == version.id)
 
-        let after = try diskPaths(temp: temp, store: fixture.root)
-        for (old, new) in zip(before, after) {
-            #expect(Set(new).subtracting(old).isEmpty)
-            #expect(Set(old).subtracting(new).isEmpty)
-        }
+        #expect(try storedPaths(fixture.root) == stored)
+        return try temporary.written(holding: contents(of: [pdf, image, pasted, binary]))
     }
 
     /// A draft card previews its own bytes before anything is sent; the library is untouched.
     @Test func draftImagePreviewsFromMemoryBeforeSend() async throws {
+        try await expectNoTemporaryFile { try await previewDraftImage() }
+    }
+
+    private func previewDraftImage() async throws -> Set<String> {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -219,7 +223,7 @@ import Testing
         let item = AskViewInputs.draftPreview(file)
         guard case .memory(let bytes) = item.source else {
             Issue.record("A draft with bytes must preview from memory")
-            return
+            return []
         }
         #expect(bytes == Self.png())
         #expect(item.kind == "image")
@@ -231,14 +235,16 @@ import Testing
         let anchor = NSButton(title: "Sketch", target: nil, action: nil)
         window.contentView = anchor
         defer { window.close() }
-        let before = try diskPaths(temp: FileManager.default.temporaryDirectory, store: fixture.root)
+        let temporary = try TemporaryFiles()
+        let stored = try storedPaths(fixture.root)
         session.attachmentPreview.show([item], at: 0, from: anchor)
         try await waitUntil("The draft image did not open") { session.attachmentPreview.showing == .image }
         let child = try #require(window.childWindows?.first)
         #expect(child.title == "Sketch.png")
         session.attachmentPreview.close()
         #expect(window.childWindows?.isEmpty != false)
-        #expect(try diskPaths(temp: FileManager.default.temporaryDirectory, store: fixture.root) == before)
+        #expect(try storedPaths(fixture.root) == stored)
+        return try temporary.written(holding: contents(of: [draft]))
     }
 
     /// The file fills the window under its row of buttons, and the window stays on the screen, however large a photo is.
@@ -284,18 +290,12 @@ import Testing
         return rep?.representation(using: .png, properties: [:]) ?? Data()
     }
 
-    private func diskPaths(temp: URL, store: URL) throws -> [[String]] {
-        let files = FileManager.default
-        // The shared system directory churns unrelated macOS working directories during hosted tests.
-        let tempFiles = try files.contentsOfDirectory(at: temp, includingPropertiesForKeys: [.isRegularFileKey])
-            .filter { url in
-                guard !url.lastPathComponent.hasPrefix("halo-slot.") else { return false }
-                return try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-            }
-        return [
-            tempFiles.map(\.lastPathComponent).sorted(),
-            try files.subpathsOfDirectory(atPath: store.path).sorted(),
-        ]
+    private func contents(of attachments: [AskDraftAttachment]) -> [Data] {
+        attachments.compactMap { if case .data(let data) = $0.content { data } else { nil } }
+    }
+
+    private func storedPaths(_ store: URL) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: store.path).sorted()
     }
 
     private static func pdf(pages: Int) -> Data {
