@@ -214,8 +214,13 @@ import Testing
                     && session.transcript(in: chat.id) != nil
             })
         let field = try #require(allViews(in: root).compactMap { $0 as? AskComposerTextView }.first)
-        try await Task.sleep(for: .milliseconds(200))
-        let settled = lookups
+        // The thread can still be drawing on a slow Mac: settled means that no lookup came for half a second.
+        var settled = -1
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while settled != lookups, ContinuousClock.now < deadline {
+            settled = lookups
+            try await Task.sleep(for: .milliseconds(500))
+        }
         for letter in ["S", "o", " ", "m", "a", "n", "y"] {
             field.insertText(letter, replacementRange: NSRange(location: NSNotFound, length: 0))
             try await Task.sleep(for: .milliseconds(30))
